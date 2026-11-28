@@ -3,10 +3,17 @@
 import { requireAdmin } from "@/lib/auth";
 import {
   getSafeRedirectTarget,
+  parseBoolean,
   parseOptionalString,
   parseRequiredString,
   revalidatePaths,
 } from "@/lib/admin/action-helpers";
+import {
+  applyManualReviewedToggle,
+  MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
+  parseManualReviewedClients,
+  toManualReviewedSettingJson,
+} from "@/lib/admin/manual-reviews";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import {
@@ -144,4 +151,57 @@ export async function createStudioClientAction(formData: FormData) {
 
   revalidatePaths([studioRedirectPath, "/admin/customers", "/admin/website"]);
   redirectToStudio(redirectTarget, "client-created", data.id);
+}
+
+export async function toggleStudioClientReviewedAction(formData: FormData) {
+  await requireAdmin();
+
+  const redirectTarget = getSafeRedirectTarget(
+    formData.get("redirectTo"),
+    studioRedirectPath,
+    studioRedirectPath,
+  );
+  const customerId = parseRequiredString(formData.get("customerId"));
+  const reviewed = parseBoolean(formData.get("reviewed"));
+
+  if (!customerId) {
+    redirectToStudio(redirectTarget, "client-error");
+  }
+
+  const supabase = createAdminClient();
+  const { data: existingRow } = await supabase
+    .from("site_settings")
+    .select("value_json")
+    .eq("setting_key", MANUAL_REVIEWED_CLIENTS_SETTING_KEY)
+    .maybeSingle();
+
+  const currentState = parseManualReviewedClients(existingRow?.value_json ?? null);
+  const nextState = applyManualReviewedToggle(currentState, {
+    customerId,
+    reviewed,
+  });
+
+  const { error } = await supabase.from("site_settings").upsert(
+    {
+      category_key: "studio",
+      description: "Clients and orders manually marked as reviewed on Google.",
+      is_public: false,
+      label: "Studio Manual Reviewed Clients",
+      setting_key: MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
+      value_json: toManualReviewedSettingJson(nextState),
+    },
+    { onConflict: "setting_key" },
+  );
+
+  if (error) {
+    console.error("Unable to toggle manual review mark for Studio client.", error);
+    redirectToStudio(redirectTarget, "client-error", customerId);
+  }
+
+  revalidatePaths(["/admin", studioRedirectPath, "/admin/customers", `/admin/customers/${customerId}`]);
+  redirectToStudio(
+    redirectTarget,
+    reviewed ? "client-reviewed" : "client-review-cleared",
+    customerId,
+  );
 }

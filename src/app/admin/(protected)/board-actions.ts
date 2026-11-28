@@ -3,6 +3,12 @@
 import { revalidatePath } from "next/cache";
 
 import { requireAdmin } from "@/lib/auth";
+import {
+  applyManualReviewedToggle,
+  MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
+  parseManualReviewedClients,
+  toManualReviewedSettingJson,
+} from "@/lib/admin/manual-reviews";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
   isSquareConfigured,
@@ -981,4 +987,216 @@ export async function syncStudioSquareAction(): Promise<StudioActionResponse> {
     message: res.message,
     ok: res.ok,
   };
+}
+
+export async function closeStudioTicketAction(input: {
+  inquiryId: string | null;
+  kind: "inquiry" | "order";
+  orderId: string | null;
+  reason?: "no_response" | "declined" | "cancelled";
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    if (input.kind === "inquiry" && input.inquiryId) {
+      const { error } = await supabase
+        .from("inquiries")
+        .update({
+          archived_at: nowIso,
+          status: "declined",
+        })
+        .eq("id", input.inquiryId);
+
+      if (error) {
+        return { message: "Could not close this inquiry right now.", ok: false };
+      }
+
+      revalidateStudioPaths(null, input.inquiryId);
+      return {
+        message: "Closed & archived off the Board. History stays in Inquiries table.",
+        ok: true,
+      };
+    }
+
+    if (input.orderId) {
+      const { data: order, error: fetchError } = await supabase
+        .from("orders")
+        .select("id, inquiry_id, metadata")
+        .eq("id", input.orderId)
+        .maybeSingle();
+
+      if (fetchError || !order) {
+        return { message: "Order could not be found.", ok: false };
+      }
+
+      const { error: cancelError } = await supabase
+        .from("orders")
+        .update({
+          cancelled_at: nowIso,
+          status: "cancelled",
+        })
+        .eq("id", order.id);
+
+      if (cancelError) {
+        return { message: "Could not cancel this order right now.", ok: false };
+      }
+
+      if (order.inquiry_id) {
+        await supabase
+          .from("inquiries")
+          .update({
+            archived_at: nowIso,
+            status: "declined",
+          })
+          .eq("id", order.inquiry_id);
+      }
+
+      const orderMeta =
+        order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+          ? (order.metadata as Record<string, Json>)
+          : null;
+      const hadSquareInvoice = Boolean(
+        orderMeta &&
+          (typeof orderMeta.squareInvoiceId === "string" ||
+            typeof orderMeta.squareInvoiceNumber === "string"),
+      );
+
+      revalidateStudioPaths(order.id, order.inquiry_id);
+      return {
+        message: hadSquareInvoice
+          ? "Closed & removed from Board. If you already sent the Square invoice, cancel it in Square too."
+          : "Closed & removed from Board. History stays in Orders table.",
+        ok: true,
+        orderId: order.id,
+      };
+    }
+
+    return { message: "Ticket could not be closed.", ok: false };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not close this ticket.",
+      ok: false,
+    };
+  }
+}
+
+export async function dismissPickedUpOrderAction(input: {
+  orderId: string;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    const { data: order, error: fetchError } = await supabase
+      .from("orders")
+      .select("id, inquiry_id, metadata")
+      .eq("id", input.orderId)
+      .maybeSingle();
+
+    if (fetchError || !order) {
+      return { message: "Order could not be found.", ok: false };
+    }
+
+    const baseMetadata =
+      order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+        ? ({ ...order.metadata } as Record<string, Json>)
+        : {};
+
+    const nextMetadata: Record<string, Json> = {
+      ...baseMetadata,
+      boardDismissedAt: nowIso,
+    };
+
+    const { error: updateError } = await supabase
+      .from("orders")
+      .update({ metadata: nextMetadata })
+      .eq("id", order.id);
+
+    if (updateError) {
+      return { message: "Could not clear this order from the Board.", ok: false };
+    }
+
+    revalidateStudioPaths(order.id, order.inquiry_id);
+    return {
+      message: "Cleared from Board — order stays saved in your Client Book & reports.",
+      ok: true,
+      orderId: order.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not clear this order from the Board.",
+      ok: false,
+    };
+  }
+}
+
+export async function toggleTicketReviewedAction(input: {
+  customerId: string | null;
+  orderId: string | null;
+  reviewed: boolean;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  if (!input.customerId && !input.orderId) {
+    return { message: "No client or order record found to mark reviewed.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+
+  try {
+    const { data: existingRow } = await supabase
+      .from("site_settings")
+      .select("value_json")
+      .eq("setting_key", MANUAL_REVIEWED_CLIENTS_SETTING_KEY)
+      .maybeSingle();
+
+    const currentState = parseManualReviewedClients(existingRow?.value_json ?? null);
+    const nextState = applyManualReviewedToggle(currentState, {
+      customerId: input.customerId,
+      orderId: input.orderId,
+      reviewed: input.reviewed,
+    });
+
+    const { error } = await supabase.from("site_settings").upsert(
+      {
+        category_key: "studio",
+        description: "Clients and orders manually marked as reviewed on Google.",
+        is_public: false,
+        label: "Studio Manual Reviewed Clients",
+        setting_key: MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
+        value_json: toManualReviewedSettingJson(nextState),
+      },
+      { onConflict: "setting_key" },
+    );
+
+    if (error) {
+      return { message: "Could not update review status right now.", ok: false };
+    }
+
+    revalidateStudioPaths(input.orderId, null);
+    return {
+      message: input.reviewed
+        ? "Marked as reviewed on Google."
+        : "Removed manual review mark.",
+      ok: true,
+      orderId: input.orderId,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not update review status.",
+      ok: false,
+    };
+  }
 }

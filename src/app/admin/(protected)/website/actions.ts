@@ -615,7 +615,7 @@ export async function syncGbpReviewsAction(formData: FormData) {
     redirectWithParams(redirectTarget, "gbp-sync-error", { view: "reviews" });
   }
 
-  revalidatePaths([websiteRedirectPath, "/admin/studio", "/admin/testimonials"]);
+  revalidatePaths(["/admin", websiteRedirectPath, "/admin/studio", "/admin/testimonials"]);
   revalidateMarketingSite(["/"]);
   redirectWithParams(redirectTarget, "gbp-synced", { view: "reviews" });
 }
@@ -636,7 +636,7 @@ export async function importGbpReviewsAction(formData: FormData) {
     redirectWithParams(redirectTarget, "gbp-import-error", { view: "reviews" });
   }
 
-  revalidatePaths([websiteRedirectPath, "/admin/studio", "/admin/testimonials"]);
+  revalidatePaths(["/admin", websiteRedirectPath, "/admin/studio", "/admin/testimonials"]);
   revalidateMarketingSite(["/"]);
   redirectWithParams(redirectTarget, "gbp-imported", { view: "reviews" });
 }
@@ -670,7 +670,7 @@ export async function curateGbpReviewAction(formData: FormData) {
     redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
   }
 
-  revalidatePaths([websiteRedirectPath, "/admin/studio", "/admin/testimonials", "/"]);
+  revalidatePaths(["/admin", websiteRedirectPath, "/admin/studio", "/admin/testimonials", "/"]);
   redirectWithParams(
     redirectTarget,
     publishAction === "publish"

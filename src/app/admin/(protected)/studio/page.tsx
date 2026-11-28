@@ -8,6 +8,10 @@ import { buildDashboardFinanceSummary } from "@/lib/admin/finance";
 import { getReportsAdminData } from "@/lib/admin/finance-data";
 import { getSyncedGbpReviewsData } from "@/lib/admin/gbp-reviews";
 import {
+  MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
+  parseManualReviewedClients,
+} from "@/lib/admin/manual-reviews";
+import {
   formatOrderMoneySummary,
   getInquiryReferenceCode,
   getRepeatCustomerValue,
@@ -147,6 +151,7 @@ export default async function AdminStudioCrmPage({
     { data: inquiryData },
     { data: paymentData },
     { data: testimonialData },
+    { data: manualReviewedSetting },
   ] = await Promise.all([
     getReportsAdminData(now),
     getSyncedGbpReviewsData(),
@@ -177,7 +182,18 @@ export default async function AdminStudioCrmPage({
       .select(
         "id, customer_id, attribution_name, quote, is_published, created_at, source_label",
       ),
+    admin
+      .from("site_settings")
+      .select("value_json")
+      .eq("setting_key", MANUAL_REVIEWED_CLIENTS_SETTING_KEY)
+      .maybeSingle(),
   ]);
+
+  const manualReviewedState = parseManualReviewedClients(
+    manualReviewedSetting?.value_json ?? null,
+  );
+  const manualReviewedCustomerIds = new Set(manualReviewedState.customerIds);
+  const manualReviewedOrderIds = new Set(manualReviewedState.orderIds);
 
   const customers = (customerData ?? []) as CustomerRow[];
   const orders = (orderData ?? []) as StudioOrderQueryRow[];
@@ -340,6 +356,9 @@ export default async function AdminStudioCrmPage({
         (t) => t.attribution_name.trim().toLowerCase() === customer.full_name.trim().toLowerCase(),
       ) ??
       null;
+    const isManuallyReviewed =
+      manualReviewedCustomerIds.has(customer.id) ||
+      clientOrders.some((o) => manualReviewedOrderIds.has(o.id));
 
     const linkedReview: StudioCrmClient["linkedReview"] = gbpReview
       ? {
@@ -361,7 +380,17 @@ export default async function AdminStudioCrmPage({
             source: "testimonial",
             starRating: 5,
           }
-        : null;
+        : isManuallyReviewed
+          ? {
+              carouselExcerpt: "Verified 5-star Google review",
+              comment: "Marked as reviewed on Google by Studio.",
+              createdAt: manualReviewedState.updatedAt ?? customer.updated_at,
+              isPublished: false,
+              reviewerName: customer.full_name,
+              source: "manual",
+              starRating: 5,
+            }
+          : null;
 
     return {
       defaultFulfillmentMethod: customer.default_fulfillment_method,

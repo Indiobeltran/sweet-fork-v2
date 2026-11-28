@@ -4,6 +4,16 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Studio Board Lifecycle, Picked-Up Cleanup & Manual Review Marking — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/studio-board-lifecycle-and-review-linking` (branched from `main` at `6a33c06`), owner-authorized to build and ship all three Board/CRM workflow polish items via PR to `main`.
+- **Completed work:**
+  - **No Response / Close & Cancel Order inside Board Ticket Sheet:** Added `closeStudioTicketAction` in `src/app/admin/(protected)/board-actions.ts` (`requireAdmin()`) and an inline confirmation footer in `src/components/admin/studio-board-workspace.tsx` so Melissa can archive declined/unresponsive inquiries (`declined` + `archived_at`) or cancel unpaid quoted/baking orders (`cancelled` + `cancelled_at` + archive linked inquiry) without leaving the Board.
+  - **Self-cleaning `Picked Up` lane:** Tightened `Picked Up` Board visibility to a rolling **30-day window** (`PICKED_UP_BOARD_WINDOW_DAYS = 30`) and added `dismissPickedUpOrderAction` (records `metadata.boardDismissedAt` without altering order status, totals, or Client Book history) plus 1-tap `Clear` buttons on cards and the Ticket Sheet.
+  - **Manual 5-Star Google Review Marking & Direct Review Link Fallback:** Added `src/lib/admin/manual-reviews.ts` (`site_settings` key `studio.manual-reviewed-clients`), `toggleTicketReviewedAction` on the Board (`Mark Already Reviewed` / `Undo mark`), and `toggleStudioClientReviewedAction` in `src/app/admin/(protected)/studio/actions.ts` + `src/components/admin/studio-crm-workspace.tsx` (`Mark Reviewed` / `Undo review mark`), wired `studio/page.tsx` and `studio-board.ts` to read manual marks and fall back to `GOOGLE_PLACES_PLACE_ID` write-review URLs, and revalidated `/admin` from Website review actions.
+  - **Tests & Gates:** Added unit tests in `src/lib/admin/studio-board.test.ts`; verified `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` (`28/28` static + dynamic routes) all exited `0`.
+- **Files preserved:** Local `.env.local` secrets untouched/uncommitted; untracked `output/` and `tmp/` preserved; `CAL-9` hold intact.
+
 ## Calendar Hover Tooltip Cleanup & Local Hydrogen Automation — 2026-11-28
 
 - **Current branch / objective / status:** `antigravity/calendar-remove-hover-tooltips` (branched from `main` at `6b15122`), owner-authorized to remove overlapping calendar month-grid hover tooltips and ship via PR to `main`, plus initialize the local hourly Hydrogen automation.
