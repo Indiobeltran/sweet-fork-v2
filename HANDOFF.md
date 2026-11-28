@@ -4,6 +4,15 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Calendar Hover Tooltip Cleanup & Local Hydrogen Automation — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/calendar-remove-hover-tooltips` (branched from `main` at `6b15122`), owner-authorized to remove overlapping calendar month-grid hover tooltips and ship via PR to `main`, plus initialize the local hourly Hydrogen automation.
+- **Completed work:**
+  - Removed the transparent `DayCapacityTooltip` overlay (`bg-white/96` was unsupported in Tailwind v3) and duplicate native `title={getDayCapacityLabel(day)}` attributes from day cells in `src/components/admin/interactive-calendar.tsx` while keeping `aria-label={getDayCapacityLabel(day)}` for screen-reader accessibility and tap/click Day Detail inspection.
+  - Created the local hourly scheduled Hydrogen automation (`Sweet Fork Studio Hydrogen Sync` / `sweet-fork-hydrogen-sync`, hourly at `:00` in `America/Denver` on `flash_lite`, awaiting user enablement / optional permission test run).
+  - Verified `npm run lint`, `npm run typecheck`, `npm test` (all app + analytics/studio tests), and `npm run build` (`28/28` static + dynamic routes) passed with exit code `0`.
+- **Files preserved:** Local `.env.local` secrets untouched/uncommitted; untracked `output/` and `tmp/` preserved.
+
 ## Studio Polish: Google Places API (New) Reviews Sync & Calendar Grid Fix — 2026-11-28
 
 - **Current branch / objective / status:** `antigravity/studio-places-and-calendar-polish` (branched from `main` at `830ec1d`), authorized for PR, merge to `main`, and production Netlify deploy.
