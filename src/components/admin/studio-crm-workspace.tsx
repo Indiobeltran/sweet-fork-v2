@@ -26,6 +26,7 @@ import {
 import {
   createStudioClientAction,
   saveStudioClientProfile,
+  toggleStudioClientReviewedAction,
 } from "@/app/admin/(protected)/studio/actions";
 import { formatDate, toTitleCase } from "@/lib/utils";
 import type { Enums } from "@/types/supabase.generated";
@@ -82,7 +83,7 @@ export type StudioClientLinkedReview = {
   createdAt: string;
   isPublished: boolean;
   reviewerName: string;
-  source: "gbp" | "testimonial";
+  source: "gbp" | "testimonial" | "manual";
   starRating: number;
 };
 
@@ -129,6 +130,14 @@ const STUDIO_NOTICES: Record<string, { message: string; tone: "ok" | "warn" }> =
   "client-error": {
     message: "Unable to save client profile. Check the client name and try again.",
     tone: "warn",
+  },
+  "client-review-cleared": {
+    message: "Removed manual Google review mark for this client.",
+    tone: "ok",
+  },
+  "client-reviewed": {
+    message: "Marked as a 5-star Google reviewer.",
+    tone: "ok",
   },
   "client-saved": {
     message: "Client contact preferences and hospitality notes saved.",
@@ -671,25 +680,45 @@ export function StudioCrmWorkspace({
                       label={
                         selectedClient.linkedReview.source === "gbp"
                           ? "Linked Google Review"
-                          : "Linked Client Testimonial"
+                          : selectedClient.linkedReview.source === "manual"
+                            ? "5-Star Reviewer (Marked)"
+                            : "Linked Client Testimonial"
                       }
                     />
-                    <Link
-                      href="/admin/website?view=reviews"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                    >
-                      <span>Manage in Website Studio</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    </Link>
+                    {selectedClient.linkedReview.source === "manual" ? (
+                      <form action={toggleStudioClientReviewedAction}>
+                        <input type="hidden" name="redirectTo" value="/admin/studio" />
+                        <input type="hidden" name="customerId" value={selectedClient.id} />
+                        <input type="hidden" name="reviewed" value="false" />
+                        <button
+                          type="submit"
+                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                        >
+                          Undo review mark
+                        </button>
+                      </form>
+                    ) : (
+                      <Link
+                        href="/admin/website?view=reviews"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      >
+                        <span>Manage in Website Studio</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </Link>
+                    )}
                   </div>
                   <p className="text-sm leading-relaxed text-[var(--ink-primary)]">
-                    “{selectedClient.linkedReview.comment}”
+                    {selectedClient.linkedReview.source === "manual"
+                      ? selectedClient.linkedReview.comment
+                      : `“${selectedClient.linkedReview.comment}”`}
                   </p>
                   <p className="text-xs text-[var(--ink-muted)]">
                     {formatDate(selectedClient.linkedReview.createdAt)} ·{" "}
-                    {selectedClient.linkedReview.isPublished
-                      ? "Live on homepage carousel"
-                      : "Saved in review library"}
+                    {selectedClient.linkedReview.source === "manual"
+                      ? "Marked manually (for historical Google reviews or different display names)"
+                      : selectedClient.linkedReview.isPublished
+                        ? "Live on homepage carousel"
+                        : "Saved in review library"}
                   </p>
                 </div>
               ) : (
@@ -697,40 +726,47 @@ export function StudioCrmWorkspace({
                   <div className="space-y-0.5">
                     <p className="studio-h3">No Google review linked yet</p>
                     <p className="text-xs text-[var(--ink-secondary)]">
-                      Send a warm thank-you note with your direct Google review link in one tap.
+                      Send a thank-you review text, or mark them reviewed if they already posted under another name.
                     </p>
                   </div>
-                  {selectedClient.phone ? (
-                    <a
-                      href={buildThankYouSmsHref(
-                        selectedClient.phone,
-                        selectedClient.fullName,
-                        reviewRequestUrl,
-                      )}
-                      className="btn-island shrink-0"
-                    >
-                      <span className="btn-island-circle" aria-hidden="true">
-                        <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
-                      </span>
-                      <span>Text Thank-You & Google Review Link</span>
-                    </a>
-                  ) : selectedClient.email ? (
-                    <a
-                      href={`mailto:${selectedClient.email}?subject=${encodeURIComponent(
-                        "Thank you from The Sweet Fork!",
-                      )}&body=${encodeURIComponent(
-                        `Hi ${selectedClient.fullName.split(" ")[0] ?? "there"},\n\nThank you so much for letting me bake for your celebration! If you have a quick moment, a Google review means the world to my small bakery:\n${reviewRequestUrl}\n\nWarmly,\nMelissa`,
-                      )}`}
-                      className="btn-soft shrink-0"
-                    >
-                      <Mail className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>Email Thank-You & Review Link</span>
-                    </a>
-                  ) : (
-                    <span className="text-xs text-[var(--ink-muted)]">
-                      Add a phone number below to enable 1-tap SMS
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <form action={toggleStudioClientReviewedAction}>
+                      <input type="hidden" name="redirectTo" value="/admin/studio" />
+                      <input type="hidden" name="customerId" value={selectedClient.id} />
+                      <input type="hidden" name="reviewed" value="true" />
+                      <button type="submit" className="btn-soft !px-3 !py-1.5 text-xs">
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>Mark Reviewed</span>
+                      </button>
+                    </form>
+                    {selectedClient.phone ? (
+                      <a
+                        href={buildThankYouSmsHref(
+                          selectedClient.phone,
+                          selectedClient.fullName,
+                          reviewRequestUrl,
+                        )}
+                        className="btn-island shrink-0"
+                      >
+                        <span className="btn-island-circle" aria-hidden="true">
+                          <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                        </span>
+                        <span>Text Thank-You & Google Review Link</span>
+                      </a>
+                    ) : selectedClient.email ? (
+                      <a
+                        href={`mailto:${selectedClient.email}?subject=${encodeURIComponent(
+                          "Thank you from The Sweet Fork!",
+                        )}&body=${encodeURIComponent(
+                          `Hi ${selectedClient.fullName.split(" ")[0] ?? "there"},\n\nThank you so much for letting me bake for your celebration! If you have a quick moment, a Google review means the world to my small bakery:\n${reviewRequestUrl}\n\nWarmly,\nMelissa`,
+                        )}`}
+                        className="btn-soft shrink-0"
+                      >
+                        <Mail className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>Email Thank-You & Review Link</span>
+                      </a>
+                    ) : null}
+                  </div>
                 </div>
               )}
 

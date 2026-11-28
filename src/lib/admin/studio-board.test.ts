@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, resolveUpcomingWeekendWindow, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, PICKED_UP_BOARD_WINDOW_DAYS, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -334,5 +336,104 @@ describe("buildWeekendBakeSheetTally", () => {
     assert.match(summary, /Total: \$320/);
     assert.match(summary, /50% Deposit Due Now: \$160/);
     assert.match(summary, /Remaining Balance \(due 2026-12-04\): \$160/);
+  });
+});
+
+describe("Picked Up cleanup and manual review linking", () => {
+  it("hides Picked Up orders that were manually dismissed or are older than 30 days", () => {
+    assert.equal(PICKED_UP_BOARD_WINDOW_DAYS, 30);
+
+    // Recent pickup within 30 days stays visible
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        eventDate: "2026-11-10",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      false,
+    );
+
+    // Explicitly dismissed pickup is hidden immediately
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        eventDate: "2026-11-27",
+        metadata: { boardDismissedAt: "2026-11-28T16:00:00.000Z" },
+        todayKey: "2026-11-28",
+      }),
+      true,
+    );
+
+    // Pickup older than 30 days auto-rolls off the Board
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        eventDate: "2026-10-15",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      true,
+    );
+
+    const recentDone = makeOrder({
+      event_date: "2026-11-20",
+      id: "ord-recent-done",
+      status: "completed",
+    });
+    const dismissedDone = makeOrder({
+      event_date: "2026-11-25",
+      id: "ord-dismissed-done",
+      metadata: { boardDismissedAt: "2026-11-28T16:00:00.000Z" },
+      status: "completed",
+    });
+    const agedDone = makeOrder({
+      event_date: "2026-10-10",
+      id: "ord-aged-done",
+      status: "completed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [recentDone, dismissedDone, agedDone],
+      reviewedOrderIds: new Set(["ord-recent-done"]),
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(tickets.length, 1);
+    assert.equal(tickets[0]?.orderId, "ord-recent-done");
+    assert.equal(tickets[0]?.hasLeftReview, true);
+  });
+
+  it("parses and toggles manual Google review marks cleanly without duplicates", () => {
+    const empty = parseManualReviewedClients(null);
+    assert.deepEqual(empty.customerIds, []);
+    assert.deepEqual(empty.orderIds, []);
+
+    const added = applyManualReviewedToggle(empty, {
+      customerId: "cust-1",
+      nowIso: "2026-11-28T17:00:00.000Z",
+      orderId: "ord-1",
+      reviewed: true,
+    });
+    assert.deepEqual(added.customerIds, ["cust-1"]);
+    assert.deepEqual(added.orderIds, ["ord-1"]);
+
+    const deduped = applyManualReviewedToggle(added, {
+      customerId: "cust-1",
+      nowIso: "2026-11-28T17:01:00.000Z",
+      orderId: "ord-1",
+      reviewed: true,
+    });
+    assert.deepEqual(deduped.customerIds, ["cust-1"]);
+    assert.deepEqual(deduped.orderIds, ["ord-1"]);
+
+    const removed = applyManualReviewedToggle(deduped, {
+      customerId: "cust-1",
+      nowIso: "2026-11-28T17:02:00.000Z",
+      orderId: "ord-1",
+      reviewed: false,
+    });
+    assert.deepEqual(removed.customerIds, []);
+    assert.deepEqual(removed.orderIds, []);
   });
 });

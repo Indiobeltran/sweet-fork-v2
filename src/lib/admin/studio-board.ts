@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 
 import type { Database, Enums, Json, Tables } from "@/types/supabase.generated";
 
+const MANUAL_REVIEWED_CLIENTS_KEY = "studio.manual-reviewed-clients";
+
 type CustomerRow = Tables<"customers">;
 type InquiryRow = Tables<"inquiries">;
 type InquiryItemRow = Tables<"inquiry_items">;
@@ -42,12 +44,14 @@ export const STUDIO_BOARD_STAGES: ReadonlyArray<{
     shortLabel: "Baking",
   },
   {
-    description: "Fulfilled & ready for thank-you review",
+    description: "Recent pickups (last 30 days) · ready for review",
     key: "picked-up",
     label: "Picked Up",
     shortLabel: "Picked Up",
   },
 ] as const;
+
+export const PICKED_UP_BOARD_WINDOW_DAYS = 30;
 
 export type SkylightSyncStatus = "synced" | "fuzzy_match" | "not_synced";
 
@@ -929,6 +933,22 @@ function resolveVipHistory(params: {
   };
 }
 
+export function shouldHidePickedUpOrderFromBoard(params: {
+  eventDate: string;
+  metadata: Json | null | undefined;
+  todayKey: string;
+  windowDays?: number;
+}): boolean {
+  const windowDays = params.windowDays ?? PICKED_UP_BOARD_WINDOW_DAYS;
+  const meta = isJsonRecord(params.metadata) ? params.metadata : null;
+  if (meta && readTrimmedString(meta.boardDismissedAt)) {
+    return true;
+  }
+
+  const cutoffKey = shiftDateKey(params.todayKey, -windowDays);
+  return params.eventDate < cutoffKey;
+}
+
 export function buildStudioBoardTickets(params: {
   calendarEntries: StudioBoardCalendarEntryRow[];
   customerHistories: StudioBoardCustomerHistoryRow[];
@@ -937,11 +957,13 @@ export function buildStudioBoardTickets(params: {
   orders: StudioBoardOrderSource[];
   reviewedCustomerIds?: Set<string>;
   reviewedNamesLower?: Set<string>;
+  reviewedOrderIds?: Set<string>;
   todayKey: string;
 }): StudioBoardTicket[] {
   const googleReviewUrl = params.googleReviewUrl || DEFAULT_GOOGLE_REVIEW_URL;
   const reviewedCustomerIds = params.reviewedCustomerIds ?? new Set<string>();
   const reviewedNamesLower = params.reviewedNamesLower ?? new Set<string>();
+  const reviewedOrderIds = params.reviewedOrderIds ?? new Set<string>();
 
   const convertedInquiryIds = new Set(
     params.orders
@@ -1113,15 +1135,20 @@ export function buildStudioBoardTickets(params: {
     });
   }
 
-  const recentCutoffKey = shiftDateKey(params.todayKey, -90);
-
   for (const order of params.orders) {
     const stage = resolveOrderStage(order.status);
     if (!stage) {
       continue;
     }
 
-    if (stage === "picked-up" && order.event_date < recentCutoffKey) {
+    if (
+      stage === "picked-up" &&
+      shouldHidePickedUpOrderFromBoard({
+        eventDate: order.event_date,
+        metadata: order.metadata,
+        todayKey: params.todayKey,
+      })
+    ) {
       continue;
     }
 
@@ -1244,6 +1271,7 @@ export function buildStudioBoardTickets(params: {
           .join(" · ") || "",
       fulfillmentMethod: order.fulfillment_method,
       hasLeftReview:
+        reviewedOrderIds.has(order.id) ||
         (matchedCustomerId !== null && reviewedCustomerIds.has(matchedCustomerId)) ||
         reviewedNamesLower.has(clientName.trim().toLowerCase()),
       id: `ord:${order.id}`,
@@ -1570,11 +1598,16 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     supabase
       .from("site_settings")
       .select("setting_key, value_json")
-      .in("setting_key", ["gbp.synced-reviews", "studio.google-review-url"]),
+      .in("setting_key", [
+        "gbp.synced-reviews",
+        "studio.google-review-url",
+        MANUAL_REVIEWED_CLIENTS_KEY,
+      ]),
   ]);
 
   const reviewedCustomerIds = new Set<string>();
   const reviewedNamesLower = new Set<string>();
+  const reviewedOrderIds = new Set<string>();
 
   for (const row of (testimonialsRes.data ?? []) as Array<
     Pick<TestimonialRow, "attribution_name" | "customer_id" | "id">
@@ -1587,8 +1620,16 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     }
   }
 
+  const envPlaceId = process.env.GOOGLE_PLACES_PLACE_ID?.trim().replace(/^places\//i, "");
+  const placeWriteReviewUrl = envPlaceId
+    ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(envPlaceId)}`
+    : null;
+
   let googleReviewUrl =
-    process.env.NEXT_PUBLIC_GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL;
+    process.env.NEXT_PUBLIC_GOOGLE_REVIEW_URL?.trim() ||
+    placeWriteReviewUrl ||
+    DEFAULT_GOOGLE_REVIEW_URL;
+  let explicitReviewUrlSet = false;
 
   for (const setting of (settingsRes.data ?? []) as Array<
     Pick<SiteSettingRow, "setting_key" | "value_json">
@@ -1596,15 +1637,24 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     if (setting.setting_key === "studio.google-review-url") {
       if (typeof setting.value_json === "string" && setting.value_json.trim()) {
         googleReviewUrl = setting.value_json.trim();
+        explicitReviewUrlSet = true;
       } else if (isJsonRecord(setting.value_json)) {
         const customUrl = readTrimmedString(setting.value_json.url);
         if (customUrl) {
           googleReviewUrl = customUrl;
+          explicitReviewUrlSet = true;
         }
       }
     }
 
     if (setting.setting_key === "gbp.synced-reviews" && isJsonRecord(setting.value_json)) {
+      if (!explicitReviewUrlSet) {
+        const gbpUrl = readTrimmedString(setting.value_json.reviewRequestUrl);
+        if (gbpUrl) {
+          googleReviewUrl = gbpUrl;
+        }
+      }
+
       const reviews = Array.isArray(setting.value_json.reviews) ? setting.value_json.reviews : [];
       for (const rev of reviews) {
         if (isRecord(rev)) {
@@ -1619,6 +1669,27 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         }
       }
     }
+
+    if (setting.setting_key === MANUAL_REVIEWED_CLIENTS_KEY && isJsonRecord(setting.value_json)) {
+      const cids = Array.isArray(setting.value_json.customerIds)
+        ? setting.value_json.customerIds
+        : [];
+      for (const cid of cids) {
+        const trimmed = readTrimmedString(cid);
+        if (trimmed) {
+          reviewedCustomerIds.add(trimmed);
+        }
+      }
+      const oids = Array.isArray(setting.value_json.orderIds)
+        ? setting.value_json.orderIds
+        : [];
+      for (const oid of oids) {
+        const trimmed = readTrimmedString(oid);
+        if (trimmed) {
+          reviewedOrderIds.add(trimmed);
+        }
+      }
+    }
   }
 
   const tickets = buildStudioBoardTickets({
@@ -1629,6 +1700,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     orders: (ordersRes.data ?? []) as unknown as StudioBoardOrderSource[],
     reviewedCustomerIds,
     reviewedNamesLower,
+    reviewedOrderIds,
     todayKey,
   });
 

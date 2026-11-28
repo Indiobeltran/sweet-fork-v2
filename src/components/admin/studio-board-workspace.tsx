@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   AlertCircle,
+  Archive,
   ArrowRight,
   Award,
   CalendarCheck2,
@@ -39,9 +40,12 @@ import {
 
 import {
   advanceStudioTicketStageAction,
+  closeStudioTicketAction,
+  dismissPickedUpOrderAction,
   quickPriceAndPushSquareAction,
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
+  toggleTicketReviewedAction,
 } from "@/app/admin/(protected)/board-actions";
 import {
   buildCopyForSquareSummary,
@@ -297,6 +301,35 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       targetStage,
     });
 
+    setAdvancingTicketId(null);
+
+    if (!result.ok) {
+      setTickets(previousTickets);
+      setToastBanner({ message: result.message, tone: "warning" });
+      return;
+    }
+
+    setToastBanner({ message: result.message, tone: "positive" });
+    router.refresh();
+  }
+
+  async function handleDismissPickedUpCard(
+    event: ReactMouseEvent<HTMLButtonElement>,
+    ticket: StudioBoardTicket,
+  ) {
+    event.stopPropagation();
+    if (!ticket.orderId || advancingTicketId) {
+      return;
+    }
+
+    const previousTickets = tickets;
+    setAdvancingTicketId(ticket.id);
+
+    runViewTransition(() => {
+      setTickets((current) => current.filter((item) => item.id !== ticket.id));
+    });
+
+    const result = await dismissPickedUpOrderAction({ orderId: ticket.orderId });
     setAdvancingTicketId(null);
 
     if (!result.ok) {
@@ -732,6 +765,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       isAdvancing={advancingTicketId === ticket.id}
                       key={ticket.id}
                       onAdvance={handleOneTapAdvance}
+                      onDismissPickedUp={handleDismissPickedUpCard}
                       onOpen={openInspector}
                       ticket={ticket}
                     />
@@ -767,6 +801,18 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           setToastBanner({ message, tone });
           router.refresh();
         }}
+        onRemoveTicket={(ticketId) => {
+          runViewTransition(() => {
+            setTickets((current) => current.filter((item) => item.id !== ticketId));
+          });
+        }}
+        onToggleReviewedLocal={(ticketId, reviewed) => {
+          setTickets((current) =>
+            current.map((item) =>
+              item.id === ticketId ? { ...item, hasLeftReview: reviewed } : item,
+            ),
+          );
+        }}
         squareConfigured={initialData.squareConfigured}
         ticket={selectedTicket}
       />
@@ -777,11 +823,13 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 function OrderPassCard({
   isAdvancing,
   onAdvance,
+  onDismissPickedUp,
   onOpen,
   ticket,
 }: {
   isAdvancing: boolean;
   onAdvance: (event: ReactMouseEvent<HTMLButtonElement>, ticket: StudioBoardTicket) => void;
+  onDismissPickedUp: (event: ReactMouseEvent<HTMLButtonElement>, ticket: StudioBoardTicket) => void;
   onOpen: (ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) => void;
   ticket: StudioBoardTicket;
 }) {
@@ -993,8 +1041,10 @@ function OrderPassCard({
         style={{ borderTop: "1px solid var(--hairline)" }}
       >
         <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
-          {ticket.stage === "picked-up" && !ticket.hasLeftReview
-            ? "Ready for Google review ask"
+          {ticket.stage === "picked-up"
+            ? ticket.hasLeftReview
+              ? "5★ Review Linked"
+              : "Ready for review ask"
             : ticket.relativeDateLabel}
         </span>
 
@@ -1019,19 +1069,41 @@ function OrderPassCard({
             <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
             <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
-        ) : ticket.stage === "picked-up" && !ticket.hasLeftReview && ticket.reviewSmsHref ? (
-          <a
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
-            href={ticket.reviewSmsHref}
-            onClick={(event) => event.stopPropagation()}
-            style={{
-              background: "var(--brand-gold-soft)",
-              color: "var(--brand-gold-deep)",
-            }}
-          >
-            <Star className="h-3 w-3" strokeWidth={1.75} />
-            <span>Text Review Link</span>
-          </a>
+        ) : ticket.stage === "picked-up" ? (
+          <div className="flex items-center gap-1.5">
+            {!ticket.hasLeftReview && ticket.reviewSmsHref ? (
+              <a
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold"
+                href={ticket.reviewSmsHref}
+                onClick={(event) => event.stopPropagation()}
+                style={{
+                  background: "var(--brand-gold-soft)",
+                  color: "var(--brand-gold-deep)",
+                }}
+              >
+                <Star className="h-3 w-3" strokeWidth={1.75} />
+                <span>Review Text</span>
+              </a>
+            ) : null}
+            {ticket.orderId ? (
+              <button
+                aria-label={`Clear ${ticket.clientName} from Board`}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+                disabled={isAdvancing}
+                onClick={(event) => onDismissPickedUp(event, ticket)}
+                style={{
+                  background: "var(--bg-inset)",
+                  border: "1px solid var(--hairline)",
+                  color: "var(--ink-secondary)",
+                }}
+                title="Clear from Board (order stays saved in Client Book)"
+                type="button"
+              >
+                <Archive className="h-3 w-3" strokeWidth={1.75} />
+                <span>{isAdvancing ? "Clearing…" : "Clear"}</span>
+              </button>
+            ) : null}
+          </div>
         ) : (
           <span
             className="inline-flex items-center gap-1 text-xs font-medium"
@@ -1051,6 +1123,8 @@ function TicketInspectorDialog({
   onChangeTab,
   onClose,
   onNotify,
+  onRemoveTicket,
+  onToggleReviewedLocal,
   squareConfigured,
   ticket,
 }: {
@@ -1058,6 +1132,8 @@ function TicketInspectorDialog({
   onChangeTab: (tab: InspectorTabKey) => void;
   onClose: () => void;
   onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
+  onRemoveTicket: (ticketId: string) => void;
+  onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
   squareConfigured: boolean;
   ticket: StudioBoardTicket | null;
 }) {
@@ -1099,6 +1175,7 @@ function TicketInspectorDialog({
   const [emailSubject, setEmailSubject] = useState(ticket?.intakeReview.emailSubject ?? "");
   const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
   const [copiedReply, setCopiedReply] = useState(false);
+  const [confirmingClose, setConfirmingClose] = useState(false);
 
   const [isPending, startTransition] = useTransition();
 
@@ -1271,6 +1348,58 @@ function TicketInspectorDialog({
       if (res.ok) {
         onClose();
       }
+    });
+  }
+
+  function handleConfirmCloseTicket() {
+    if (!ticket) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await closeStudioTicketAction({
+        inquiryId: ticket.inquiryId,
+        kind: ticket.kind,
+        orderId: ticket.orderId,
+        reason: ticket.stage === "baking" ? "cancelled" : "no_response",
+      });
+      if (res.ok) {
+        onRemoveTicket(ticket.id);
+        onClose();
+      }
+      onNotify(res.message, res.ok ? "neutral" : "warning");
+    });
+  }
+
+  function handleClearPickedUp() {
+    if (!ticket?.orderId) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await dismissPickedUpOrderAction({
+        orderId: ticket.orderId as string,
+      });
+      if (res.ok) {
+        onRemoveTicket(ticket.id);
+        onClose();
+      }
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handleToggleReviewed(reviewed: boolean) {
+    if (!ticket) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await toggleTicketReviewedAction({
+        customerId: ticket.clientId,
+        orderId: ticket.orderId,
+        reviewed,
+      });
+      if (res.ok) {
+        onToggleReviewedLocal(ticket.id, reviewed);
+      }
+      onNotify(res.message, res.ok ? "positive" : "warning");
     });
   }
 
@@ -1644,20 +1773,7 @@ function TicketInspectorDialog({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <Link
-                  className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline"
-                  href={
-                    ticket.orderId
-                      ? `/admin/orders/${ticket.orderId}`
-                      : `/admin/inquiries/${ticket.inquiryId}`
-                  }
-                  style={{ color: "var(--ink-secondary)" }}
-                >
-                  <span>Open full {ticket.orderId ? "order" : "inquiry"} record</span>
-                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </Link>
-
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                 <button
                   className="btn-island"
                   disabled={isPending}
@@ -2067,7 +2183,7 @@ function TicketInspectorDialog({
                 )}
               </div>
 
-              {/* Picked-Up Google Review Link Ask */}
+              {/* Picked-Up Google Review Link Ask OR Linked Status */}
               {ticket.stage === "picked-up" && !ticket.hasLeftReview ? (
                 <div
                   className="space-y-3 rounded-2xl p-4"
@@ -2097,7 +2213,17 @@ function TicketInspectorDialog({
                     value={reviewDraft}
                   />
 
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      className="btn-soft !px-3 !py-1.5 text-xs"
+                      disabled={isPending}
+                      onClick={() => handleToggleReviewed(true)}
+                      type="button"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Mark Already Reviewed</span>
+                    </button>
+
                     {liveReviewSmsHref ? (
                       <a className="btn-island" href={liveReviewSmsHref}>
                         <span className="btn-island-circle">
@@ -2108,9 +2234,148 @@ function TicketInspectorDialog({
                     ) : null}
                   </div>
                 </div>
+              ) : ticket.stage === "picked-up" && ticket.hasLeftReview ? (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
+                  style={{
+                    background: "var(--brand-sage-soft)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <Star
+                      className="h-4 w-4"
+                      strokeWidth={1.75}
+                      style={{ color: "var(--brand-sage)" }}
+                    />
+                    <div>
+                      <div className="studio-h3">5-Star Google Review Linked</div>
+                      <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                        Ready to clear from your Board whenever you&apos;d like.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      className="btn-soft !px-3 !py-1.5 text-xs"
+                      disabled={isPending}
+                      onClick={() => handleToggleReviewed(false)}
+                      type="button"
+                    >
+                      Undo mark
+                    </button>
+                    {ticket.orderId ? (
+                      <button
+                        className="btn-soft !px-3 !py-1.5 text-xs"
+                        disabled={isPending}
+                        onClick={handleClearPickedUp}
+                        type="button"
+                      >
+                        <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>Clear from Board</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               ) : null}
             </div>
           ) : null}
+
+          {/* Persistent Ticket Sheet Footer: Full Record Link + Close / Clear Actions */}
+          <div
+            className="mt-5 space-y-3 pt-4"
+            style={{ borderTop: "1px solid var(--hairline)" }}
+          >
+            {confirmingClose ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5"
+                style={{
+                  background: "var(--brand-rose-soft)",
+                  border: "1px solid var(--hairline)",
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
+                    {ticket.stage === "baking"
+                      ? "Cancel this order & remove from Board?"
+                      : "Close as No Response / Declined?"}
+                  </p>
+                  <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
+                    History stays saved in your tables &amp; Client Book.
+                    {ticket.squareInvoiceNumber
+                      ? ` Remember to cancel Square #${ticket.squareInvoiceNumber} if already sent.`
+                      : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    disabled={isPending}
+                    onClick={() => setConfirmingClose(false)}
+                    type="button"
+                  >
+                    Keep Open
+                  </button>
+                  <button
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition-transform active:scale-95"
+                    disabled={isPending}
+                    onClick={handleConfirmCloseTicket}
+                    style={{
+                      background: "var(--brand-rose-deep)",
+                      color: "#FFFFFF",
+                    }}
+                    type="button"
+                  >
+                    <span>{isPending ? "Closing…" : "Confirm Close"}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <Link
+                  className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline"
+                  href={
+                    ticket.orderId
+                      ? `/admin/orders/${ticket.orderId}`
+                      : `/admin/inquiries/${ticket.inquiryId}`
+                  }
+                  style={{ color: "var(--ink-secondary)" }}
+                >
+                  <span>Open full {ticket.orderId ? "order" : "inquiry"} record</span>
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Link>
+
+                {ticket.stage === "picked-up" && ticket.orderId ? (
+                  <button
+                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    disabled={isPending}
+                    onClick={handleClearPickedUp}
+                    type="button"
+                  >
+                    <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{isPending ? "Clearing…" : "Clear from Board"}</span>
+                  </button>
+                ) : ticket.stage !== "picked-up" ? (
+                  <button
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                    disabled={isPending}
+                    onClick={() => setConfirmingClose(true)}
+                    style={{
+                      background: "var(--bg-inset)",
+                      border: "1px solid var(--hairline)",
+                      color: "var(--brand-rose-deep)",
+                    }}
+                    type="button"
+                  >
+                    <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>
+                      {ticket.stage === "baking" ? "Cancel Order" : "No Response / Close"}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </dialog>
