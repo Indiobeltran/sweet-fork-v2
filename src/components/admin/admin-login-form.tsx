@@ -1,12 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { ArrowRight, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { LoaderCircle, LockKeyhole } from "lucide-react";
+import { useState, useTransition } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { createClient } from "@/lib/supabase/browser";
 
 type AdminLoginFormProps = {
@@ -25,7 +22,7 @@ export function AdminLoginForm({ disabled = false }: AdminLoginFormProps) {
       const password = String(formData.get("password") ?? "");
 
       if (!supabase) {
-        setError("Admin login is not available until Supabase is configured for this workspace.");
+        setError("Studio sign-in is not available until Supabase is configured for this workspace.");
         return;
       }
 
@@ -37,63 +34,76 @@ export function AdminLoginForm({ disabled = false }: AdminLoginFormProps) {
       });
 
       if (signInError) {
-        setError("We couldn’t sign you in with those details. Please check your email and password.");
+        setError(
+          "We couldn’t sign you in with those details. Please check your email and password.",
+        );
         return;
       }
 
-      router.replace("/admin/inquiries");
+      router.replace("/admin");
       router.refresh();
     });
   }
 
   return (
-    <form action={handleSubmit} className="space-y-5">
-      <div>
-        <Label htmlFor="email">Admin email</Label>
-        <Input
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          disabled={disabled || isPending}
-          placeholder="owner@sweetforkbakery.com"
-          required
-        />
-      </div>
+    <form action={handleSubmit} className="space-y-4">
+      <div className="field-group">
+        <div className="field-row">
+          <label htmlFor="email" className="field-label">
+            Email address
+          </label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            enterKeyHint="next"
+            disabled={disabled || isPending}
+            placeholder="melissa@thesweetfork.com"
+            required
+            className="field-input"
+          />
+        </div>
 
-      <div>
-        <Label htmlFor="password">Password</Label>
-        <Input
-          id="password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          disabled={disabled || isPending}
-          placeholder="Enter your password"
-          required
-        />
+        <div className="field-row">
+          <label htmlFor="password" className="field-label">
+            Password
+          </label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            enterKeyHint="go"
+            disabled={disabled || isPending}
+            placeholder="Enter your password"
+            required
+            className="field-input"
+          />
+        </div>
       </div>
 
       {error ? (
-        <p role="alert" className="text-sm leading-7 text-rose-700">
+        <p
+          role="alert"
+          className="rounded-[12px] border border-[var(--brand-rose)]/35 bg-[var(--brand-rose-soft)] px-3.5 py-2.5 text-sm leading-5 text-[var(--brand-rose-deep)]"
+        >
           {error}
         </p>
       ) : null}
 
-      <Button
-        type="submit"
-        className="w-full"
-        disabled={disabled || isPending}
-        icon={
-          isPending ? (
-            <LoaderCircle className="h-4 w-4 animate-spin" />
+      <button type="submit" disabled={disabled || isPending} className="btn-island w-full">
+        <span className="btn-island-circle" aria-hidden="true">
+          {isPending ? (
+            <LoaderCircle className="h-4 w-4 animate-spin" strokeWidth={2} />
           ) : (
-            <LockKeyhole className="h-4 w-4" />
-          )
-        }
-      >
-        {isPending ? "Signing in..." : "Open inquiry desk"}
-      </Button>
+            <ArrowRight className="h-4 w-4" strokeWidth={2} />
+          )}
+        </span>
+        <span>{isPending ? "Opening Studio..." : "Open Studio"}</span>
+      </button>
     </form>
   );
 }

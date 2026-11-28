@@ -1,0 +1,1419 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+
+import type { Database, Enums, Json, Tables, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
+
+type OrderRow = Tables<"orders">;
+type OrderItemRow = Tables<"order_items">;
+type CustomerRow = Tables<"customers">;
+type PaymentRow = Tables<"payments">;
+type JsonRecord = Record<string, Json>;
+
+export type SquareEnvironment = "production" | "sandbox";
+
+export type SquareConfig = {
+  accessToken: string | null;
+  environment: SquareEnvironment;
+  locationId: string | null;
+  webhookNotificationUrl: string | null;
+  webhookSignatureKey: string | null;
+};
+
+export type PushOrderDraftResult =
+  | {
+      invoiceId: string;
+      invoiceNumber: string;
+      invoiceUrl: string;
+      message: string;
+      ok: true;
+      status: string;
+    }
+  | {
+      message: string;
+      ok: false;
+      reason: "api_error" | "invalid_amount" | "not_configured" | "not_found";
+    };
+
+export type ProcessSquareWebhookResult = {
+  eventType: string;
+  handled: boolean;
+  message: string;
+  ok: boolean;
+  orderId: string | null;
+  paymentInserted: boolean;
+  paymentStatus: Enums<"payment_status"> | null;
+  promotedToBaking: boolean;
+  squareStatus: string | null;
+};
+
+export type SyncSquareInvoicesResult =
+  | {
+      message: string;
+      ok: true;
+      syncedCount: number;
+      updatedOrderIds: string[];
+    }
+  | {
+      message: string;
+      ok: false;
+      reason: "api_error" | "not_configured";
+      syncedCount: number;
+      updatedOrderIds: string[];
+    };
+
+export type SquareOrderBundle = Pick<
+  OrderRow,
+  | "balance_due_amount"
+  | "confirmed_at"
+  | "customer_id"
+  | "delivery_address"
+  | "deposit_due_amount"
+  | "event_date"
+  | "event_type"
+  | "fulfillment_method"
+  | "fulfillment_window"
+  | "id"
+  | "inquiry_id"
+  | "internal_summary"
+  | "metadata"
+  | "payment_status"
+  | "status"
+  | "total_amount"
+  | "venue_address"
+  | "venue_name"
+> & {
+  customers: Pick<CustomerRow, "email" | "full_name" | "id" | "phone"> | null;
+  order_items: Array<
+    Pick<
+      OrderItemRow,
+      | "cookie_count"
+      | "cupcake_count"
+      | "design_notes"
+      | "flavor_notes"
+      | "id"
+      | "kit_count"
+      | "line_total"
+      | "macaron_count"
+      | "product_label"
+      | "product_type"
+      | "quantity"
+      | "servings"
+      | "wedding_servings"
+    >
+  > | null;
+  payments: Array<
+    Pick<
+      PaymentRow,
+      "amount" | "id" | "payment_type" | "provider_intent_id" | "reference_code" | "status"
+    >
+  > | null;
+};
+
+export interface SquarePersistenceAdapter {
+  ensureOrderCalendarEntry(order: {
+    customerId: string;
+    customerName: string;
+    eventDate: string;
+    eventType: string;
+    fulfillmentMethod: Enums<"fulfillment_method">;
+    fulfillmentWindow: string | null;
+    inquiryId: string | null;
+    orderId: string;
+    venueAddress: string | null;
+    venueName: string | null;
+  }): Promise<void>;
+  findOrderForSquareInvoice(lookup: {
+    invoiceId: string | null;
+    invoiceNumber: string | null;
+    orderReferenceId: string | null;
+  }): Promise<SquareOrderBundle | null>;
+  insertPayment(payment: TablesInsert<"payments">): Promise<void>;
+  listCandidateOrdersForSync(): Promise<SquareOrderBundle[]>;
+  loadOrderById(orderId: string): Promise<SquareOrderBundle | null>;
+  touchCustomerLastOrderAt(customerId: string, isoTimestamp: string): Promise<void>;
+  updateOrder(orderId: string, patch: TablesUpdate<"orders">): Promise<void>;
+}
+
+export type SquareRuntimeOptions = {
+  adapter?: SquarePersistenceAdapter;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  now?: Date;
+};
+
+const SQUARE_API_VERSION = "2025-01-23";
+const BUSINESS_TIME_ZONE = "America/Denver";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isJsonRecord(value: Json | null | undefined): value is JsonRecord {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readTrimmedString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function getBusinessDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: BUSINESS_TIME_ZONE,
+    year: "numeric",
+  }).formatToParts(date);
+  const year = parts.find((part) => part.type === "year")?.value ?? "1970";
+  const month = parts.find((part) => part.type === "month")?.value ?? "01";
+  const day = parts.find((part) => part.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+function shiftDateKeyDays(dateKey: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!match) {
+    return dateKey;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays, 12));
+  return shifted.toISOString().slice(0, 10);
+}
+
+function roundMoney(amount: number): number {
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
+function toCents(amount: number): number {
+  return Math.max(0, Math.round((amount + Number.EPSILON) * 100));
+}
+
+function computeOrderPaymentSnapshot(
+  order: Pick<OrderRow, "deposit_due_amount" | "total_amount">,
+  payments: Array<Pick<PaymentRow, "amount" | "payment_type" | "status">>,
+): {
+  balanceDue: number;
+  isPartialDeposit: boolean;
+  paymentStatus: Enums<"payment_status">;
+  totalPaid: number;
+} {
+  let depositPaid = 0;
+  let finalPaid = 0;
+  let otherPaid = 0;
+  let refundTotal = 0;
+
+  for (const payment of payments) {
+    if (payment.status === "paid") {
+      if (payment.payment_type === "deposit") {
+        depositPaid += payment.amount;
+      } else if (payment.payment_type === "balance" || payment.payment_type === "full") {
+        finalPaid += payment.amount;
+      } else if (payment.payment_type === "refund") {
+        refundTotal += payment.amount;
+      } else {
+        otherPaid += payment.amount;
+      }
+    } else if (payment.status === "refunded") {
+      refundTotal += payment.amount;
+    }
+  }
+
+  const totalPaid = depositPaid + finalPaid + otherPaid - refundTotal;
+  const balanceDue = Math.max(roundMoney(order.total_amount - totalPaid), 0);
+
+  let paymentStatus: Enums<"payment_status"> = "unpaid";
+  let isPartialDeposit = false;
+
+  if (refundTotal > 0 && totalPaid <= 0) {
+    paymentStatus = "refunded";
+  } else if (order.total_amount > 0 && totalPaid + 1e-6 >= order.total_amount) {
+    paymentStatus = "paid";
+  } else if (totalPaid > 0) {
+    if (order.deposit_due_amount > 0 && totalPaid + 1e-6 < order.deposit_due_amount) {
+      paymentStatus = "unpaid";
+      isPartialDeposit = true;
+    } else {
+      paymentStatus = "deposit-paid";
+    }
+  }
+
+  return {
+    balanceDue,
+    isPartialDeposit,
+    paymentStatus,
+    totalPaid: Math.max(roundMoney(totalPaid), 0),
+  };
+}
+
+export function getSquareConfig(env: NodeJS.ProcessEnv = process.env): SquareConfig {
+  const rawEnv = env.SQUARE_ENVIRONMENT?.trim().toLowerCase();
+  const environment: SquareEnvironment = rawEnv === "sandbox" ? "sandbox" : "production";
+
+  return {
+    accessToken: readTrimmedString(env.SQUARE_ACCESS_TOKEN),
+    environment,
+    locationId: readTrimmedString(env.SQUARE_LOCATION_ID),
+    webhookNotificationUrl: readTrimmedString(env.SQUARE_WEBHOOK_NOTIFICATION_URL),
+    webhookSignatureKey: readTrimmedString(env.SQUARE_WEBHOOK_SIGNATURE_KEY),
+  };
+}
+
+export function isSquareConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(getSquareConfig(env).accessToken);
+}
+
+function getSquareBaseUrl(environment: SquareEnvironment): string {
+  return environment === "sandbox"
+    ? "https://connect.squareupsandbox.com"
+    : "https://connect.squareup.com";
+}
+
+function getSquareDashboardInvoiceUrl(invoiceId: string, environment: SquareEnvironment): string {
+  return environment === "sandbox"
+    ? `https://squareupsandbox.com/dashboard/invoices/${invoiceId}`
+    : `https://squareup.com/dashboard/invoices/${invoiceId}`;
+}
+
+function mergeSquareOrderMetadata(
+  current: Json,
+  patch: {
+    squareCustomerId?: string | null;
+    squareInvoiceId?: string | null;
+    squareInvoiceNumber?: string | null;
+    squareInvoiceStatus?: string | null;
+    squareInvoiceUrl?: string | null;
+    squareOrderId?: string | null;
+  },
+): Json {
+  const next: JsonRecord = isJsonRecord(current) ? { ...current } : {};
+
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (value === null || value.trim().length === 0) {
+      delete next[key];
+    } else {
+      next[key] = value.trim();
+    }
+  }
+
+  return next;
+}
+
+function createDefaultSupabasePersistenceAdapter(): SquarePersistenceAdapter {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const adminKey =
+    process.env.SUPABASE_SECRET_KEY?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+  if (!url || !adminKey) {
+    throw new Error("Supabase admin credentials are not configured.");
+  }
+
+  const supabase = createClient<Database>(url, adminKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+
+  const orderSelect =
+    "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, confirmed_at, internal_summary, metadata, customers(id, full_name, email, phone), order_items(id, product_label, product_type, quantity, servings, cupcake_count, cookie_count, macaron_count, kit_count, wedding_servings, flavor_notes, design_notes, line_total), payments(id, amount, payment_type, status, provider_intent_id, reference_code)";
+
+  return {
+    async ensureOrderCalendarEntry(input) {
+      const { data: existing } = await supabase
+        .from("calendar_entries")
+        .select("id")
+        .eq("order_id", input.orderId)
+        .limit(1)
+        .maybeSingle();
+
+      if (existing?.id) {
+        return;
+      }
+
+      const startsAt = `${input.eventDate.slice(0, 10)}T17:00:00.000Z`;
+      const locationText =
+        input.fulfillmentMethod === "delivery"
+          ? input.venueName ?? input.venueAddress ?? "Northern Utah delivery"
+          : "Centerville studio pickup";
+
+      await supabase.from("calendar_entries").insert({
+        all_day: !input.fulfillmentWindow,
+        customer_id: input.customerId,
+        entry_type: input.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+        inquiry_id: input.inquiryId,
+        is_private: false,
+        location_text: locationText,
+        notes: input.fulfillmentWindow
+          ? `Window: ${input.fulfillmentWindow}`
+          : "Auto-scheduled when Square deposit locked Baking.",
+        order_id: input.orderId,
+        starts_at: startsAt,
+        title: `${input.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${input.customerName} · ${input.eventType}`,
+      });
+    },
+
+    async findOrderForSquareInvoice(lookup) {
+      if (lookup.orderReferenceId && /^[0-9a-f-]{36}$/i.test(lookup.orderReferenceId)) {
+        const { data } = await supabase
+          .from("orders")
+          .select(orderSelect)
+          .eq("id", lookup.orderReferenceId)
+          .maybeSingle();
+        if (data) {
+          return data as unknown as SquareOrderBundle;
+        }
+      }
+
+      const { data: candidates, error } = await supabase
+        .from("orders")
+        .select(orderSelect)
+        .neq("status", "cancelled")
+        .order("updated_at", { ascending: false })
+        .limit(200);
+
+      if (error || !candidates) {
+        return null;
+      }
+
+      const bundles = candidates as unknown as SquareOrderBundle[];
+      return (
+        bundles.find((row) => {
+          const meta = isJsonRecord(row.metadata) ? row.metadata : null;
+          if (!meta) {
+            return false;
+          }
+          const metaInvoiceId = readTrimmedString(meta.squareInvoiceId);
+          const metaInvoiceNumber = readTrimmedString(meta.squareInvoiceNumber);
+
+          return (
+            (lookup.invoiceId !== null && metaInvoiceId === lookup.invoiceId) ||
+            (lookup.invoiceNumber !== null && metaInvoiceNumber === lookup.invoiceNumber)
+          );
+        }) ?? null
+      );
+    },
+
+    async insertPayment(payment) {
+      const { error } = await supabase.from("payments").insert(payment);
+      if (error) {
+        throw error;
+      }
+    },
+
+    async listCandidateOrdersForSync() {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(orderSelect)
+        .neq("status", "cancelled")
+        .order("updated_at", { ascending: false })
+        .limit(200);
+
+      if (error || !data) {
+        return [];
+      }
+
+      return data as unknown as SquareOrderBundle[];
+    },
+
+    async loadOrderById(orderId) {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(orderSelect)
+        .eq("id", orderId)
+        .maybeSingle();
+
+      if (error || !data) {
+        return null;
+      }
+
+      return data as unknown as SquareOrderBundle;
+    },
+
+    async touchCustomerLastOrderAt(customerId, isoTimestamp) {
+      await supabase
+        .from("customers")
+        .update({ last_order_at: isoTimestamp })
+        .eq("id", customerId);
+    },
+
+    async updateOrder(orderId, patch) {
+      const { error } = await supabase.from("orders").update(patch).eq("id", orderId);
+      if (error) {
+        throw error;
+      }
+    },
+  };
+}
+
+async function squareFetchJson(
+  path: string,
+  init: {
+    accessToken: string;
+    body?: Record<string, unknown>;
+    environment: SquareEnvironment;
+    fetchImpl: typeof fetch;
+    method: "GET" | "POST" | "PUT";
+  },
+): Promise<{ data: Record<string, unknown>; ok: boolean; status: number }> {
+  const response = await init.fetchImpl(`${getSquareBaseUrl(init.environment)}${path}`, {
+    body: init.body ? JSON.stringify(init.body) : undefined,
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${init.accessToken}`,
+      "Content-Type": "application/json",
+      "Square-Version": SQUARE_API_VERSION,
+    },
+    method: init.method,
+  });
+
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      const json = JSON.parse(text) as unknown;
+      if (isRecord(json)) {
+        parsed = json;
+      }
+    } catch {
+      parsed = {};
+    }
+  }
+
+  return {
+    data: parsed,
+    ok: response.ok,
+    status: response.status,
+  };
+}
+
+function extractSquareErrorMessage(data: Record<string, unknown>, fallback: string): string {
+  const errors = Array.isArray(data.errors) ? data.errors : [];
+  const first = errors[0];
+  if (isRecord(first)) {
+    const detail = readTrimmedString(first.detail);
+    if (detail) {
+      return detail;
+    }
+  }
+  return fallback;
+}
+
+async function resolveSquareLocationId(
+  config: SquareConfig,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  if (config.locationId) {
+    return config.locationId;
+  }
+
+  const res = await squareFetchJson("/v2/locations", {
+    accessToken: config.accessToken!,
+    environment: config.environment,
+    fetchImpl,
+    method: "GET",
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      extractSquareErrorMessage(res.data, "Unable to read Square location list."),
+    );
+  }
+
+  const locations = Array.isArray(res.data.locations) ? res.data.locations : [];
+  const active =
+    locations.find((loc) => isRecord(loc) && loc.status === "ACTIVE" && typeof loc.id === "string") ??
+    locations.find((loc) => isRecord(loc) && typeof loc.id === "string");
+
+  if (!isRecord(active) || typeof active.id !== "string") {
+    throw new Error("No active Square location was found on this Square account.");
+  }
+
+  return active.id;
+}
+
+function splitCustomerName(fullName: string): { familyName?: string; givenName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) {
+    return { givenName: "Sweet Fork Client" };
+  }
+  if (parts.length === 1) {
+    return { givenName: parts[0] };
+  }
+  return {
+    familyName: parts.slice(1).join(" "),
+    givenName: parts[0],
+  };
+}
+
+function normalizeE164Phone(phone: string | null | undefined): string | undefined {
+  if (!phone) {
+    return undefined;
+  }
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+${digits}`;
+  }
+  return undefined;
+}
+
+async function ensureSquareCustomerId(params: {
+  accessToken: string;
+  customer: Pick<CustomerRow, "email" | "full_name" | "id" | "phone"> | null;
+  environment: SquareEnvironment;
+  existingSquareCustomerId: string | null;
+  fetchImpl: typeof fetch;
+}): Promise<{ hasEmail: boolean; squareCustomerId: string }> {
+  const email = readTrimmedString(params.customer?.email ?? null);
+  const fullName = params.customer?.full_name ?? "Sweet Fork Client";
+  const phone = normalizeE164Phone(params.customer?.phone);
+
+  if (params.existingSquareCustomerId) {
+    return {
+      hasEmail: Boolean(email),
+      squareCustomerId: params.existingSquareCustomerId,
+    };
+  }
+
+  if (email) {
+    const searchRes = await squareFetchJson("/v2/customers/search", {
+      accessToken: params.accessToken,
+      body: {
+        limit: 1,
+        query: {
+          filter: {
+            email_address: {
+              exact: email,
+            },
+          },
+        },
+      },
+      environment: params.environment,
+      fetchImpl: params.fetchImpl,
+      method: "POST",
+    });
+
+    if (searchRes.ok && Array.isArray(searchRes.data.customers)) {
+      const matched = searchRes.data.customers[0];
+      if (isRecord(matched) && typeof matched.id === "string") {
+        return {
+          hasEmail: true,
+          squareCustomerId: matched.id,
+        };
+      }
+    }
+  }
+
+  const { familyName, givenName } = splitCustomerName(fullName);
+  const createRes = await squareFetchJson("/v2/customers", {
+    accessToken: params.accessToken,
+    body: {
+      ...(email ? { email_address: email } : {}),
+      ...(familyName ? { family_name: familyName } : {}),
+      given_name: givenName,
+      idempotency_key: randomUUID(),
+      ...(phone ? { phone_number: phone } : {}),
+      ...(params.customer?.id ? { reference_id: params.customer.id } : {}),
+    },
+    environment: params.environment,
+    fetchImpl: params.fetchImpl,
+    method: "POST",
+  });
+
+  if (!createRes.ok || !isRecord(createRes.data.customer) || typeof createRes.data.customer.id !== "string") {
+    throw new Error(
+      extractSquareErrorMessage(createRes.data, "Square customer creation failed."),
+    );
+  }
+
+  return {
+    hasEmail: Boolean(email),
+    squareCustomerId: createRes.data.customer.id,
+  };
+}
+
+function summarizeOrderItemForInvoice(
+  item: NonNullable<SquareOrderBundle["order_items"]>[number],
+): string {
+  const details: string[] = [];
+  if (item.product_type === "custom-cake" || item.product_type === "wedding-cake") {
+    const servings = item.wedding_servings ?? item.servings;
+    if (servings) {
+      details.push(`${servings} servings`);
+    }
+  } else if (item.product_type === "cupcakes" && item.cupcake_count) {
+    details.push(`${item.cupcake_count} cupcakes`);
+  } else if (item.product_type === "sugar-cookies" && item.cookie_count) {
+    details.push(`${item.cookie_count} cookies`);
+  } else if (item.product_type === "macarons" && item.macaron_count) {
+    details.push(`${item.macaron_count} macarons`);
+  } else if (item.product_type === "diy-kit" && item.kit_count) {
+    details.push(`${item.kit_count} kits`);
+  }
+
+  if (item.flavor_notes) {
+    details.push(item.flavor_notes);
+  }
+  if (item.design_notes) {
+    details.push(item.design_notes);
+  }
+
+  return details.join(" · ");
+}
+
+function buildSquareOrderLineItems(order: SquareOrderBundle): Array<Record<string, unknown>> {
+  const totalCents = toCents(order.total_amount);
+  const items = order.order_items ?? [];
+
+  if (items.length === 0) {
+    return [
+      {
+        base_price_money: {
+          amount: totalCents,
+          currency: "USD",
+        },
+        name: `Custom ${order.event_type} Order`,
+        ...(order.internal_summary ? { note: order.internal_summary } : {}),
+        quantity: "1",
+      },
+    ];
+  }
+
+  const explicitSumCents = items.reduce(
+    (sum, item) => sum + (item.line_total !== null ? toCents(item.line_total) : 0),
+    0,
+  );
+
+  if (explicitSumCents === totalCents && items.every((item) => item.line_total !== null)) {
+    return items.map((item) => {
+      const note = summarizeOrderItemForInvoice(item);
+      return {
+        base_price_money: {
+          amount: toCents(item.line_total ?? 0),
+          currency: "USD",
+        },
+        name: item.product_label || "Custom Bakery Item",
+        ...(note ? { note } : {}),
+        quantity: "1",
+      };
+    });
+  }
+
+  const shareFloor = Math.floor(totalCents / items.length);
+  const remainder = totalCents - shareFloor * items.length;
+
+  return items.map((item, index) => {
+    const note = summarizeOrderItemForInvoice(item);
+    return {
+      base_price_money: {
+        amount: shareFloor + (index === 0 ? remainder : 0),
+        currency: "USD",
+      },
+      name: item.product_label || "Custom Bakery Item",
+      ...(note ? { note } : {}),
+      quantity: "1",
+    };
+  });
+}
+
+export function buildSquarePaymentRequests(params: {
+  depositDueAmount: number;
+  eventDate: string;
+  todayKey: string;
+  totalAmount: number;
+}): {
+  depositAmountDollars: number;
+  paymentRequests: Array<Record<string, unknown>>;
+} {
+  const totalCents = toCents(params.totalAmount);
+  const requestedDepositCents =
+    params.depositDueAmount > 0 && params.depositDueAmount < params.totalAmount
+      ? toCents(params.depositDueAmount)
+      : params.depositDueAmount >= params.totalAmount
+        ? totalCents
+        : Math.round(totalCents * 0.5);
+
+  const dayBeforeEvent = shiftDateKeyDays(params.eventDate.slice(0, 10), -1);
+  const balanceDueDate =
+    dayBeforeEvent >= params.todayKey
+      ? dayBeforeEvent
+      : params.eventDate.slice(0, 10) >= params.todayKey
+        ? params.eventDate.slice(0, 10)
+        : params.todayKey;
+  const depositDueDate = params.todayKey <= balanceDueDate ? params.todayKey : balanceDueDate;
+
+  if (requestedDepositCents > 0 && requestedDepositCents < totalCents) {
+    return {
+      depositAmountDollars: roundMoney(requestedDepositCents / 100),
+      paymentRequests: [
+        {
+          due_date: depositDueDate,
+          fixed_amount_requested_money: {
+            amount: requestedDepositCents,
+            currency: "USD",
+          },
+          request_type: "DEPOSIT",
+          tipping_enabled: false,
+        },
+        {
+          due_date: balanceDueDate,
+          request_type: "BALANCE",
+          tipping_enabled: true,
+        },
+      ],
+    };
+  }
+
+  return {
+    depositAmountDollars: roundMoney(totalCents / 100),
+    paymentRequests: [
+      {
+        due_date: balanceDueDate,
+        request_type: "BALANCE",
+        tipping_enabled: true,
+      },
+    ],
+  };
+}
+
+export async function pushOrderDraftToSquare(
+  orderId: string,
+  options: SquareRuntimeOptions = {},
+): Promise<PushOrderDraftResult> {
+  const config = getSquareConfig(options.env);
+  if (!config.accessToken) {
+    return {
+      message:
+        "Square API is not connected yet. Add SQUARE_ACCESS_TOKEN in environment settings or use Copy for Square.",
+      ok: false,
+      reason: "not_configured",
+    };
+  }
+
+  const adapter = options.adapter ?? createDefaultSupabasePersistenceAdapter();
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const now = options.now ?? new Date();
+  const order = await adapter.loadOrderById(orderId);
+
+  if (!order) {
+    return {
+      message: "Order could not be found in Studio.",
+      ok: false,
+      reason: "not_found",
+    };
+  }
+
+  if (!Number.isFinite(order.total_amount) || order.total_amount <= 0) {
+    return {
+      message: "Enter an order total greater than $0 before pushing a Square draft invoice.",
+      ok: false,
+      reason: "invalid_amount",
+    };
+  }
+
+  try {
+    const locationId = await resolveSquareLocationId(config, fetchImpl);
+    const currentMeta = isJsonRecord(order.metadata) ? order.metadata : {};
+    const existingSquareCustomerId = readTrimmedString(currentMeta.squareCustomerId);
+
+    const { hasEmail, squareCustomerId } = await ensureSquareCustomerId({
+      accessToken: config.accessToken,
+      customer: order.customers,
+      environment: config.environment,
+      existingSquareCustomerId,
+      fetchImpl,
+    });
+
+    const squareOrderRes = await squareFetchJson("/v2/orders", {
+      accessToken: config.accessToken,
+      body: {
+        idempotency_key: randomUUID(),
+        order: {
+          customer_id: squareCustomerId,
+          line_items: buildSquareOrderLineItems(order),
+          location_id: locationId,
+          reference_id: order.id,
+        },
+      },
+      environment: config.environment,
+      fetchImpl,
+      method: "POST",
+    });
+
+    if (
+      !squareOrderRes.ok ||
+      !isRecord(squareOrderRes.data.order) ||
+      typeof squareOrderRes.data.order.id !== "string"
+    ) {
+      return {
+        message: extractSquareErrorMessage(
+          squareOrderRes.data,
+          "Square order creation failed.",
+        ),
+        ok: false,
+        reason: "api_error",
+      };
+    }
+
+    const squareOrderId = squareOrderRes.data.order.id;
+    const todayKey = getBusinessDateKey(now);
+    const { depositAmountDollars, paymentRequests } = buildSquarePaymentRequests({
+      depositDueAmount: order.deposit_due_amount,
+      eventDate: order.event_date,
+      todayKey,
+      totalAmount: order.total_amount,
+    });
+
+    const fulfillmentSummary =
+      order.fulfillment_method === "delivery"
+        ? `Delivery${order.venue_name ? ` to ${order.venue_name}` : ""}${order.fulfillment_window ? ` (${order.fulfillment_window})` : ""}`
+        : `Centerville Pickup${order.fulfillment_window ? ` (${order.fulfillment_window})` : ""}`;
+
+    const invoiceRes = await squareFetchJson("/v2/invoices", {
+      accessToken: config.accessToken,
+      body: {
+        idempotency_key: randomUUID(),
+        invoice: {
+          accepted_payment_methods: {
+            bank_account: true,
+            buy_now_pay_later: false,
+            card: true,
+            cash_app_pay: true,
+            square_gift_card: false,
+          },
+          delivery_method: hasEmail ? "EMAIL" : "SHARE_MANUALLY",
+          description: [
+            `${order.event_type} · ${order.event_date}`,
+            fulfillmentSummary,
+            order.internal_summary,
+          ]
+            .filter(Boolean)
+            .join(" — "),
+          location_id: locationId,
+          order_id: squareOrderId,
+          payment_requests: paymentRequests,
+          primary_recipient: {
+            customer_id: squareCustomerId,
+          },
+          sale_or_service_date: order.event_date.slice(0, 10),
+          title: `The Sweet Fork · ${order.event_type}`,
+        },
+      },
+      environment: config.environment,
+      fetchImpl,
+      method: "POST",
+    });
+
+    if (
+      !invoiceRes.ok ||
+      !isRecord(invoiceRes.data.invoice) ||
+      typeof invoiceRes.data.invoice.id !== "string"
+    ) {
+      return {
+        message: extractSquareErrorMessage(
+          invoiceRes.data,
+          "Square draft invoice creation failed.",
+        ),
+        ok: false,
+        reason: "api_error",
+      };
+    }
+
+    const invoiceObj = invoiceRes.data.invoice;
+    const invoiceId = invoiceObj.id as string;
+    const invoiceNumber =
+      readTrimmedString(invoiceObj.invoice_number) ?? `SQ-${invoiceId.slice(0, 8).toUpperCase()}`;
+    const status = readTrimmedString(invoiceObj.status) ?? "DRAFT";
+    const invoiceUrl =
+      readTrimmedString(invoiceObj.public_url) ??
+      getSquareDashboardInvoiceUrl(invoiceId, config.environment);
+
+    const updatedMetadata = mergeSquareOrderMetadata(order.metadata, {
+      squareCustomerId,
+      squareInvoiceId: invoiceId,
+      squareInvoiceNumber: invoiceNumber,
+      squareInvoiceStatus: status,
+      squareInvoiceUrl: invoiceUrl,
+      squareOrderId,
+    });
+
+    await adapter.updateOrder(order.id, {
+      ...(order.deposit_due_amount <= 0 && depositAmountDollars < order.total_amount
+        ? { deposit_due_amount: depositAmountDollars }
+        : {}),
+      metadata: updatedMetadata,
+      ...(order.status === "draft" ? { quoted_at: now.toISOString(), status: "quoted" } : {}),
+    });
+
+    return {
+      invoiceId,
+      invoiceNumber,
+      invoiceUrl,
+      message: `Draft invoice #${invoiceNumber} created in Square for review.`,
+      ok: true,
+      status,
+    };
+  } catch (error) {
+    const safeMessage =
+      error instanceof Error && error.message
+        ? error.message
+        : "Square invoice request could not be completed.";
+    return {
+      message: safeMessage,
+      ok: false,
+      reason: "api_error",
+    };
+  }
+}
+
+export function verifySquareWebhookSignature({
+  notificationUrl,
+  rawBody,
+  signatureHeader,
+  signatureKey,
+}: {
+  notificationUrl: string;
+  rawBody: string;
+  signatureHeader: string | null | undefined;
+  signatureKey: string | null | undefined;
+}): boolean {
+  const trimmedSig = readTrimmedString(signatureHeader);
+  const trimmedKey = readTrimmedString(signatureKey);
+  const trimmedUrl = readTrimmedString(notificationUrl);
+
+  if (!trimmedSig || !trimmedKey || !trimmedUrl) {
+    return false;
+  }
+
+  const expectedBase64 = createHmac("sha256", trimmedKey)
+    .update(`${trimmedUrl}${rawBody}`, "utf8")
+    .digest("base64");
+
+  const expectedBuf = Buffer.from(expectedBase64, "utf8");
+  const receivedBuf = Buffer.from(trimmedSig, "utf8");
+
+  if (expectedBuf.length !== receivedBuf.length) {
+    return false;
+  }
+
+  return timingSafeEqual(expectedBuf, receivedBuf);
+}
+
+function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
+  completedCents: number;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  orderReferenceId: string | null;
+  publicUrl: string | null;
+  squareOrderId: string | null;
+  status: string;
+} {
+  const invoiceId = readTrimmedString(invoice.id);
+  const invoiceNumber = readTrimmedString(invoice.invoice_number);
+  const status = (readTrimmedString(invoice.status) ?? "UNKNOWN").toUpperCase();
+  const publicUrl = readTrimmedString(invoice.public_url);
+  const squareOrderId = readTrimmedString(invoice.order_id);
+  let orderReferenceId = readTrimmedString(invoice.order_reference);
+
+  if (!orderReferenceId && Array.isArray(invoice.custom_fields)) {
+    for (const field of invoice.custom_fields) {
+      if (isRecord(field) && readTrimmedString(field.label)?.toLowerCase() === "studio order") {
+        orderReferenceId = readTrimmedString(field.value);
+      }
+    }
+  }
+
+  let completedCents = 0;
+  if (Array.isArray(invoice.payment_requests)) {
+    for (const req of invoice.payment_requests) {
+      if (isRecord(req) && isRecord(req.total_completed_amount_money)) {
+        const cents = req.total_completed_amount_money.amount;
+        if (typeof cents === "number" && Number.isFinite(cents) && cents > 0) {
+          completedCents += Math.round(cents);
+        }
+      }
+    }
+  }
+
+  return {
+    completedCents,
+    invoiceId,
+    invoiceNumber,
+    orderReferenceId,
+    publicUrl,
+    squareOrderId,
+    status,
+  };
+}
+
+async function reconcileSquareInvoiceWithOrder(params: {
+  adapter: SquarePersistenceAdapter;
+  dedupEventKey: string | null;
+  invoice: ReturnType<typeof parseSquareInvoiceObject>;
+  now: Date;
+  order: SquareOrderBundle;
+}): Promise<{
+  paymentInserted: boolean;
+  paymentStatus: Enums<"payment_status">;
+  promotedToBaking: boolean;
+  squareStatus: string;
+}> {
+  const { adapter, invoice, now, order } = params;
+  const existingPayments = [...(order.payments ?? [])];
+  let paymentInserted = false;
+
+  const isCanceled = invoice.status === "CANCELED" || invoice.status === "CANCELLED";
+  const effectiveCompletedCents =
+    !isCanceled && invoice.completedCents === 0 && invoice.status === "PAID"
+      ? toCents(order.total_amount)
+      : invoice.completedCents;
+
+  const currentSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
+  const completedDollars = roundMoney(effectiveCompletedCents / 100);
+  const deltaDollars = roundMoney(completedDollars - currentSnapshot.totalPaid);
+
+  const syntheticProviderRef =
+    params.dedupEventKey ??
+    `sq:${invoice.invoiceId ?? invoice.invoiceNumber ?? order.id}:${effectiveCompletedCents}`;
+
+  const alreadyRecorded = existingPayments.some(
+    (payment) => payment.provider_intent_id === syntheticProviderRef,
+  );
+
+  if (!isCanceled && deltaDollars > 0.009 && !alreadyRecorded) {
+    const paymentType: Enums<"payment_type"> =
+      currentSnapshot.totalPaid === 0 &&
+      order.total_amount > 0 &&
+      completedDollars + 1e-6 >= order.total_amount
+        ? "full"
+        : order.deposit_due_amount > 0 &&
+            currentSnapshot.totalPaid + 1e-6 < order.deposit_due_amount &&
+            completedDollars <= order.deposit_due_amount + 0.01
+          ? "deposit"
+          : currentSnapshot.totalPaid === 0 && completedDollars < order.total_amount
+            ? "deposit"
+            : "balance";
+
+    const newPayment: TablesInsert<"payments"> = {
+      amount: deltaDollars,
+      currency_code: "USD",
+      customer_id: order.customer_id,
+      method: "invoice",
+      notes: `Synced from Square Invoice ${invoice.invoiceNumber ? `#${invoice.invoiceNumber}` : ""}`.trim(),
+      order_id: order.id,
+      paid_at: now.toISOString(),
+      payment_type: paymentType,
+      provider_intent_id: syntheticProviderRef,
+      provider_name: "square",
+      reference_code: invoice.invoiceNumber ?? invoice.invoiceId,
+      status: "paid",
+    };
+
+    await adapter.insertPayment(newPayment);
+    existingPayments.push({
+      amount: deltaDollars,
+      id: syntheticProviderRef,
+      payment_type: paymentType,
+      provider_intent_id: syntheticProviderRef,
+      reference_code: invoice.invoiceNumber ?? invoice.invoiceId,
+      status: "paid",
+    });
+    paymentInserted = true;
+  }
+
+  const nextSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
+  const shouldPromoteToConfirmed =
+    !isCanceled &&
+    (nextSnapshot.paymentStatus === "deposit-paid" || nextSnapshot.paymentStatus === "paid") &&
+    (order.status === "draft" || order.status === "quoted");
+
+  const nextOrderStatus: Enums<"order_status"> = shouldPromoteToConfirmed
+    ? "confirmed"
+    : order.status;
+
+  const nextMetadata = mergeSquareOrderMetadata(order.metadata, {
+    ...(invoice.invoiceId ? { squareInvoiceId: invoice.invoiceId } : {}),
+    ...(invoice.invoiceNumber ? { squareInvoiceNumber: invoice.invoiceNumber } : {}),
+    squareInvoiceStatus: invoice.status,
+    ...(invoice.publicUrl ? { squareInvoiceUrl: invoice.publicUrl } : {}),
+    ...(invoice.squareOrderId ? { squareOrderId: invoice.squareOrderId } : {}),
+  });
+
+  await adapter.updateOrder(order.id, {
+    balance_due_amount: nextSnapshot.balanceDue,
+    ...(shouldPromoteToConfirmed
+      ? { confirmed_at: order.confirmed_at ?? now.toISOString() }
+      : {}),
+    metadata: nextMetadata,
+    payment_status: nextSnapshot.paymentStatus,
+    status: nextOrderStatus,
+  });
+
+  if (shouldPromoteToConfirmed) {
+    await adapter.ensureOrderCalendarEntry({
+      customerId: order.customer_id,
+      customerName: order.customers?.full_name ?? "Sweet Fork Client",
+      eventDate: order.event_date,
+      eventType: order.event_type,
+      fulfillmentMethod: order.fulfillment_method,
+      fulfillmentWindow: order.fulfillment_window,
+      inquiryId: order.inquiry_id,
+      orderId: order.id,
+      venueAddress: order.venue_address ?? order.delivery_address,
+      venueName: order.venue_name,
+    });
+  }
+
+  if (paymentInserted) {
+    await adapter.touchCustomerLastOrderAt(order.customer_id, now.toISOString());
+  }
+
+  return {
+    paymentInserted,
+    paymentStatus: nextSnapshot.paymentStatus,
+    promotedToBaking: shouldPromoteToConfirmed,
+    squareStatus: invoice.status,
+  };
+}
+
+export async function processSquareWebhookPayload(
+  payload: unknown,
+  options: SquareRuntimeOptions = {},
+): Promise<ProcessSquareWebhookResult> {
+  if (!isRecord(payload)) {
+    return {
+      eventType: "unknown",
+      handled: false,
+      message: "Webhook payload must be a JSON object.",
+      ok: false,
+      orderId: null,
+      paymentInserted: false,
+      paymentStatus: null,
+      promotedToBaking: false,
+      squareStatus: null,
+    };
+  }
+
+  const rawType = readTrimmedString(payload.type) ?? "unknown";
+  const normalizedType = rawType.toLowerCase();
+  const eventId = readTrimmedString(payload.event_id);
+
+  const supportedEvents = new Set([
+    "invoice.payment_made",
+    "invoice.updated",
+    "invoice.canceled",
+    "invoice.published",
+    "invoice.scheduled_charge_failed",
+  ]);
+
+  if (!supportedEvents.has(normalizedType)) {
+    return {
+      eventType: rawType,
+      handled: false,
+      message: `Ignored unsupported Square webhook event type: ${rawType}.`,
+      ok: true,
+      orderId: null,
+      paymentInserted: false,
+      paymentStatus: null,
+      promotedToBaking: false,
+      squareStatus: null,
+    };
+  }
+
+  const dataRecord = isRecord(payload.data) ? payload.data : null;
+  const objectRecord = dataRecord && isRecord(dataRecord.object) ? dataRecord.object : null;
+  const rawInvoice =
+    objectRecord && isRecord(objectRecord.invoice)
+      ? objectRecord.invoice
+      : isRecord(payload.invoice)
+        ? payload.invoice
+        : null;
+
+  if (!rawInvoice) {
+    return {
+      eventType: rawType,
+      handled: false,
+      message: "Webhook event did not include an invoice object.",
+      ok: true,
+      orderId: null,
+      paymentInserted: false,
+      paymentStatus: null,
+      promotedToBaking: false,
+      squareStatus: null,
+    };
+  }
+
+  const parsedInvoice = parseSquareInvoiceObject(rawInvoice);
+  if (normalizedType === "invoice.canceled" && parsedInvoice.status === "UNKNOWN") {
+    parsedInvoice.status = "CANCELED";
+  }
+
+  const adapter = options.adapter ?? createDefaultSupabasePersistenceAdapter();
+  const now = options.now ?? new Date();
+  const matchedOrder = await adapter.findOrderForSquareInvoice({
+    invoiceId: parsedInvoice.invoiceId,
+    invoiceNumber: parsedInvoice.invoiceNumber,
+    orderReferenceId: parsedInvoice.orderReferenceId,
+  });
+
+  if (!matchedOrder) {
+    return {
+      eventType: rawType,
+      handled: false,
+      message: "No matching Studio order was found for this Square invoice.",
+      ok: true,
+      orderId: null,
+      paymentInserted: false,
+      paymentStatus: null,
+      promotedToBaking: false,
+      squareStatus: parsedInvoice.status,
+    };
+  }
+
+  const outcome = await reconcileSquareInvoiceWithOrder({
+    adapter,
+    dedupEventKey: eventId
+      ? `sq-evt:${eventId}`
+      : `sq:${parsedInvoice.invoiceId ?? parsedInvoice.invoiceNumber ?? matchedOrder.id}:${parsedInvoice.completedCents}`,
+    invoice: parsedInvoice,
+    now,
+    order: matchedOrder,
+  });
+
+  return {
+    eventType: rawType,
+    handled: true,
+    message: outcome.promotedToBaking
+      ? "Deposit recorded and order promoted to Baking."
+      : "Square invoice reconciled with Studio order.",
+    ok: true,
+    orderId: matchedOrder.id,
+    paymentInserted: outcome.paymentInserted,
+    paymentStatus: outcome.paymentStatus,
+    promotedToBaking: outcome.promotedToBaking,
+    squareStatus: outcome.squareStatus,
+  };
+}
+
+export async function syncRecentSquareInvoices(
+  options: SquareRuntimeOptions = {},
+): Promise<SyncSquareInvoicesResult> {
+  const config = getSquareConfig(options.env);
+  if (!config.accessToken) {
+    return {
+      message:
+        "Square API is not connected yet. Add SQUARE_ACCESS_TOKEN to sync live Square invoices.",
+      ok: false,
+      reason: "not_configured",
+      syncedCount: 0,
+      updatedOrderIds: [],
+    };
+  }
+
+  const adapter = options.adapter ?? createDefaultSupabasePersistenceAdapter();
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const now = options.now ?? new Date();
+
+  try {
+    const locationId = await resolveSquareLocationId(config, fetchImpl);
+    const searchRes = await squareFetchJson("/v2/invoices/search", {
+      accessToken: config.accessToken,
+      body: {
+        limit: 50,
+        query: {
+          filter: {
+            location_ids: [locationId],
+          },
+          sort: {
+            field: "INVOICE_SORT_DATE",
+            order: "DESC",
+          },
+        },
+      },
+      environment: config.environment,
+      fetchImpl,
+      method: "POST",
+    });
+
+    if (!searchRes.ok) {
+      return {
+        message: extractSquareErrorMessage(
+          searchRes.data,
+          "Square invoice search failed.",
+        ),
+        ok: false,
+        reason: "api_error",
+        syncedCount: 0,
+        updatedOrderIds: [],
+      };
+    }
+
+    const invoices = Array.isArray(searchRes.data.invoices) ? searchRes.data.invoices : [];
+    const candidateOrders = await adapter.listCandidateOrdersForSync();
+    const updatedOrderIds: string[] = [];
+
+    for (const rawInv of invoices) {
+      if (!isRecord(rawInv)) {
+        continue;
+      }
+
+      const parsed = parseSquareInvoiceObject(rawInv);
+      const matched = candidateOrders.find((order) => {
+        const meta = isJsonRecord(order.metadata) ? order.metadata : null;
+        if (!meta) {
+          return parsed.orderReferenceId === order.id;
+        }
+        const metaId = readTrimmedString(meta.squareInvoiceId);
+        const metaNum = readTrimmedString(meta.squareInvoiceNumber);
+        const metaSqOrder = readTrimmedString(meta.squareOrderId);
+        return (
+          (parsed.invoiceId !== null && metaId === parsed.invoiceId) ||
+          (parsed.invoiceNumber !== null && metaNum === parsed.invoiceNumber) ||
+          (parsed.squareOrderId !== null && metaSqOrder === parsed.squareOrderId) ||
+          parsed.orderReferenceId === order.id
+        );
+      });
+
+      if (!matched) {
+        continue;
+      }
+
+      await reconcileSquareInvoiceWithOrder({
+        adapter,
+        dedupEventKey: null,
+        invoice: parsed,
+        now,
+        order: matched,
+      });
+      updatedOrderIds.push(matched.id);
+    }
+
+    return {
+      message:
+        updatedOrderIds.length > 0
+          ? `Synced ${updatedOrderIds.length} Square invoice${updatedOrderIds.length === 1 ? "" : "s"} with Studio.`
+          : "Square sync complete — all Studio orders are up to date.",
+      ok: true,
+      syncedCount: invoices.length,
+      updatedOrderIds,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Unable to sync Square invoices right now.",
+      ok: false,
+      reason: "api_error",
+      syncedCount: 0,
+      updatedOrderIds: [],
+    };
+  }
+}

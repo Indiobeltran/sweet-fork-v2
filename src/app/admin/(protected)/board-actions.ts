@@ -1,0 +1,984 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+
+import { requireAdmin } from "@/lib/auth";
+import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
+import {
+  isSquareConfigured,
+  pushOrderDraftToSquare,
+  syncRecentSquareInvoices,
+} from "@/lib/admin/square-integration";
+import {
+  buildCopyForSquareSummary,
+  type StudioBoardStage,
+} from "@/lib/admin/studio-board";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Enums, Json, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
+
+export type StudioActionResponse = {
+  copySummary?: string;
+  invoiceNumber?: string | null;
+  invoiceUrl?: string | null;
+  message: string;
+  ok: boolean;
+  orderId?: string | null;
+  pushedToSquare?: boolean;
+};
+
+function revalidateStudioPaths(extraOrderId?: string | null, extraInquiryId?: string | null) {
+  revalidatePath("/admin");
+  revalidatePath("/admin/inquiries");
+  revalidatePath("/admin/orders");
+  revalidatePath("/admin/calendar");
+  revalidatePath("/admin/studio");
+
+  if (extraOrderId) {
+    revalidatePath(`/admin/orders/${extraOrderId}`);
+  }
+  if (extraInquiryId) {
+    revalidatePath(`/admin/inquiries/${extraInquiryId}`);
+  }
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function normalizeText(value: string | null | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizePhoneDigits(value: string | null | undefined): string {
+  return value ? value.replace(/\D/g, "") : "";
+}
+
+async function ensureOrderCalendarRow(
+  supabase: ReturnType<typeof createAdminClient>,
+  params: {
+    customerId: string;
+    customerName: string;
+    eventDate: string;
+    eventType: string;
+    fulfillmentMethod: Enums<"fulfillment_method">;
+    fulfillmentWindow: string | null;
+    inquiryId: string | null;
+    orderId: string;
+    venueAddress: string | null;
+    venueName: string | null;
+  },
+) {
+  const { data: existing } = await supabase
+    .from("calendar_entries")
+    .select("id")
+    .eq("order_id", params.orderId)
+    .limit(1)
+    .maybeSingle();
+
+  const startsAt = `${params.eventDate.slice(0, 10)}T17:00:00.000Z`;
+  const locationText =
+    params.fulfillmentMethod === "delivery"
+      ? params.venueName ?? params.venueAddress ?? "Northern Utah delivery"
+      : "Centerville studio pickup";
+  const title = `${params.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${params.customerName} · ${params.eventType}`;
+
+  if (existing?.id) {
+    await supabase
+      .from("calendar_entries")
+      .update({
+        all_day: !params.fulfillmentWindow,
+        entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+        location_text: locationText,
+        starts_at: startsAt,
+        title,
+      })
+      .eq("id", existing.id);
+    return;
+  }
+
+  await supabase.from("calendar_entries").insert({
+    all_day: !params.fulfillmentWindow,
+    customer_id: params.customerId,
+    entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+    inquiry_id: params.inquiryId,
+    is_private: false,
+    location_text: locationText,
+    notes: params.fulfillmentWindow
+      ? `Window: ${params.fulfillmentWindow}`
+      : "Scheduled from Studio Board",
+    order_id: params.orderId,
+    starts_at: startsAt,
+    title,
+  });
+}
+
+async function autoBridgeInquiryToOrder(params: {
+  adminProfileId: string;
+  explicitDepositAmount?: number | null;
+  explicitTotalAmount?: number | null;
+  inquiryId: string;
+  supabase: ReturnType<typeof createAdminClient>;
+  targetStatus: "quoted" | "confirmed";
+}): Promise<{
+  clientEmail: string;
+  clientName: string;
+  clientPhone: string;
+  depositDueAmount: number;
+  eventDate: string;
+  eventType: string;
+  fulfillmentMethod: Enums<"fulfillment_method">;
+  itemSummary: string;
+  orderId: string;
+  timeWindow: string;
+  totalAmount: number;
+}> {
+  const { supabase, inquiryId, targetStatus } = params;
+
+  const [
+    { data: inquiry, error: inqError },
+    { data: inquiryItems },
+    { data: existingOrder },
+    { data: currentQuote },
+    { data: inquiryNotes },
+  ] = await Promise.all([
+    supabase
+      .from("inquiries")
+      .select(
+        "id, customer_id, customer_name, customer_email, customer_phone, instagram_handle, preferred_contact, how_did_you_hear, event_type, event_date, fulfillment_method, delivery_window, venue_name, venue_address, estimated_min, estimated_max, internal_summary, additional_notes, reviewed_at, submitted_at",
+      )
+      .eq("id", inquiryId)
+      .maybeSingle(),
+    supabase
+      .from("inquiry_items")
+      .select("*")
+      .eq("inquiry_id", inquiryId)
+      .order("sort_order", { ascending: true }),
+    supabase
+      .from("orders")
+      .select("id, customer_id, total_amount, deposit_due_amount, status, confirmed_at, quoted_at")
+      .eq("inquiry_id", inquiryId)
+      .maybeSingle(),
+    supabase
+      .from("inquiry_quotes")
+      .select("id, version, final_price, deposit_amount, customer_scope")
+      .eq("inquiry_id", inquiryId)
+      .eq("is_current", true)
+      .eq("status", "finalized")
+      .maybeSingle(),
+    supabase
+      .from("inquiry_notes")
+      .select("note_body, is_pinned")
+      .eq("inquiry_id", inquiryId)
+      .order("created_at", { ascending: false }),
+  ]);
+
+  if (inqError || !inquiry) {
+    throw new Error("Inquiry could not be loaded for Studio order conversion.");
+  }
+
+  const resolvedTotal =
+    params.explicitTotalAmount !== undefined &&
+    params.explicitTotalAmount !== null &&
+    params.explicitTotalAmount > 0
+      ? roundMoney(params.explicitTotalAmount)
+      : currentQuote && currentQuote.final_price > 0
+        ? roundMoney(currentQuote.final_price)
+        : roundMoney(inquiry.estimated_max ?? inquiry.estimated_min ?? 0);
+
+  const resolvedDeposit =
+    params.explicitDepositAmount !== undefined &&
+    params.explicitDepositAmount !== null &&
+    params.explicitDepositAmount >= 0
+      ? Math.min(roundMoney(params.explicitDepositAmount), resolvedTotal)
+      : currentQuote && currentQuote.deposit_amount > 0
+        ? Math.min(roundMoney(currentQuote.deposit_amount), resolvedTotal)
+        : roundMoney(resolvedTotal * 0.5);
+
+  const nowIso = new Date().toISOString();
+
+  if (existingOrder?.id) {
+    const patch: TablesUpdate<"orders"> = {
+      ...(params.explicitTotalAmount && params.explicitTotalAmount > 0
+        ? {
+            balance_due_amount: resolvedTotal,
+            deposit_due_amount: resolvedDeposit,
+            subtotal_amount: resolvedTotal,
+            total_amount: resolvedTotal,
+          }
+        : {}),
+      ...(targetStatus === "confirmed"
+        ? {
+            confirmed_at: existingOrder.confirmed_at ?? nowIso,
+            status: "confirmed",
+          }
+        : existingOrder.status === "draft"
+          ? {
+              quoted_at: existingOrder.quoted_at ?? nowIso,
+              status: "quoted",
+            }
+          : {}),
+    };
+
+    if (Object.keys(patch).length > 0) {
+      await supabase.from("orders").update(patch).eq("id", existingOrder.id);
+    }
+
+    if (targetStatus === "confirmed") {
+      await ensureOrderCalendarRow(supabase, {
+        customerId: existingOrder.customer_id,
+        customerName: inquiry.customer_name,
+        eventDate: inquiry.event_date,
+        eventType: inquiry.event_type,
+        fulfillmentMethod: inquiry.fulfillment_method,
+        fulfillmentWindow: inquiry.delivery_window,
+        inquiryId: inquiry.id,
+        orderId: existingOrder.id,
+        venueAddress: inquiry.venue_address,
+        venueName: inquiry.venue_name,
+      });
+    }
+
+    return {
+      clientEmail: inquiry.customer_email,
+      clientName: inquiry.customer_name,
+      clientPhone: inquiry.customer_phone,
+      depositDueAmount:
+        params.explicitTotalAmount && params.explicitTotalAmount > 0
+          ? resolvedDeposit
+          : existingOrder.deposit_due_amount || resolvedDeposit,
+      eventDate: inquiry.event_date,
+      eventType: inquiry.event_type,
+      fulfillmentMethod: inquiry.fulfillment_method,
+      itemSummary:
+        (inquiryItems ?? []).map((item) => item.product_label).join(" + ") ||
+        inquiry.internal_summary ||
+        inquiry.event_type,
+      orderId: existingOrder.id,
+      timeWindow: inquiry.delivery_window ?? "",
+      totalAmount:
+        params.explicitTotalAmount && params.explicitTotalAmount > 0
+          ? resolvedTotal
+          : existingOrder.total_amount || resolvedTotal,
+    };
+  }
+
+  let customerId = inquiry.customer_id;
+
+  if (!customerId && inquiry.customer_email.trim()) {
+    const { data: matchedByEmail } = await supabase
+      .from("customers")
+      .select("id")
+      .ilike("email", inquiry.customer_email.trim())
+      .limit(1)
+      .maybeSingle();
+    if (matchedByEmail?.id) {
+      customerId = matchedByEmail.id;
+    }
+  }
+
+  if (!customerId && normalizePhoneDigits(inquiry.customer_phone).length >= 10) {
+    const { data: recentCustomers } = await supabase
+      .from("customers")
+      .select("id, phone")
+      .not("phone", "is", null)
+      .limit(200);
+    const targetDigits = normalizePhoneDigits(inquiry.customer_phone);
+    const matchedByPhone = (recentCustomers ?? []).find(
+      (c) => normalizePhoneDigits(c.phone) === targetDigits,
+    );
+    if (matchedByPhone?.id) {
+      customerId = matchedByPhone.id;
+    }
+  }
+
+  if (!customerId) {
+    const { data: createdCustomer, error: custError } = await supabase
+      .from("customers")
+      .insert({
+        email: inquiry.customer_email,
+        full_name: inquiry.customer_name,
+        instagram_handle: inquiry.instagram_handle,
+        last_inquiry_at: inquiry.submitted_at,
+        last_order_at: nowIso,
+        lead_source: inquiry.how_did_you_hear,
+        phone: inquiry.customer_phone,
+        preferred_contact: inquiry.preferred_contact,
+      } satisfies TablesInsert<"customers">)
+      .select("id")
+      .single();
+
+    if (custError || !createdCustomer) {
+      throw new Error("Customer record could not be created for this inquiry.");
+    }
+    customerId = createdCustomer.id;
+  } else {
+    await supabase
+      .from("customers")
+      .update({
+        last_inquiry_at: inquiry.submitted_at,
+        last_order_at: nowIso,
+      })
+      .eq("id", customerId);
+  }
+
+  const metadataBase: Json = currentQuote
+    ? {
+        inquiryQuoteId: currentQuote.id,
+        inquiryQuoteVersion: currentQuote.version,
+      }
+    : {};
+
+  const orderInsert: TablesInsert<"orders"> = {
+    balance_due_amount: resolvedTotal,
+    confirmed_at: targetStatus === "confirmed" ? nowIso : null,
+    customer_id: customerId,
+    delivery_address:
+      inquiry.fulfillment_method === "delivery" ? inquiry.venue_address : null,
+    deposit_due_amount: resolvedDeposit,
+    event_date: inquiry.event_date,
+    event_type: inquiry.event_type,
+    fulfillment_method: inquiry.fulfillment_method,
+    fulfillment_window: inquiry.delivery_window,
+    inquiry_id: inquiry.id,
+    internal_summary:
+      inquiry.internal_summary ?? currentQuote?.customer_scope ?? inquiry.additional_notes,
+    metadata: metadataBase,
+    payment_status: "unpaid",
+    quoted_at: nowIso,
+    status: targetStatus,
+    subtotal_amount: resolvedTotal,
+    tax_amount: 0,
+    total_amount: resolvedTotal,
+    venue_address: inquiry.venue_address,
+    venue_name: inquiry.venue_name,
+  };
+
+  const { data: newOrder, error: orderErr } = await supabase
+    .from("orders")
+    .insert(orderInsert)
+    .select("id")
+    .single();
+
+  if (orderErr || !newOrder) {
+    throw new Error("Studio order could not be created from inquiry.");
+  }
+
+  const itemsList = inquiryItems ?? [];
+  if (itemsList.length > 0) {
+    const share = itemsList.length === 1 ? resolvedTotal : null;
+    const itemInserts: TablesInsert<"order_items">[] = itemsList.map((item) => ({
+      color_palette: item.color_palette,
+      cookie_count: item.cookie_count,
+      cupcake_count: item.cupcake_count,
+      design_notes: item.design_notes,
+      detail_json: item.detail_json,
+      flavor_notes: item.flavor_notes,
+      icing_style: item.icing_style,
+      inquiry_item_id: item.id,
+      kit_count: item.kit_count,
+      line_total: share,
+      macaron_count: item.macaron_count,
+      order_id: newOrder.id,
+      product_id: item.product_id,
+      product_label: item.product_label,
+      product_type: item.product_type,
+      quantity: item.quantity,
+      servings: item.servings,
+      shape: item.shape,
+      size_label: item.size_label,
+      sort_order: item.sort_order,
+      tiers: item.tiers,
+      topper_text: item.topper_text,
+      unit_price: share && item.quantity === 1 ? share : null,
+      wedding_servings: item.wedding_servings,
+    }));
+    await supabase.from("order_items").insert(itemInserts);
+  } else {
+    await supabase.from("order_items").insert({
+      line_total: resolvedTotal,
+      order_id: newOrder.id,
+      product_label: inquiry.internal_summary || `Custom ${inquiry.event_type} Cake`,
+      product_type: "custom-cake",
+      quantity: 1,
+      sort_order: 1,
+      unit_price: resolvedTotal,
+    });
+  }
+
+  const pinnedInquiryNote = (inquiryNotes ?? []).find((n) => n.is_pinned) ?? (inquiryNotes ?? [])[0];
+  if (pinnedInquiryNote?.note_body) {
+    await supabase.from("order_notes").insert({
+      author_profile_id: params.adminProfileId,
+      is_pinned: true,
+      note_body: pinnedInquiryNote.note_body,
+      note_type: "internal",
+      order_id: newOrder.id,
+    });
+  }
+
+  await supabase
+    .from("inquiries")
+    .update({
+      customer_id: customerId,
+      reviewed_at: inquiry.reviewed_at ?? nowIso,
+      status: "approved",
+    })
+    .eq("id", inquiry.id);
+
+  if (targetStatus === "confirmed") {
+    await ensureOrderCalendarRow(supabase, {
+      customerId,
+      customerName: inquiry.customer_name,
+      eventDate: inquiry.event_date,
+      eventType: inquiry.event_type,
+      fulfillmentMethod: inquiry.fulfillment_method,
+      fulfillmentWindow: inquiry.delivery_window,
+      inquiryId: inquiry.id,
+      orderId: newOrder.id,
+      venueAddress: inquiry.venue_address,
+      venueName: inquiry.venue_name,
+    });
+  }
+
+  return {
+    clientEmail: inquiry.customer_email,
+    clientName: inquiry.customer_name,
+    clientPhone: inquiry.customer_phone,
+    depositDueAmount: resolvedDeposit,
+    eventDate: inquiry.event_date,
+    eventType: inquiry.event_type,
+    fulfillmentMethod: inquiry.fulfillment_method,
+    itemSummary:
+      itemsList.map((item) => item.product_label).join(" + ") ||
+      inquiry.internal_summary ||
+      inquiry.event_type,
+    orderId: newOrder.id,
+    timeWindow: inquiry.delivery_window ?? "",
+    totalAmount: resolvedTotal,
+  };
+}
+
+export async function saveStudioTicketEditsAction(input: {
+  clientEmail: string;
+  clientId: string | null;
+  clientName: string;
+  clientPhone: string;
+  designNotes: string;
+  eventDate: string;
+  eventType: string;
+  flavorSummary: string;
+  fulfillmentMethod: Enums<"fulfillment_method">;
+  inquiryId: string | null;
+  itemLabel: string;
+  kind: "inquiry" | "order";
+  kitchenNotes: string;
+  orderId: string | null;
+  pinnedNoteId: string | null;
+  primaryItemId: string | null;
+  timeWindow: string;
+  venueAddress: string;
+  venueName: string;
+}): Promise<StudioActionResponse> {
+  const admin = await requireAdmin();
+
+  const clientName = normalizeText(input.clientName);
+  const eventDate = normalizeText(input.eventDate);
+  const eventType = normalizeText(input.eventType) ?? "Celebration";
+  const fulfillmentMethod: Enums<"fulfillment_method"> =
+    input.fulfillmentMethod === "delivery" ? "delivery" : "pickup";
+
+  if (!clientName || !eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+    return {
+      message: "Enter a client name and valid YYYY-MM-DD event date.",
+      ok: false,
+    };
+  }
+
+  const supabase = createAdminClient();
+  const timeWindow = normalizeText(input.timeWindow);
+  const venueName = normalizeText(input.venueName);
+  const venueAddress = normalizeText(input.venueAddress);
+  const itemLabel = normalizeText(input.itemLabel);
+  const flavorSummary = normalizeText(input.flavorSummary);
+  const designNotes = normalizeText(input.designNotes);
+  const kitchenNotes = normalizeText(input.kitchenNotes);
+  const clientEmail = normalizeText(input.clientEmail);
+  const clientPhone = normalizeText(input.clientPhone);
+
+  try {
+    if (input.kind === "order" && input.orderId) {
+      const { data: currentOrder } = await supabase
+        .from("orders")
+        .select("id, customer_id, inquiry_id, metadata, status")
+        .eq("id", input.orderId)
+        .maybeSingle();
+
+      if (!currentOrder) {
+        return { message: "Order could not be found.", ok: false };
+      }
+
+      const nextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
+        designNotes,
+      });
+
+      await supabase
+        .from("orders")
+        .update({
+          delivery_address: fulfillmentMethod === "delivery" ? venueAddress : null,
+          event_date: eventDate,
+          event_type: eventType,
+          fulfillment_method: fulfillmentMethod,
+          fulfillment_window: timeWindow,
+          internal_summary: itemLabel,
+          metadata: nextMeta,
+          production_notes: kitchenNotes,
+          venue_address: venueAddress,
+          venue_name: venueName,
+        })
+        .eq("id", currentOrder.id);
+
+      await supabase
+        .from("customers")
+        .update({
+          ...(clientEmail ? { email: clientEmail } : {}),
+          full_name: clientName,
+          phone: clientPhone,
+        })
+        .eq("id", currentOrder.customer_id);
+
+      if (input.primaryItemId) {
+        await supabase
+          .from("order_items")
+          .update({
+            design_notes: designNotes,
+            flavor_notes: flavorSummary,
+            kitchen_notes: kitchenNotes,
+            ...(itemLabel ? { product_label: itemLabel } : {}),
+          })
+          .eq("id", input.primaryItemId)
+          .eq("order_id", currentOrder.id);
+      }
+
+      if (kitchenNotes) {
+        if (input.pinnedNoteId) {
+          await supabase
+            .from("order_notes")
+            .update({ is_pinned: true, note_body: kitchenNotes })
+            .eq("id", input.pinnedNoteId);
+        } else {
+          await supabase.from("order_notes").insert({
+            author_profile_id: admin.id,
+            is_pinned: true,
+            note_body: kitchenNotes,
+            note_type: "internal",
+            order_id: currentOrder.id,
+          });
+        }
+      }
+
+      if (currentOrder.status === "confirmed" || currentOrder.status === "in-production") {
+        await ensureOrderCalendarRow(supabase, {
+          customerId: currentOrder.customer_id,
+          customerName: clientName,
+          eventDate,
+          eventType,
+          fulfillmentMethod,
+          fulfillmentWindow: timeWindow,
+          inquiryId: currentOrder.inquiry_id,
+          orderId: currentOrder.id,
+          venueAddress,
+          venueName,
+        });
+      }
+
+      revalidateStudioPaths(currentOrder.id, currentOrder.inquiry_id);
+      return {
+        message: "Order details saved.",
+        ok: true,
+        orderId: currentOrder.id,
+      };
+    }
+
+    if (input.inquiryId) {
+      await supabase
+        .from("inquiries")
+        .update({
+          ...(clientEmail ? { customer_email: clientEmail } : {}),
+          customer_name: clientName,
+          ...(clientPhone ? { customer_phone: clientPhone } : {}),
+          delivery_window: timeWindow,
+          event_date: eventDate,
+          event_type: eventType,
+          fulfillment_method: fulfillmentMethod,
+          internal_summary: itemLabel,
+          venue_address: venueAddress,
+          venue_name: venueName,
+        })
+        .eq("id", input.inquiryId);
+
+      if (input.primaryItemId) {
+        await supabase
+          .from("inquiry_items")
+          .update({
+            design_notes: designNotes,
+            flavor_notes: flavorSummary,
+            ...(itemLabel ? { product_label: itemLabel } : {}),
+          })
+          .eq("id", input.primaryItemId)
+          .eq("inquiry_id", input.inquiryId);
+      }
+
+      if (kitchenNotes) {
+        if (input.pinnedNoteId) {
+          await supabase
+            .from("inquiry_notes")
+            .update({ is_pinned: true, note_body: kitchenNotes })
+            .eq("id", input.pinnedNoteId);
+        } else {
+          await supabase.from("inquiry_notes").insert({
+            author_profile_id: admin.id,
+            inquiry_id: input.inquiryId,
+            is_pinned: true,
+            note_body: kitchenNotes,
+            note_type: "internal",
+          });
+        }
+      }
+
+      revalidateStudioPaths(null, input.inquiryId);
+      return {
+        message: "Inquiry details saved.",
+        ok: true,
+      };
+    }
+
+    return { message: "Ticket identifier is missing.", ok: false };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Unable to save ticket changes.",
+      ok: false,
+    };
+  }
+}
+
+export async function quickPriceAndPushSquareAction(input: {
+  depositDueAmount?: number | null;
+  inquiryId: string | null;
+  kind: "inquiry" | "order";
+  orderId: string | null;
+  pushToSquare: boolean;
+  totalAmount: number;
+}): Promise<StudioActionResponse> {
+  const admin = await requireAdmin();
+
+  if (!Number.isFinite(input.totalAmount) || input.totalAmount <= 0) {
+    return {
+      message: "Enter a total price above $0.",
+      ok: false,
+    };
+  }
+
+  const totalAmount = roundMoney(input.totalAmount);
+  const depositDueAmount =
+    input.depositDueAmount !== undefined &&
+    input.depositDueAmount !== null &&
+    Number.isFinite(input.depositDueAmount) &&
+    input.depositDueAmount >= 0
+      ? Math.min(roundMoney(input.depositDueAmount), totalAmount)
+      : roundMoney(totalAmount * 0.5);
+
+  const supabase = createAdminClient();
+
+  try {
+    let targetOrderId = input.orderId;
+    let copySummary = "";
+
+    if (input.kind === "inquiry" && input.inquiryId) {
+      const bridged = await autoBridgeInquiryToOrder({
+        adminProfileId: admin.id,
+        explicitDepositAmount: depositDueAmount,
+        explicitTotalAmount: totalAmount,
+        inquiryId: input.inquiryId,
+        supabase,
+        targetStatus: "quoted",
+      });
+      targetOrderId = bridged.orderId;
+      copySummary = buildCopyForSquareSummary({
+        clientEmail: bridged.clientEmail,
+        clientName: bridged.clientName,
+        clientPhone: bridged.clientPhone,
+        depositDueAmount: bridged.depositDueAmount,
+        eventDate: bridged.eventDate,
+        eventType: bridged.eventType,
+        fulfillmentMethod: bridged.fulfillmentMethod,
+        itemSummary: bridged.itemSummary,
+        timeWindow: bridged.timeWindow,
+        totalAmount: bridged.totalAmount,
+      });
+    } else if (targetOrderId) {
+      const { data: orderRow } = await supabase
+        .from("orders")
+        .select(
+          "id, status, quoted_at, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
+        )
+        .eq("id", targetOrderId)
+        .maybeSingle();
+
+      if (!orderRow) {
+        return { message: "Order could not be found.", ok: false };
+      }
+
+      const paidSoFar = (orderRow.payments ?? [])
+        .filter((p) => p.status === "paid")
+        .reduce((sum, p) => sum + (p.payment_type === "refund" ? -p.amount : p.amount), 0);
+
+      await supabase
+        .from("orders")
+        .update({
+          balance_due_amount: Math.max(roundMoney(totalAmount - paidSoFar), 0),
+          deposit_due_amount: depositDueAmount,
+          ...(orderRow.status === "draft"
+            ? { quoted_at: orderRow.quoted_at ?? new Date().toISOString(), status: "quoted" }
+            : {}),
+          subtotal_amount: totalAmount,
+          total_amount: totalAmount,
+        })
+        .eq("id", targetOrderId);
+
+      copySummary = buildCopyForSquareSummary({
+        clientEmail: orderRow.customers?.email ?? "",
+        clientName: orderRow.customers?.full_name ?? "Sweet Fork Client",
+        clientPhone: orderRow.customers?.phone ?? "",
+        depositDueAmount,
+        eventDate: orderRow.event_date,
+        eventType: orderRow.event_type,
+        fulfillmentMethod: orderRow.fulfillment_method,
+        itemSummary: orderRow.internal_summary ?? orderRow.event_type,
+        timeWindow: orderRow.fulfillment_window ?? "",
+        totalAmount,
+      });
+    } else {
+      return { message: "Ticket identifier is missing.", ok: false };
+    }
+
+    if (input.pushToSquare && isSquareConfigured()) {
+      const sqRes = await pushOrderDraftToSquare(targetOrderId!);
+      revalidateStudioPaths(targetOrderId, input.inquiryId);
+
+      if (sqRes.ok) {
+        return {
+          copySummary,
+          invoiceNumber: sqRes.invoiceNumber,
+          invoiceUrl: sqRes.invoiceUrl,
+          message: sqRes.message,
+          ok: true,
+          orderId: targetOrderId,
+          pushedToSquare: true,
+        };
+      }
+
+      return {
+        copySummary,
+        message: `Saved $${totalAmount} quote (${sqRes.message})`,
+        ok: true,
+        orderId: targetOrderId,
+        pushedToSquare: false,
+      };
+    }
+
+    revalidateStudioPaths(targetOrderId, input.inquiryId);
+    return {
+      copySummary,
+      message: input.pushToSquare
+        ? `Saved $${totalAmount} quote ($${depositDueAmount} deposit). Square API isn't connected yet — summary ready to copy.`
+        : `Saved $${totalAmount} total ($${depositDueAmount} deposit).`,
+      ok: true,
+      orderId: targetOrderId,
+      pushedToSquare: false,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Unable to save price or Square draft.",
+      ok: false,
+    };
+  }
+}
+
+export async function advanceStudioTicketStageAction(input: {
+  inquiryId: string | null;
+  kind: "inquiry" | "order";
+  orderId: string | null;
+  targetStage: StudioBoardStage;
+}): Promise<StudioActionResponse> {
+  const admin = await requireAdmin();
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    if (input.kind === "inquiry" && input.inquiryId) {
+      if (input.targetStage === "inquiries") {
+        await supabase
+          .from("inquiries")
+          .update({ status: "reviewing" })
+          .eq("id", input.inquiryId);
+        revalidateStudioPaths(null, input.inquiryId);
+        return { message: "Moved to Inquiries.", ok: true };
+      }
+
+      if (input.targetStage === "quoted") {
+        const { data: current } = await supabase
+          .from("inquiries")
+          .select("reviewed_at")
+          .eq("id", input.inquiryId)
+          .maybeSingle();
+
+        await supabase
+          .from("inquiries")
+          .update({
+            reviewed_at: current?.reviewed_at ?? nowIso,
+            status: "quoted",
+          })
+          .eq("id", input.inquiryId);
+
+        revalidateStudioPaths(null, input.inquiryId);
+        return { message: "Marked Quoted.", ok: true };
+      }
+
+      if (input.targetStage === "baking" || input.targetStage === "picked-up") {
+        const bridged = await autoBridgeInquiryToOrder({
+          adminProfileId: admin.id,
+          inquiryId: input.inquiryId,
+          supabase,
+          targetStatus: "confirmed",
+        });
+
+        if (input.targetStage === "picked-up") {
+          await supabase
+            .from("orders")
+            .update({
+              completed_at: nowIso,
+              fulfilled_at: nowIso,
+              status: "completed",
+            })
+            .eq("id", bridged.orderId);
+        }
+
+        revalidateStudioPaths(bridged.orderId, input.inquiryId);
+        return {
+          message:
+            input.targetStage === "baking"
+              ? "Auto-bridged to Baking order & added to Calendar."
+              : "Marked Picked Up.",
+          ok: true,
+          orderId: bridged.orderId,
+        };
+      }
+    }
+
+    if (input.orderId) {
+      const { data: order } = await supabase
+        .from("orders")
+        .select(
+          "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
+        )
+        .eq("id", input.orderId)
+        .maybeSingle();
+
+      if (!order) {
+        return { message: "Order could not be found.", ok: false };
+      }
+
+      if (input.targetStage === "quoted" || input.targetStage === "inquiries") {
+        await supabase
+          .from("orders")
+          .update({
+            quoted_at: order.quoted_at ?? nowIso,
+            status: "quoted",
+          })
+          .eq("id", order.id);
+        revalidateStudioPaths(order.id, order.inquiry_id);
+        return { message: "Moved to Quoted.", ok: true, orderId: order.id };
+      }
+
+      if (input.targetStage === "baking") {
+        await supabase
+          .from("orders")
+          .update({
+            confirmed_at: order.confirmed_at ?? nowIso,
+            status: "confirmed",
+          })
+          .eq("id", order.id);
+
+        await ensureOrderCalendarRow(supabase, {
+          customerId: order.customer_id,
+          customerName: order.customers?.full_name ?? "Sweet Fork Client",
+          eventDate: order.event_date,
+          eventType: order.event_type,
+          fulfillmentMethod: order.fulfillment_method,
+          fulfillmentWindow: order.fulfillment_window,
+          inquiryId: order.inquiry_id,
+          orderId: order.id,
+          venueAddress: order.venue_address ?? order.delivery_address,
+          venueName: order.venue_name,
+        });
+
+        revalidateStudioPaths(order.id, order.inquiry_id);
+        return {
+          message: "Locked onto Baking & scheduled on Calendar.",
+          ok: true,
+          orderId: order.id,
+        };
+      }
+
+      if (input.targetStage === "picked-up") {
+        await supabase
+          .from("orders")
+          .update({
+            completed_at: order.completed_at ?? nowIso,
+            fulfilled_at: order.fulfilled_at ?? nowIso,
+            status: "completed",
+          })
+          .eq("id", order.id);
+
+        revalidateStudioPaths(order.id, order.inquiry_id);
+        return {
+          message: "Marked Picked Up — ready for Google Review thank-you!",
+          ok: true,
+          orderId: order.id,
+        };
+      }
+    }
+
+    return { message: "Ticket could not be advanced.", ok: false };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Stage transition could not be completed.",
+      ok: false,
+    };
+  }
+}
+
+export async function syncStudioSquareAction(): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  const res = await syncRecentSquareInvoices();
+  revalidateStudioPaths();
+
+  return {
+    message: res.message,
+    ok: res.ok,
+  };
+}

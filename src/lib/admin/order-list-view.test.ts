@@ -80,6 +80,13 @@ describe("order due-date grouping", () => {
     assert.equal(getOrderRelativeDateLabel("2026-07-04", "2026-07-03"), "tomorrow");
     assert.equal(getOrderRelativeDateLabel("2026-07-15", "2026-07-03"), "in 12 days");
     assert.equal(getOrderRelativeDateLabel("2026-07-01", "2026-07-03"), "2 days overdue");
+    assert.equal(getOrderRelativeDateLabel("2026-02-25", "2026-07-03", "confirmed"), "128 days overdue");
+  });
+
+  it("returns Completed or Cancelled instead of overdue labels on finished orders", () => {
+    assert.equal(getOrderRelativeDateLabel("2026-02-25", "2026-07-03", "completed"), "Completed");
+    assert.equal(getOrderRelativeDateLabel("2026-02-25", "2026-07-03", "fulfilled"), "Completed");
+    assert.equal(getOrderRelativeDateLabel("2026-02-25", "2026-07-03", "cancelled"), "Cancelled");
   });
 });
 

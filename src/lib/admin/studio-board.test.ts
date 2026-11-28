@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, resolveUpcomingWeekendWindow, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+
+function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
+  return {
+    additional_notes: "Gluten-free question for one guest",
+    archived_at: null,
+    budget_max: 300,
+    budget_min: 150,
+    color_palette: "Ivory & champagne gold",
+    customer_email: "hannah@example.com",
+    customer_id: "cust-vip",
+    customer_name: "Hannah Brooks",
+    customer_phone: "801-555-0199",
+    delivery_window: null,
+    dietary_notes: null,
+    estimated_max: 240,
+    estimated_min: 180,
+    event_date: "2026-12-05",
+    event_time: null,
+    event_type: "Birthday",
+    fulfillment_method: "delivery",
+    guest_count: 24,
+    id: "inq-1001",
+    inquiry_items: [
+      {
+        cookie_count: null,
+        cupcake_count: null,
+        design_notes: "Vintage piped border",
+        flavor_notes: null,
+        id: "ii-1",
+        kit_count: null,
+        macaron_count: null,
+        product_label: "Custom Cake",
+        product_type: "custom-cake",
+        quantity: 1,
+        servings: 24,
+        size_label: "8-inch",
+        sort_order: 1,
+        tiers: 1,
+        wedding_servings: null,
+      },
+    ],
+    inquiry_notes: [],
+    inquiry_quotes: [],
+    internal_summary: "8-inch birthday cake",
+    metadata: { referenceCode: "SF-HANNAH01" },
+    preferred_contact: "text",
+    status: "new",
+    submitted_at: "2026-11-27T18:00:00.000Z",
+    venue_address: null,
+    venue_name: null,
+    ...overrides,
+  };
+}
+
+function makeOrder(overrides: Partial<StudioBoardOrderSource> = {}): StudioBoardOrderSource {
+  return {
+    balance_due_amount: 160,
+    customer_id: "cust-vip",
+    customers: {
+      email: "hannah@example.com",
+      full_name: "Hannah Brooks",
+      id: "cust-vip",
+      notes: "Loves almond raspberry",
+      phone: "801-555-0199",
+      preferred_contact: "text",
+    },
+    delivery_address: null,
+    deposit_due_amount: 160,
+    event_date: "2026-12-05",
+    event_type: "Birthday",
+    fulfillment_method: "pickup",
+    fulfillment_window: "10:30 AM",
+    id: "ord-2001",
+    inquiries: null,
+    inquiry_id: null,
+    internal_summary: "8-inch cake + 2 doz cupcakes",
+    metadata: {
+      squareInvoiceNumber: "000142",
+      squareInvoiceStatus: "PARTIALLY_PAID",
+      squareInvoiceUrl: "https://squareup.com/pay-invoice/sq-inv-55",
+    },
+    order_items: [
+      {
+        cookie_count: null,
+        cupcake_count: null,
+        design_notes: "Gold leaf accents",
+        flavor_notes: "Almond raspberry",
+        id: "oi-1",
+        kit_count: null,
+        kitchen_notes: "Chill overnight",
+        line_total: 224,
+        macaron_count: null,
+        product_label: "Custom Cake",
+        product_type: "custom-cake",
+        quantity: 1,
+        servings: 24,
+        size_label: "8-inch",
+        sort_order: 1,
+        tiers: 1,
+        wedding_servings: null,
+      },
+      {
+        cookie_count: null,
+        cupcake_count: 24,
+        design_notes: null,
+        flavor_notes: "Vanilla bean, Lemon curd",
+        id: "oi-2",
+        kit_count: null,
+        kitchen_notes: null,
+        line_total: 96,
+        macaron_count: null,
+        product_label: "Cupcakes",
+        product_type: "cupcakes",
+        quantity: 2,
+        servings: null,
+        size_label: null,
+        sort_order: 2,
+        tiers: null,
+        wedding_servings: null,
+      },
+    ],
+    order_notes: [],
+    payment_status: "deposit-paid",
+    payments: [{ amount: 160, payment_type: "deposit", status: "paid" }],
+    production_notes: "Box together with gold ribbon",
+    status: "confirmed",
+    total_amount: 320,
+    venue_address: null,
+    venue_name: null,
+    ...overrides,
+  };
+}
+
+describe("Studio Board unified stages, VIP enrichment, Square %, and Skylight status", () => {
+  it("maps active inquiries and orders into the 4 Studio stages and deduplicates converted inquiries", () => {
+    const convertedInquiry = makeInquiry({ id: "inq-converted", status: "approved" });
+    const freshInquiry = makeInquiry({ id: "inq-new", status: "new" });
+    const quotedInquiry = makeInquiry({ id: "inq-quoted", status: "quoted" });
+    const quotedOrder = makeOrder({
+      id: "ord-quoted",
+      inquiry_id: "inq-converted",
+      payments: [],
+      status: "quoted",
+    });
+    const bakingOrder = makeOrder({
+      id: "ord-baking",
+      status: "confirmed",
+    });
+    const pickedUpOrder = makeOrder({
+      event_date: "2026-11-22",
+      id: "ord-done",
+      payments: [{ amount: 320, payment_type: "full", status: "paid" }],
+      status: "completed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [
+        {
+          entry_type: "pickup",
+          id: "cal-1",
+          inquiry_id: null,
+          notes: "[gcal:evt-123]",
+          order_id: "ord-baking",
+          starts_at: "2026-12-05T17:30:00.000Z",
+          title: "Pickup: Hannah Brooks",
+        },
+        {
+          entry_type: "pickup",
+          id: "cal-2",
+          inquiry_id: null,
+          notes: "[gcal-fuzzy:evt-999]",
+          order_id: "ord-quoted",
+          starts_at: "2026-12-05T17:30:00.000Z",
+          title: "Hannah cake",
+        },
+      ],
+      customerHistories: [
+        {
+          email: "hannah@example.com",
+          full_name: "Hannah Brooks",
+          id: "cust-vip",
+          notes: "VIP family client",
+          orders: [
+            {
+              id: "past-1",
+              order_items: [{ flavor_notes: "Almond raspberry", product_label: "Custom Cake" }],
+              status: "completed",
+              total_amount: 240,
+            },
+            {
+              id: "past-2",
+              order_items: [{ flavor_notes: "Dark chocolate", product_label: "Cupcakes" }],
+              status: "completed",
+              total_amount: 180,
+            },
+          ],
+          phone: "801-555-0199",
+        },
+      ],
+      inquiries: [convertedInquiry, freshInquiry, quotedInquiry],
+      orders: [quotedOrder, bakingOrder, pickedUpOrder],
+      todayKey: "2026-11-28",
+    });
+
+    // Converted inquiry is excluded because ord-quoted links to it
+    assert.equal(tickets.some((t) => t.inquiryId === "inq-converted" && t.kind === "inquiry"), false);
+
+    const byId = new Map(tickets.map((t) => [t.id, t]));
+    const inqNewTicket = byId.get("inq:inq-new")!;
+    assert.equal(inqNewTicket.stage, "inquiries");
+    assert.equal(inqNewTicket.vip.isReturningVip, true);
+    assert.equal(inqNewTicket.vip.badgeLabel, "2 past orders · $420");
+    assert.deepEqual(inqNewTicket.vip.pastFlavorNotes, ["Almond raspberry", "Dark chocolate"]);
+    assert.equal(inqNewTicket.intakeReview.status, "needs_follow_up");
+    assert.equal(inqNewTicket.intakeReview.missingFlags.includes("Flavor selection needed"), true);
+    assert.equal(
+      inqNewTicket.intakeReview.missingFlags.includes("Delivery venue or address needed"),
+      true,
+    );
+    assert.match(inqNewTicket.intakeReview.smsHref ?? "", /^sms:\+18015550199\?&body=/);
+
+    const ordBakingTicket = byId.get("ord:ord-baking")!;
+    assert.equal(ordBakingTicket.stage, "baking");
+    assert.equal(ordBakingTicket.squareProgressPercent, 50);
+    assert.equal(ordBakingTicket.squareInvoiceNumber, "000142");
+    assert.equal(ordBakingTicket.skylightStatus, "synced");
+    assert.equal(ordBakingTicket.dateBadgeMonth, "DEC");
+    assert.equal(ordBakingTicket.dateBadgeDay, "05");
+
+    const ordQuotedTicket = byId.get("ord:ord-quoted")!;
+    assert.equal(ordQuotedTicket.stage, "quoted");
+    assert.equal(ordQuotedTicket.skylightStatus, "fuzzy_match");
+
+    const ordDoneTicket = byId.get("ord:ord-done")!;
+    assert.equal(ordDoneTicket.stage, "picked-up");
+    assert.equal(ordDoneTicket.squareProgressPercent, 100);
+    assert.equal(ordDoneTicket.relativeDateLabel, "Completed");
+    assert.equal(ordDoneTicket.hasLeftReview, false);
+    assert.match(ordDoneTicket.reviewSmsHref ?? "", /^sms:\+18015550199\?&body=/);
+  });
+});
+
+describe("buildWeekendBakeSheetTally", () => {
+  it("resolves upcoming Fri-Sun window and aggregates Baking mixer counts", () => {
+    // Tuesday Dec 1, 2026 -> upcoming weekend is Fri Dec 4 – Sun Dec 6, 2026
+    const windowFromTue = resolveUpcomingWeekendWindow("2026-12-01");
+    assert.equal(windowFromTue.fridayDate, "2026-12-04");
+    assert.equal(windowFromTue.sundayDate, "2026-12-06");
+
+    // Saturday Dec 5, 2026 -> keeps active weekend Fri Dec 4 – Sun Dec 6, 2026
+    const windowFromSat = resolveUpcomingWeekendWindow("2026-12-05");
+    assert.equal(windowFromSat.fridayDate, "2026-12-04");
+    assert.equal(windowFromSat.sundayDate, "2026-12-06");
+
+    const satOrder = makeOrder({
+      event_date: "2026-12-05",
+      id: "ord-sat",
+      status: "confirmed",
+    });
+    const sunCookiesOrder = makeOrder({
+      event_date: "2026-12-06",
+      fulfillment_method: "delivery",
+      id: "ord-sun",
+      order_items: [
+        {
+          cookie_count: 36,
+          cupcake_count: null,
+          design_notes: "Winter snowflakes",
+          flavor_notes: "Vanilla bean",
+          id: "oi-cookies",
+          kit_count: null,
+          kitchen_notes: null,
+          line_total: 180,
+          macaron_count: null,
+          product_label: "Sugar Cookies",
+          product_type: "sugar-cookies",
+          quantity: 3,
+          servings: null,
+          size_label: null,
+          sort_order: 1,
+          tiers: null,
+          wedding_servings: null,
+        },
+      ],
+      status: "in-production",
+    });
+    const nextMonthOrder = makeOrder({
+      event_date: "2026-12-19",
+      id: "ord-later",
+      status: "confirmed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [satOrder, sunCookiesOrder, nextMonthOrder],
+      todayKey: "2026-12-01",
+    });
+
+    const tally = buildWeekendBakeSheetTally(tickets, "2026-12-01");
+    assert.equal(tally.totalOrders, 2);
+    assert.equal(tally.pickupCount, 1);
+    assert.equal(tally.deliveryCount, 1);
+    assert.equal(tally.cakesCount, 1);
+    assert.equal(tally.cakeServingsTotal, 24);
+    assert.equal(tally.cupcakesCount, 24);
+    assert.equal(tally.cupcakesDozen, 2);
+    assert.equal(tally.cookiesCount, 36);
+    assert.equal(tally.cookiesDozen, 3);
+    assert.equal(tally.flavorBatches[0]?.flavor, "Vanilla bean");
+    assert.equal(tally.flavorBatches[0]?.count, 2);
+  });
+
+  it("formats a clean Copy for Square summary when Square API is not configured", () => {
+    const summary = buildCopyForSquareSummary({
+      clientEmail: "hannah@example.com",
+      clientName: "Hannah Brooks",
+      clientPhone: "801-555-0199",
+      depositDueAmount: 160,
+      eventDate: "2026-12-05",
+      eventType: "Birthday",
+      fulfillmentMethod: "pickup",
+      itemSummary: "8-inch Custom Cake (24 servings)",
+      timeWindow: "10:30 AM",
+      totalAmount: 320,
+    });
+
+    assert.match(summary, /Total: \$320/);
+    assert.match(summary, /50% Deposit Due Now: \$160/);
+    assert.match(summary, /Remaining Balance \(due 2026-12-04\): \$160/);
+  });
+});

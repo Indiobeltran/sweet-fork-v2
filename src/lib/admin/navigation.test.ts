@@ -2,25 +2,121 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { getAdminPageMeta } from "./navigation.ts";
+import { ADMIN_PRIMARY_NAV_ITEMS, getAdminMoreGroups, getAdminPageMeta } from "./navigation.ts";
 
-describe("admin page metadata", () => {
-  it("names the manual order creation route without treating it as an order detail", () => {
-    assert.deepEqual(getAdminPageMeta("/admin/orders/new"), {
-      activePrimaryKey: "orders",
-      key: "orders",
-      title: "Add manual order",
+describe("studio 4-tab primary navigation", () => {
+  it("exposes exactly the 4 Spatial Atelier studio tabs in order", () => {
+    assert.deepEqual(ADMIN_PRIMARY_NAV_ITEMS, [
+      { href: "/admin", key: "board", label: "Board" },
+      { href: "/admin/calendar", key: "calendar", label: "Calendar" },
+      { href: "/admin/website", key: "website", label: "Website" },
+      { href: "/admin/studio", key: "studio", label: "Studio" },
+    ]);
+  });
+
+  it("resolves all 4 primary tab routes cleanly", () => {
+    assert.deepEqual(getAdminPageMeta("/admin"), {
+      activePrimaryKey: "board",
+      key: "board",
+      title: "Board",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/calendar"), {
+      activePrimaryKey: "calendar",
+      key: "calendar",
+      title: "Calendar",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/website"), {
+      activePrimaryKey: "website",
+      key: "website",
+      title: "Website",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/studio"), {
+      activePrimaryKey: "studio",
+      key: "studio",
+      title: "Studio",
     });
   });
 
-  it("names the inquiry quote route as a build workflow", () => {
+  it("maps legacy inquiry and order routes to the Board tab", () => {
+    assert.deepEqual(getAdminPageMeta("/admin/inquiries"), {
+      activePrimaryKey: "board",
+      key: "inquiries",
+      title: "Inquiries",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/inquiries/00000000-0000-0000-0000-000000000000"), {
+      activePrimaryKey: "board",
+      key: "inquiries",
+      title: "Inquiry detail",
+    });
     assert.deepEqual(
       getAdminPageMeta("/admin/inquiries/00000000-0000-0000-0000-000000000000/quote"),
       {
-        activePrimaryKey: "inquiries",
+        activePrimaryKey: "board",
         key: "inquiries",
         title: "Build quote",
       },
     );
+    assert.deepEqual(getAdminPageMeta("/admin/orders"), {
+      activePrimaryKey: "board",
+      key: "orders",
+      title: "Orders",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/orders/new"), {
+      activePrimaryKey: "board",
+      key: "orders",
+      title: "Add manual order",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/orders/00000000-0000-0000-0000-000000000000"), {
+      activePrimaryKey: "board",
+      key: "orders",
+      title: "Order detail",
+    });
+  });
+
+  it("maps legacy media, catalog, and content routes to the Website tab", () => {
+    for (const [pathname, key, title] of [
+      ["/admin/media", "media", "Media"],
+      ["/admin/content", "content", "Content"],
+      ["/admin/products", "products", "Products"],
+      ["/admin/pricing", "pricing", "Pricing"],
+      ["/admin/faqs", "faqs", "FAQs"],
+      ["/admin/testimonials", "testimonials", "Testimonials"],
+    ] as const) {
+      assert.deepEqual(getAdminPageMeta(pathname), {
+        activePrimaryKey: "website",
+        key,
+        title,
+      });
+    }
+  });
+
+  it("maps legacy CRM, finance, and system routes to the Studio tab", () => {
+    assert.deepEqual(getAdminPageMeta("/admin/customers"), {
+      activePrimaryKey: "studio",
+      key: "customers",
+      title: "Customers",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/customers/00000000-0000-0000-0000-000000000000"), {
+      activePrimaryKey: "studio",
+      key: "customers",
+      title: "Customer detail",
+    });
+    for (const [pathname, key, title] of [
+      ["/admin/reports", "reports", "Reports"],
+      ["/admin/notifications", "notifications", "Notifications"],
+      ["/admin/users", "users", "Users"],
+      ["/admin/settings", "settings", "Settings"],
+    ] as const) {
+      assert.deepEqual(getAdminPageMeta(pathname), {
+        activePrimaryKey: "studio",
+        key,
+        title,
+      });
+    }
+  });
+
+  it("preserves backward-compatible getAdminMoreGroups export", () => {
+    const groups = getAdminMoreGroups();
+    assert.equal(groups.length, 4);
   });
 });

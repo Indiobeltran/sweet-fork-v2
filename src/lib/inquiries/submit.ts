@@ -1,6 +1,10 @@
 import "server-only";
 
 import { serializeNetlifyFormsPayload, submitNetlifyFormsBridge } from "./netlify-bridge";
+import {
+  buildInquiryIntakeReview,
+  buildInquirySubmissionMetadata,
+} from "./intake-review";
 
 import {
   getBudgetFlexibilityLabel,
@@ -166,6 +170,7 @@ export async function submitInquiry(
     deliveryRange,
   });
   const signals = buildSignals(parsed.data, estimate);
+  const intakeReview = buildInquiryIntakeReview(parsed.data, estimate);
   const budgetRange = resolveBudgetRangeValues(parsed.data.budgetRange);
   const inquiryId = crypto.randomUUID();
   const referenceCode = getReferenceCode(inquiryId);
@@ -198,19 +203,12 @@ export async function submitInquiry(
       internal_summary: buildInternalSummary(parsed.data, estimate, referenceCode, signals),
       estimated_min: estimate.minimum,
       estimated_max: estimate.maximum,
-      metadata: {
-        source: "start-order-wizard",
+      metadata: buildInquirySubmissionMetadata({
+        values: parsed.data,
         referenceCode,
-        deliveryZip: parsed.data.deliveryZip ?? null,
-        budgetRange: parsed.data.budgetRange,
-        budgetRangeLabel: getBudgetRangeLabel(parsed.data.budgetRange),
-        budgetFlexibility: parsed.data.budgetFlexibility,
-        budgetFlexibilityLabel: getBudgetFlexibilityLabel(
-          parsed.data.budgetFlexibility,
-        ),
-        placeholderSignals: signals,
-        linkCount: parsed.data.inspirationLinks.length,
-      },
+        signals,
+        intakeReview,
+      }),
     };
 
     const { error: inquiryError } = await admin.from("inquiries").insert(inquiryInsert);
