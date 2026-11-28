@@ -13,8 +13,15 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { Constants, type Enums, type TablesInsert, type Json } from "@/types/supabase.generated";
 import { buildProductPointLookup, isShortLeadTime, validateProductCapacitySettings } from "@/lib/admin/capacity";
+import {
+  linkOrderToGoogleCalendarEvent,
+  pushOrderToGoogleCalendar,
+  reconcileStudioGoogleCalendar,
+} from "@/lib/admin/google-calendar-sync";
 import { getBusinessDateKey, getBusinessDayUtcRange } from "@/lib/business-time";
 import { getInquiryReferenceCode } from "@/lib/admin/order-workflow";
+
+import { SITE_BOOKING_BANNER_SETTING_KEY } from "@/lib/admin/site-settings-keys";
 
 function parseDateInput(value: FormDataEntryValue | null) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
@@ -403,4 +410,120 @@ export async function updateProductCapacitySettings(formData: FormData) {
 
   revalidatePaths(["/admin/calendar", "/admin/products", "/admin/pricing"]);
   return { success: true };
+}
+
+export async function saveSiteBookingBannerAction(formData: FormData): Promise<{
+  ok: boolean;
+  enabled: boolean;
+  title: string;
+  message: string;
+  tone: "info" | "limited" | "closed";
+  feedback: string;
+}> {
+  await requireAdmin();
+
+  const enabled = parseBoolean(formData.get("enabled"));
+  const rawTone = parseOptionalString(formData.get("tone")) ?? "limited";
+  const tone: "info" | "limited" | "closed" =
+    rawTone === "info" || rawTone === "closed" ? rawTone : "limited";
+  const title =
+    parseOptionalString(formData.get("title")) ?? "Booking 2–3 weeks ahead";
+  const message =
+    parseOptionalString(formData.get("message")) ??
+    "Most custom celebration cakes book 2–3 weeks out, with wedding weekends reserving earlier.";
+
+  // Strictly internal/studio display reference (is_public: false) per CAL-9 hold:
+  // never alters or blocks public /start-order wizard dates.
+  const payload: TablesInsert<"site_settings"> = {
+    category_key: "booking",
+    description:
+      "Studio booking banner reference status (internal display only; never blocks /start-order dates per CAL-9).",
+    is_public: false,
+    label: "Studio booking banner",
+    setting_key: SITE_BOOKING_BANNER_SETTING_KEY,
+    value_json: {
+      enabled,
+      title,
+      message,
+      tone,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+
+  const { error } = await createAdminClient()
+    .from("site_settings")
+    .upsert(payload, { onConflict: "setting_key" });
+
+  if (error) {
+    console.error("Unable to save site.booking-notice setting.");
+    return {
+      ok: false,
+      enabled,
+      title,
+      message,
+      tone,
+      feedback: "Could not save booking banner status. Please try again.",
+    };
+  }
+
+  revalidatePaths(["/admin/calendar"]);
+  return {
+    ok: true,
+    enabled,
+    title,
+    message,
+    tone,
+    feedback: enabled
+      ? "Booking banner reference enabled."
+      : "Booking banner reference paused.",
+  };
+}
+
+export async function reconcileGoogleCalendarAction() {
+  await requireAdmin();
+
+  const result = await reconcileStudioGoogleCalendar();
+  revalidatePaths(["/admin/calendar", "/admin"]);
+  return result;
+}
+
+export async function pushOrderToSkylightAction(formData: FormData) {
+  await requireAdmin();
+
+  const orderId = parseRequiredString(formData.get("orderId"));
+  if (!orderId) {
+    return {
+      ok: false as const,
+      reason: "invalid_order" as const,
+      message: "Missing order identifier.",
+    };
+  }
+
+  const result = await pushOrderToGoogleCalendar(orderId);
+  revalidatePaths(["/admin/calendar", "/admin"]);
+  return result;
+}
+
+export async function confirmGoogleCalendarLinkAction(formData: FormData) {
+  await requireAdmin();
+
+  const orderId = parseRequiredString(formData.get("orderId"));
+  const eventId = parseRequiredString(formData.get("eventId"));
+  const eventTitle = parseOptionalString(formData.get("eventTitle"));
+
+  if (!orderId || !eventId) {
+    return {
+      ok: false,
+      message: "Order ID and Google Calendar event ID are required to confirm link.",
+    };
+  }
+
+  const result = await linkOrderToGoogleCalendarEvent({
+    orderId,
+    eventId,
+    eventTitle,
+  });
+
+  revalidatePaths(["/admin/calendar", "/admin"]);
+  return result;
 }

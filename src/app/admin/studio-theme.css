@@ -1,0 +1,803 @@
+/* ==========================================================================
+   Sweet Fork Studio — Spatial Atelier Design System
+   Scoped exclusively under .studio-root so public (site) pages stay untouched.
+   ========================================================================== */
+
+.studio-root,
+.studio-root[data-studio-theme="light"] {
+  --bg-canvas: #FCFBF9;
+  --bg-well: #F2EEE7;
+  --bg-card: #FFFFFF;
+  --bg-inset: #F6F3ED;
+  --bg-dock: rgba(28, 22, 18, 0.90);
+  --bg-header: rgba(252, 251, 249, 0.84);
+
+  --ink-primary: #1F1914;
+  --ink-secondary: #65594E;
+  --ink-muted: #8E8073;
+
+  --brand-gold: #B8965C;
+  --brand-gold-deep: #8A6930;
+  --brand-gold-soft: rgba(184, 150, 92, 0.15);
+
+  --brand-rose: #B9988F;
+  --brand-rose-deep: #8C5B4F;
+  --brand-rose-soft: rgba(185, 152, 143, 0.18);
+
+  --brand-sage: #46765A;
+  --brand-sage-soft: rgba(70, 118, 90, 0.14);
+
+  --hairline: rgba(31, 25, 20, 0.07);
+  --hairline-strong: rgba(31, 25, 20, 0.14);
+
+  --shadow-pass:
+    0 1px 2px rgba(31, 25, 20, 0.04),
+    0 8px 20px -8px rgba(31, 25, 20, 0.07);
+  --shadow-pass-hover:
+    0 2px 5px rgba(31, 25, 20, 0.06),
+    0 14px 28px -10px rgba(31, 25, 20, 0.11);
+  --shadow-elevated:
+    0 20px 48px -12px rgba(31, 25, 20, 0.16),
+    0 4px 12px -2px rgba(31, 25, 20, 0.06);
+  --shadow-dock:
+    0 20px 44px -8px rgba(20, 15, 11, 0.34),
+    0 2px 10px rgba(20, 15, 11, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --shadow-well-inset: inset 0 1px 2px rgba(31, 25, 20, 0.035);
+
+  --ease-studio-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-studio-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-studio-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Replace broadsheet serifs inside /admin with geometric Figtree */
+  --font-display: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  color-scheme: light;
+}
+
+.studio-root[data-studio-theme="dark"] {
+  --bg-canvas: #16120F;
+  --bg-well: #201A16;
+  --bg-card: #28211C;
+  --bg-inset: #1D1713;
+  --bg-dock: rgba(42, 34, 28, 0.92);
+  --bg-header: rgba(22, 18, 15, 0.84);
+
+  --ink-primary: #FAF7F2;
+  --ink-secondary: #C6B9AC;
+  --ink-muted: #8E7F72;
+
+  --brand-gold: #D5B377;
+  --brand-gold-deep: #E7C992;
+  --brand-gold-soft: rgba(213, 179, 119, 0.16);
+
+  --brand-rose: #D2ADA3;
+  --brand-rose-deep: #E8C5BB;
+  --brand-rose-soft: rgba(210, 173, 163, 0.17);
+
+  --brand-sage: #7AB490;
+  --brand-sage-soft: rgba(122, 180, 144, 0.16);
+
+  --hairline: rgba(250, 247, 242, 0.08);
+  --hairline-strong: rgba(250, 247, 242, 0.16);
+
+  --shadow-pass:
+    0 1px 2px rgba(0, 0, 0, 0.30),
+    0 10px 24px -10px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-pass-hover:
+    0 4px 10px rgba(0, 0, 0, 0.36),
+    0 16px 32px -10px rgba(0, 0, 0, 0.54),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-elevated:
+    0 24px 56px -12px rgba(0, 0, 0, 0.62),
+    0 6px 16px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-dock:
+    0 22px 48px -8px rgba(0, 0, 0, 0.64),
+    0 4px 12px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --shadow-well-inset: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+
+  color-scheme: dark;
+}
+
+.studio-root {
+  min-height: 100dvh;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+/* Wordmark visibility per active studio theme */
+.studio-root[data-studio-theme="dark"] .studio-wordmark-light {
+  display: none;
+}
+
+.studio-root:not([data-studio-theme="dark"]) .studio-wordmark-dark {
+  display: none;
+}
+
+/* ==========================================================================
+   Typography Primitives (Zero broadsheet serifs, zero uppercase kickers)
+   ========================================================================== */
+
+:where(.studio-root) .studio-h1 {
+  font-family: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+:where(.studio-root) .studio-h2 {
+  font-family: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: clamp(1.0625rem, 1.45vw, 1.25rem);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.018em;
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+:where(.studio-root) .studio-h3 {
+  font-family: var(--font-studio-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+:where(.studio-root) .tabular {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+:where(.studio-root) .mono-num {
+  font-family: var(--font-studio-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.02em;
+}
+
+/* ==========================================================================
+   Spatial Surfaces & Bento Artboard
+   ========================================================================== */
+
+:where(.studio-root) .well-tray {
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
+  padding: 10px;
+  box-shadow: var(--shadow-well-inset);
+}
+
+:where(.studio-root) .pass-card {
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: var(--shadow-pass);
+}
+
+:where(.studio-root) .bento-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bg-inset);
+  border: 1px solid var(--hairline);
+  isolation: isolate;
+  transition:
+    transform 160ms var(--ease-studio-out),
+    border-color 180ms ease,
+    box-shadow 180ms var(--ease-studio-out);
+}
+
+:where(.studio-root) .bento-media img {
+  transition: transform 320ms var(--ease-studio-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.studio-root) .bento-media:hover {
+    border-color: var(--brand-gold);
+    box-shadow: var(--shadow-pass-hover);
+  }
+
+  :where(.studio-root) .bento-media:hover img {
+    transform: scale(1.02);
+  }
+}
+
+:where(.studio-root) .bento-media:active {
+  transform: scale(0.988);
+}
+
+:where(.studio-root) .interactive-pass {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 150ms var(--ease-studio-out),
+    box-shadow 180ms var(--ease-studio-out),
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.studio-root) .interactive-pass:hover {
+    transform: translateY(-1px);
+    border-color: var(--hairline-strong);
+    box-shadow: var(--shadow-pass-hover);
+  }
+}
+
+:where(.studio-root) .interactive-pass:active {
+  transform: scale(0.985);
+}
+
+/* Machined Dark-Espresso Brand Squircle */
+:where(.studio-root) .studio-squircle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #261E19 0%, #17120E 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 2px 6px rgba(20, 15, 11, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Buttons & Tactile Controls
+   ========================================================================== */
+
+:where(.studio-root) button,
+:where(.studio-root) [role="button"],
+:where(.studio-root) summary {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+:where(.studio-root) .btn-island {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.375rem;
+  padding: 0.25rem 0.875rem 0.25rem 0.3125rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow:
+    0 4px 12px -2px rgba(31, 25, 20, 0.20),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 140ms var(--ease-studio-out),
+    opacity 150ms ease,
+    box-shadow 160ms var(--ease-studio-out);
+}
+
+:where(.studio-root) .btn-island:not(:has(.btn-island-circle)) {
+  padding-inline: 0.95rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.studio-root) .btn-island:hover:not(:disabled) {
+    opacity: 0.93;
+  }
+
+  :where(.studio-root) .btn-island:hover:not(:disabled) .btn-island-circle {
+    transform: scale(1.04);
+  }
+}
+
+:where(.studio-root) .btn-island:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+:where(.studio-root) .btn-island:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+:where(.studio-root) .btn-island-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  background: var(--brand-gold);
+  color: #1F1914;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  transition: transform 150ms var(--ease-studio-out);
+}
+
+:where(.studio-root) .btn-soft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.425rem;
+  min-height: 2.375rem;
+  padding: 0.45rem 0.875rem;
+  border-radius: 9999px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-size: 0.875rem;
+  font-weight: 550;
+  line-height: 1.1;
+  letter-spacing: -0.008em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 1px 2px rgba(31, 25, 20, 0.04);
+  transition:
+    transform 140ms var(--ease-studio-out),
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.studio-root) .btn-soft:hover:not(:disabled) {
+    background: var(--bg-inset);
+    border-color: var(--hairline-strong);
+  }
+}
+
+:where(.studio-root) .btn-soft:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+:where(.studio-root) .btn-soft:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Grouped Form Fields (16px / 1rem prevents iOS Safari auto-zoom on focus)
+   ========================================================================== */
+
+:where(.studio-root) .field-group {
+  background: var(--bg-inset);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+:where(.studio-root) .field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.75rem 0.9375rem;
+}
+
+:where(.studio-root) .field-group > .field-row + .field-row {
+  border-top: 1px solid var(--hairline);
+}
+
+:where(.studio-root) .field-label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 560;
+  line-height: 1.3;
+  letter-spacing: -0.006em;
+  color: var(--ink-secondary);
+}
+
+:where(.studio-root) .field-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.625rem;
+  padding: 0.5625rem 0.8125rem;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 1rem; /* 16px strictly prevents iOS Safari input auto-zoom */
+  line-height: 1.45;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+:where(.studio-root) .field-input::placeholder {
+  color: var(--ink-muted);
+}
+
+:where(.studio-root) .field-input:focus {
+  border-color: var(--brand-gold);
+  box-shadow: 0 0 0 3px var(--brand-gold-soft);
+}
+
+:where(.studio-root) .field-input:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+:where(.studio-root) textarea.field-input {
+  min-height: 5.25rem;
+  resize: vertical;
+}
+
+@media (pointer: coarse) {
+  :where(.studio-root) :where(input, select, textarea) {
+    font-size: 1rem;
+  }
+}
+
+/* ==========================================================================
+   Sticky Top Chrome & Floating Translucent Capsule Island Dock
+   ========================================================================== */
+
+:where(.studio-root) .studio-top-chrome {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  background: var(--bg-header);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--hairline);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+:where(.studio-root) .floating-dock-wrap {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: center;
+  padding: 0 0.75rem calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+  pointer-events: none;
+  transition:
+    opacity 180ms var(--ease-studio-out),
+    transform 200ms var(--ease-studio-out);
+}
+
+:where(.studio-root) .floating-dock-wrap[data-suppressed="true"] {
+  opacity: 0;
+  transform: translateY(calc(100% + 1rem));
+}
+
+:where(.studio-root) .floating-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100vw - 1.25rem);
+  padding: 0.3125rem;
+  border-radius: 9999px;
+  background: var(--bg-dock);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: var(--shadow-dock);
+}
+
+:where(.studio-root) .dock-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 9999px;
+  color: rgba(250, 247, 242, 0.68);
+  font-size: 0.84375rem;
+  font-weight: 560;
+  line-height: 1.1;
+  letter-spacing: -0.008em;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    transform 130ms var(--ease-studio-out),
+    background-color 160ms var(--ease-studio-out),
+    color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.studio-root) .dock-item:hover:not([aria-current="page"]) {
+    color: #FAF7F2;
+    background: rgba(255, 255, 255, 0.08);
+  }
+}
+
+:where(.studio-root) .dock-item:active {
+  transform: scale(0.95);
+}
+
+:where(.studio-root) .dock-item[aria-current="page"] {
+  background: #FAF7F2;
+  color: #1F1914;
+  font-weight: 640;
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Compact mobile fit (<=520px) so 4 items never clip even on 320px-375px screens */
+@media (max-width: 520px) {
+  :where(.studio-root) .floating-dock-wrap {
+    padding-inline: 0.625rem;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+  }
+
+  :where(.studio-root) .floating-dock {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    max-width: 24rem;
+    gap: 0.1875rem;
+    padding: 0.25rem;
+  }
+
+  :where(.studio-root) .dock-item {
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+    min-height: 3.125rem;
+    padding: 0.375rem 0.25rem;
+    font-size: 0.6875rem;
+    letter-spacing: -0.005em;
+  }
+}
+
+/* ==========================================================================
+   Horizontal Stage Scroller (Board Mobile Snap -> Desktop Multi-Column)
+   ========================================================================== */
+
+:where(.studio-root) .stage-scroller {
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 0.75rem;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+:where(.studio-root) .stage-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+:where(.studio-root) .stage-scroller > * {
+  scroll-snap-align: start;
+}
+
+@media (max-width: 767.98px) {
+  :where(.studio-root) .stage-scroller {
+    display: flex;
+    gap: 0.75rem;
+    overflow-x: auto;
+  }
+
+  :where(.studio-root) .stage-scroller > * {
+    flex: 0 0 min(86vw, 22.5rem);
+    min-width: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  :where(.studio-root) .stage-scroller {
+    scroll-snap-type: none;
+  }
+}
+
+/* ==========================================================================
+   Native <dialog.studio-dialog>, <dialog>, & [popover] Discrete Transitions
+   ========================================================================== */
+
+:where(.studio-root) dialog,
+dialog.studio-dialog {
+  margin: auto;
+  width: min(42rem, calc(100vw - 1.5rem));
+  max-width: min(42rem, calc(100vw - 1.5rem));
+  max-height: min(88dvh, 54rem);
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-elevated);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transform: translateY(12px) scale(0.975);
+  transition:
+    opacity 200ms var(--ease-studio-out),
+    transform 240ms var(--ease-studio-drawer),
+    overlay 240ms allow-discrete,
+    display 240ms allow-discrete;
+  transition-behavior: allow-discrete;
+}
+
+:where(.studio-root) dialog[open],
+dialog.studio-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  :where(.studio-root) dialog[open],
+  dialog.studio-dialog[open] {
+    opacity: 0;
+    transform: translateY(12px) scale(0.975);
+  }
+}
+
+@media (max-width: 639.98px) {
+  :where(.studio-root) dialog,
+  dialog.studio-dialog {
+    margin: auto 0 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    transform: translateY(24px);
+  }
+
+  :where(.studio-root) dialog[open],
+  dialog.studio-dialog[open] {
+    transform: translateY(0);
+  }
+
+  @starting-style {
+    :where(.studio-root) dialog[open],
+    dialog.studio-dialog[open] {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+}
+
+:where(.studio-root) dialog::backdrop,
+dialog.studio-dialog::backdrop {
+  background: rgba(18, 14, 11, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition:
+    background-color 200ms ease,
+    backdrop-filter 200ms ease,
+    -webkit-backdrop-filter 200ms ease,
+    overlay 240ms allow-discrete,
+    display 240ms allow-discrete;
+  transition-behavior: allow-discrete;
+}
+
+:where(.studio-root) dialog[open]::backdrop,
+dialog.studio-dialog[open]::backdrop {
+  background: rgba(18, 14, 11, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+@starting-style {
+  :where(.studio-root) dialog[open]::backdrop,
+  dialog.studio-dialog[open]::backdrop {
+    background: rgba(18, 14, 11, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
+  }
+}
+
+:where(.studio-root) [popover] {
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-elevated);
+  overscroll-behavior: contain;
+  opacity: 0;
+  transform: translateY(6px) scale(0.965);
+  transition:
+    opacity 160ms var(--ease-studio-out),
+    transform 180ms var(--ease-studio-out),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+  transition-behavior: allow-discrete;
+}
+
+:where(.studio-root) [popover]:popover-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  :where(.studio-root) [popover]:popover-open {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+}
+
+/* ==========================================================================
+   Accessibility: Reduced Motion & Reduced Transparency
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-root,
+  :where(.studio-root) *,
+  :where(.studio-root) *::before,
+  :where(.studio-root) *::after {
+    scroll-behavior: auto !important;
+  }
+
+  :where(.studio-root) .interactive-pass,
+  :where(.studio-root) .bento-media,
+  :where(.studio-root) .bento-media img,
+  :where(.studio-root) .btn-island,
+  :where(.studio-root) .btn-island-circle,
+  :where(.studio-root) .btn-soft,
+  :where(.studio-root) .dock-item,
+  :where(.studio-root) dialog,
+  dialog.studio-dialog,
+  :where(.studio-root) [popover] {
+    transform: none !important;
+    transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :where(.studio-root) .studio-top-chrome {
+    background: var(--bg-canvas) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  :where(.studio-root) .floating-dock {
+    background: #1C1612 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .studio-root[data-studio-theme="dark"] .floating-dock {
+    background: #2A221C !important;
+  }
+
+  :where(.studio-root) dialog::backdrop,
+  dialog.studio-dialog::backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  :where(.studio-root) dialog[open]::backdrop,
+  dialog.studio-dialog[open]::backdrop {
+    background: rgba(18, 14, 11, 0.65) !important;
+  }
+}

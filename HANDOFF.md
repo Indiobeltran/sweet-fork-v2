@@ -4,6 +4,99 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Sweet Fork Studio In-Place Admin Overhaul — 2026-11-27
+
+- **Current branch / objective / status:** `antigravity/studio-admin-overhaul` (branched from `main` at `23a9eb1`). Implemented the owner-authorized complete in-place Spatial Atelier admin overhaul across 4 consolidated tabs (`Board`, `Calendar`, `Website`, `Studio`), two-way Square Free-tier integration, Google Calendar ↔ Skylight sync with dynamic title reconciliation, deterministic Layer-1 inquiry intake review + local Hydrogen automation, GBP Reviews curator + Boutique CRM, and targeted codebase bug fixes. All changes remain **unstaged**; nothing has been committed, pushed, merged, or deployed.
+- **Last completed work:**
+  - **Shell, Branding & PWA (`shell-design`):** Created cropped transparent Cake-Fork emblems (`public/brand/mark-gold.png`, `public/brand/mark-light.png`), standalone PWA manifest (`src/app/manifest.ts`), `/admin`-scoped Spatial Atelier design system (`src/app/admin/studio-theme.css`, `src/app/admin/layout.tsx` loading `Figtree` + `Fira Code`, Porcelain Light & Velvet Espresso Dark theme toggle), 4-tab floating translucent capsule dock (`Board · Calendar · Website · Studio`), refreshed `/admin/login`, and legacy route mappings in `src/lib/admin/navigation.ts`.
+  - **Editable Board & Two-Way Square (`board-square`):** Unified `/admin` `Board` (`src/components/admin/studio-board-workspace.tsx`, `src/lib/admin/studio-board.ts`, `src/app/admin/(protected)/board-actions.ts`) with 4 recessed stages, mobile swipe-snap columns, Weekend Prep popover tally, `<dialog closedby="any">` drag-to-dismiss Ticket Inspector Sheet (`Details & Kitchen`, `Square & Price`, `Client & Reply`), 1-tap Inquiry → Order auto-bridge, Square REST v2 `DRAFT` invoice push + HMAC-SHA256 webhook handler (`src/lib/admin/square-integration.ts`, `src/app/api/webhooks/square/route.ts`), and fixes to partial-deposit math (`order-payments.ts`) and completed-order overdue labels (`order-list-view.ts`).
+  - **Skylight Calendar Sync, Intake Review & Hydrogen (`calendar-hydrogen`):** Added instant Layer-1 intake review (`src/lib/inquiries/intake-review.ts`) wired into `src/lib/inquiries/submit.ts`, Google Calendar REST v3 RS256 service-account sync + handwritten dynamic title matcher (`src/lib/admin/google-calendar-sync.ts`), rebuilt `/admin/calendar` (`src/components/admin/studio-calendar-workspace.tsx`, `src/lib/admin/site-settings-keys.ts`), local dry-run-by-default Hydrogen CLI (`scripts/studio/hydrogen-sync.mjs`), and setup runbook (`docs/studio-integrations-and-hydrogen-setup.md`). `CAL-9` hold strictly preserved.
+  - **Bento Website Editor, GBP Reviews & Boutique CRM (`website-crm`):** Fixed empty public product showcases in `src/lib/site/marketing.ts`, collapsed `/admin/media` stale-age banners into a compact `<details>` pill, created GBP `accounts.locations.reviews.list` sync + JSON import + CRM client matcher (`src/lib/admin/gbp-reviews.ts`), built Asymmetric Bento `/admin/website` (`src/components/admin/studio-website-workspace.tsx`) and Boutique CRM `/admin/studio` (`src/components/admin/studio-crm-workspace.tsx`) with quiet `<details>` `System & Access` footer.
+- **In-progress work:** None. Implementation and verification on `antigravity/studio-admin-overhaul` are complete and awaiting owner review.
+- **Next exact task:** Owner reviews the local branch changes and live preview, optionally configures Square / Google Calendar / GBP env vars per `docs/studio-integrations-and-hydrogen-setup.md`, and explicitly authorizes staging/commit/PR when ready.
+- **Commands run & verification results:**
+  - `npm test`: **334/334** main suite tests passed + **23/23** analytics/Search Console/studio toolkit tests passed (0 failures, 0 skips).
+  - `npm run lint`: **0 errors, 0 warnings** (`--max-warnings=0`).
+  - `npm run typecheck`: **0 errors** (`next typegen && tsc --noEmit --project tsconfig.typecheck.json`).
+  - `npm run build`: Fixed a Next.js `"use server"` non-async export in `calendar/actions.ts` by extracting `src/lib/admin/site-settings-keys.ts`; final build passed cleanly (**28/28** static pages + all dynamic `/admin/*`, `/api/webhooks/square`, `/manifest.webmanifest` routes compiled), followed by clean `lint` + `typecheck` re-run.
+  - Read-only `agent-browser` QA against `next start` at iPad (`1180x820`) and iPhone (`390x844`): verified public `/`, `/custom-cakes` (11 showcase photos), `/sugar-cookies` (11 showcase photos), `/admin/login` (Light & Dark), and authenticated `/admin`, `/admin/calendar`, `/admin/website`, `/admin/studio` with 0 console/page errors, 0 horizontal overflow, working 4-tab floating dock, and working Light ↔ Espresso Dark theme switch.
+  - Security audit verified HMAC-SHA256 `timingSafeEqual` webhook validation, `requireAdmin()` across all 26 exported server actions in the 4 action modules, and zero runtime client imports of server integration modules.
+- **Commands still needed:** None for local completion; run live integration smoke tests only after owner populates Square, Google Calendar, and GBP environment variables in `.env.local` / Netlify.
+- **Files preserved:** Pre-existing unstaged historical entries in `DECISIONS.md` and `HANDOFF.md`, plus untracked `output/` and `tmp/` directories, were preserved untouched.
+- **Known issues & open decisions:** External credentials (`SQUARE_*`, `GOOGLE_CALENDAR_*`, `GBP_*`) are not yet populated in Netlify; all three integrations degrade cleanly until configured. Public `/start-order` availability (`CAL-9`) remains on hold.
+
+## Read-only Website And Workflow Assessment — 2026-11-08
+
+- **Branch / objective / status:** `main` at `23a9eb1c7bb2997009b135167345685e2c09fd79`, matching fresh remote main. Completed a coordinated evidence-backed assessment, not an implementation authorization. Netlify's October 21 application release remains live; HEAD differs from its commit only in handoff documentation.
+- **Last completed work:** All 15 public pages at desktop/mobile widths; six individual dessert paths and a mixed-six path to final **unsent** review; authenticated protected templates/representative existing details; production Supabase identity, policies/grants/functions/counts, storage, advisors, usage and recovery; existing Netlify receipt correlation; direct Google reviews; source/tests and fresh GA4/GSC checks. No new inquiry, save, message, payment, invoice, status, account, integration or production-content action occurred.
+- **Durable report:** [Assessment and selectable future batches](/Users/indiobeltran/.codex/visualizations/2026/11/08/01a1bc29-1dc5-7a00-a0f8-2555d3abe49e/sweet-fork-assessment/assessment.md). The adjacent README links specialist reports, complete coverage matrices, content plan and redacted evidence. This entry preserves historical notes below; current GSC evidence now reports gallery indexed and sitemap processed, superseding their earlier status.
+- **Main findings:** No listed restorable project backup and unverified Storage recovery; deployed inactive-role/owner-only-delete enforcement gaps; ignored/drifting lock and unverified deployed patch baseline; final review omits entered design choices; notification bookkeeping cannot establish inbox receipt; five product pages have empty example selections; specific accessibility, testimonial and deposit/next-action issues. Advisor warnings are triaged, not incident counts. No data loss, compromise or email outage was established.
+- **In progress / next exact task:** Assessment complete; no implementation in progress. Owner selects a report batch. First operational checks are an existing inquiry's inbox receipt, external backup/restore evidence and actual deployed dependency manifest; then scope recovery/access and customer-confidence work separately. Keep public availability integration CAL-9 on hold. No automatic customer communication or booking/invoice publication is proposed.
+- **Commands / checks run:** read-only Git revision/status/remote/deploy comparison; `npm test` (304 pass); isolated `npm run lint -- --no-cache`, `npm run typecheck`, `npm run build` (all pass); fourteen credential-free local API rejection checks (all pass); `npm audit --omit=dev --json` (stale-lock advisories); public HTTP/metadata checks, browser/axe interactions, read-only GA4/GSC and provider metadata, read-only production SQL. Scripts/logs are in the report evidence directory. Final documentation/artifact link, CSV, privacy and diff checks recorded in the assessment handoff.
+- **Commands/checks still needed:** No further command required to deliver this assessment. Later authorized tasks need clean-install/deployed-version verification, isolated policy/failure/restore tests, Melissa's recipient-mailbox confirmation and physical-device/AT/zoom QA. No production write-path test was performed.
+- **Files changed / preserved:** This small HANDOFF entry is the only repository edit by the assessment; all full reports are outside the repo. Preexisting HANDOFF/DECISIONS changes and untracked `output/`/`tmp/` remain. Application/source, dependencies, migrations, existing decisions and business data/settings preserved. Nothing staged, committed, pushed, deployed or purchased.
+- **Assumptions / open decisions:** Current site claims are not a substitute for owner policy confirmation. Melissa retains fit/capacity, design scope, warmth, quote, payment and send decisions. Recovery objectives, role model, current lead times/DIY/wedding/fulfillment facts, review provenance and pilot eligibility remain owner questions. Existing Square/private notes should be used before selecting a paid provider.
+
+## Postrelease Search Console And GA4 Operations — 2026-10-21
+
+- **Current branch / objective / status**: Primary checkout is on `main` at
+  `23a9eb1`. Complete the owner's authorized sitemap submission, GA4 retention
+  update, and five Search Console indexing requests. The two API operations are
+  verified complete; new browser indexing requests are **BLOCKED by Google's
+  reCAPTCHA service connection error**. This entry supersedes
+  the earlier release note's clean-documentation status; these operational notes
+  remain unstaged, with no new commit, push, deployment, or application change.
+- **Search Console API completed**: Existing credentials access
+  `sc-domain:thesweetfork.com` as `siteFullUser`. A one-off client requested the
+  `webmasters` scope and submitted `https://thesweetfork.com/sitemap.xml` with
+  HTTP 204. Fresh readback reports `lastSubmitted=2026-10-21T13:37:22.543Z`,
+  `isPending=true`, zero errors/warnings, and 15 submitted URLs. Pending means
+  Google has not finished processing the new submission; it is not an indexing
+  confirmation. The toolkit's default read-only GSC scope remains unchanged.
+- **GA4 API completed**: On `properties/504065366` (The Sweet Fork), changed
+  `eventDataRetention` from `TWO_MONTHS` to `FOURTEEN_MONTHS` with the sole update
+  mask `event_data_retention`. Fresh readback verifies the new value and preserves
+  `resetUserDataOnNewActivity=true` and `userDataRetention=FOURTEEN_MONTHS`.
+  Neither API operation returned 403; no browser fallback was needed for them.
+- **Browser work / next exact task**: Attempted all five routes in the requested
+  order using the existing signed-in, visible Chrome profile. No new indexing
+  request received a success confirmation. All five completed eligibility tests
+  but failed at submission with “Oops! Something went wrong” / “We had a problem
+  submitting your indexing request. Please try again later.” The page also reports
+  “Could not connect to the reCAPTCHA service”; no interactive challenge appeared.
+  `/gallery` also failed after one reload/retry. No login or 2FA prompt appeared.
+  Existing index status is separate from acceptance of a new crawl request.
+
+  | URL path | New Request Indexing outcome | Existing GSC index status |
+  | --- | --- | --- |
+  | `/gallery` | Submission failed twice; no confirmation | Discovered — currently not indexed |
+  | `/` | Submission failed; no confirmation | Already indexed |
+  | `/custom-cakes` | Submission failed; no confirmation | Already indexed |
+  | `/wedding-cakes` | Submission failed; no confirmation | Already indexed |
+  | `/sugar-cookies` | Submission failed; no confirmation | Already indexed |
+
+  Error screenshots are outside the repository under
+  `/tmp/sweet-fork-gsc-{gallery,home,custom-cakes,wedding-cakes,sugar-cookies}-request-error-2026-10-21.jpg`.
+  Chrome tab `254175791`, in session “🔎 Sweet Fork Search Console”, remains open
+  at the final sugar-cookie error for owner handoff. Resolve Google's reCAPTCHA
+  connection issue or try later, then retry the five already-authorized indexing
+  requests and wait for each confirmation. No further sitemap or retention API
+  write is needed.
+- **Commands / verification / preservation**: Inspected repository status and
+  the existing Google auth/runbook utilities; loaded the external analytics
+  environment; ran read-only property, retention, and GSC access checks; called
+  `sitemaps.submit` and `updateDataRetentionSettings` with fresh readbacks.
+  Only HANDOFF and DECISIONS are being updated. Existing `output/` and `tmp/`
+  remain untouched. Credential contents were not inspected or printed. No
+  inquiry was submitted. Application tests/build were not repeated for these
+  external-setting and documentation-only operations. Final documentation diff
+  inspection and `git diff --check` passed; no application/source file changed.
+- **Known limits / open decisions**: Indexing requests and sitemap processing
+  do not guarantee indexing or ranking changes. No new implementation decision
+  is pending. The five outstanding indexing requests remain within the owner's
+  existing authorization. Unrelated future external writes and Git publication
+  still require owner authorization.
+
 ## Batch 1 And Batch 2 Production Release — 2026-10-21
 
 - **Current branch / objective / status**: Primary checkout

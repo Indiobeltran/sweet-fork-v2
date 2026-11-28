@@ -1251,31 +1251,84 @@ function getProductCategoryAliases(slug: string) {
   ]);
 }
 
-async function getProductShowcaseItemsBySlug(
+export type ProductShowcaseLoaderDeps = {
+  getGalleryItemsForPlacement: (
+    placementKey: string,
+    options?: { limit?: number; requireExplicit?: boolean },
+  ) => Promise<GalleryItem[]>;
+  hasExplicitPageMediaPlacement: (placementKey: string) => Promise<boolean>;
+};
+
+export async function getProductShowcaseItemsBySlug(
   slug: string,
   heroImage?: { id?: string; src?: string },
-  options: { limit?: number } = {},
-) {
+  options: {
+    deps?: ProductShowcaseLoaderDeps;
+    limit?: number;
+  } = {},
+): Promise<GalleryItem[]> {
   const limit = options.limit ?? 10;
-  const productGalleryPlacementKey = `product.gallery.${slug}`;
-  const hasExplicitProductGallery = await hasExplicitPageMediaPlacement(productGalleryPlacementKey);
-  const sourceItems = hasExplicitProductGallery
-    ? await getGalleryItemsForPlacement(productGalleryPlacementKey, { limit: limit + 1 })
-    : await getGalleryItemsForPlacement("gallery.grid");
-  const categoryAliases = getProductCategoryAliases(slug);
-  const heroImageUrl = heroImage?.src?.toLowerCase() ?? null;
-  const heroImageId = heroImage?.id ?? null;
-  const categoryFilteredItems = hasExplicitProductGallery
-    ? sourceItems
-    : sourceItems.filter((item) =>
-        categoryAliases.has(getNormalizedProductCategoryName(item.category)),
-      );
 
-  return categoryFilteredItems
-    .filter((item) => item.imageUrl)
-    .filter((item) => item.id !== heroImageId)
-    .filter((item) => item.imageUrl?.toLowerCase() !== heroImageUrl)
-    .slice(0, limit);
+  if (limit <= 0) {
+    return [];
+  }
+
+  const deps: ProductShowcaseLoaderDeps = options.deps ?? {
+    getGalleryItemsForPlacement,
+    hasExplicitPageMediaPlacement,
+  };
+  const productGalleryPlacementKey = `product.gallery.${slug}`;
+  const hasExplicitProductGallery = await deps.hasExplicitPageMediaPlacement(
+    productGalleryPlacementKey,
+  );
+  const categoryAliases = getProductCategoryAliases(slug);
+  const heroImageUrl = heroImage?.src?.trim().toLowerCase() ?? null;
+  const heroImageId = heroImage?.id?.trim() || null;
+
+  const seenIds = new Set<string>(heroImageId ? [heroImageId] : []);
+  const seenUrls = new Set<string>(heroImageUrl ? [heroImageUrl] : []);
+  const collected: GalleryItem[] = [];
+
+  const appendUniqueItems = (items: GalleryItem[]) => {
+    for (const item of items) {
+      if (collected.length >= limit) {
+        break;
+      }
+
+      const trimmedUrl = item.imageUrl?.trim();
+      if (!trimmedUrl) {
+        continue;
+      }
+
+      const normalizedUrl = trimmedUrl.toLowerCase();
+      if ((item.id && seenIds.has(item.id)) || seenUrls.has(normalizedUrl)) {
+        continue;
+      }
+
+      if (item.id) {
+        seenIds.add(item.id);
+      }
+      seenUrls.add(normalizedUrl);
+      collected.push(item);
+    }
+  };
+
+  if (hasExplicitProductGallery) {
+    const explicitItems = await deps.getGalleryItemsForPlacement(productGalleryPlacementKey, {
+      limit: limit + 1,
+    });
+    appendUniqueItems(explicitItems);
+  }
+
+  if (collected.length < limit) {
+    const galleryGridItems = await deps.getGalleryItemsForPlacement("gallery.grid");
+    const categoryMatchedItems = galleryGridItems.filter((item) =>
+      categoryAliases.has(getNormalizedProductCategoryName(item.category)),
+    );
+    appendUniqueItems(categoryMatchedItems);
+  }
+
+  return collected.slice(0, limit);
 }
 
 const getPublicProductRows = cache(async function getPublicProductRows(): Promise<ProductRow[] | null> {
@@ -1384,6 +1437,53 @@ export async function getPublicSiteChromeData(): Promise<PublicSiteChromeData> {
   };
 }
 
+type WebsiteProductCopyOverride = {
+  availabilityNote?: string;
+  headline?: string;
+  intro?: string;
+  leadTime?: string;
+  startingPriceLabel?: string;
+};
+
+const getWebsitePageCopyMap = cache(
+  async function getWebsitePageCopyMap(): Promise<Record<string, WebsiteProductCopyOverride>> {
+    if (!isSupabaseConfigured()) {
+      return {};
+    }
+
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("site_settings")
+      .select("value_json")
+      .eq("setting_key", "website.page-copy")
+      .maybeSingle();
+
+    if (error || !isRecord(data?.value_json ?? null)) {
+      return {};
+    }
+
+    const raw = data!.value_json as Record<string, Json>;
+    const pages = isRecord(raw.pages ?? null) ? (raw.pages as Record<string, Json>) : raw;
+    const resolved: Record<string, WebsiteProductCopyOverride> = {};
+
+    Object.entries(pages).forEach(([slugKey, entry]) => {
+      if (!isRecord(entry)) {
+        return;
+      }
+
+      resolved[slugKey] = {
+        availabilityNote: getStringValue(entry, "availabilityNote") ?? undefined,
+        headline: getStringValue(entry, "headline") ?? undefined,
+        intro: getStringValue(entry, "intro") ?? undefined,
+        leadTime: getStringValue(entry, "leadTime") ?? undefined,
+        startingPriceLabel: getStringValue(entry, "startingPriceLabel") ?? undefined,
+      };
+    });
+
+    return resolved;
+  },
+);
+
 export async function getPublicProductPageData(slug: string) {
   const fallback = productPageContent[slug];
 
@@ -1391,10 +1491,20 @@ export async function getPublicProductPageData(slug: string) {
     return null;
   }
 
-  const activeProducts = await getPublicProductRows();
+  const [activeProducts, pageCopyMap] = await Promise.all([
+    getPublicProductRows(),
+    getWebsitePageCopyMap(),
+  ]);
+  const copyOverride = pageCopyMap[slug];
 
   if (activeProducts === null) {
-    const content = await getProductPageContentWithApprovedHero(slug, fallback);
+    const content = await getProductPageContentWithApprovedHero(slug, {
+      ...fallback,
+      availabilityNote: copyOverride?.availabilityNote ?? fallback.availabilityNote,
+      intro: copyOverride?.intro ?? fallback.intro,
+      startingPriceLabel: copyOverride?.startingPriceLabel ?? fallback.startingPriceLabel,
+      title: copyOverride?.headline ?? fallback.title,
+    });
 
     return {
       content,
@@ -1402,7 +1512,7 @@ export async function getPublicProductPageData(slug: string) {
         id: content.heroImage.id,
         src: content.heroImage.src,
       }),
-      metadataDescription: fallback.intro,
+      metadataDescription: copyOverride?.intro ?? fallback.intro,
       metadataTitle: fallback.shortTitle,
     };
   }
@@ -1414,9 +1524,13 @@ export async function getPublicProductPageData(slug: string) {
   }
 
   const content = await getProductPageContentWithApprovedHero(slug, {
-      ...fallback,
-      shortTitle: product.name,
-    });
+    ...fallback,
+    availabilityNote: copyOverride?.availabilityNote ?? fallback.availabilityNote,
+    intro: copyOverride?.intro ?? fallback.intro,
+    shortTitle: product.name,
+    startingPriceLabel: copyOverride?.startingPriceLabel ?? fallback.startingPriceLabel,
+    title: copyOverride?.headline ?? fallback.title,
+  });
 
   return {
     content,
@@ -1424,7 +1538,8 @@ export async function getPublicProductPageData(slug: string) {
       id: content.heroImage.id,
       src: content.heroImage.src,
     }),
-    metadataDescription: product.short_description ?? product.long_description ?? fallback.intro,
+    metadataDescription:
+      copyOverride?.intro ?? product.short_description ?? product.long_description ?? fallback.intro,
     metadataTitle: product.name,
   };
 }

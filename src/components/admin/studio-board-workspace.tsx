@@ -1,0 +1,2118 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Award,
+  CalendarCheck2,
+  CalendarClock,
+  Calculator,
+  Check,
+  CheckCircle2,
+  ChefHat,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Sparkles,
+  Star,
+  Truck,
+  X,
+} from "lucide-react";
+
+import {
+  advanceStudioTicketStageAction,
+  quickPriceAndPushSquareAction,
+  saveStudioTicketEditsAction,
+  syncStudioSquareAction,
+} from "@/app/admin/(protected)/board-actions";
+import {
+  buildCopyForSquareSummary,
+  buildMailtoActionHref,
+  buildSmsActionHref,
+  STUDIO_BOARD_STAGES,
+  STUDIO_RECIPE_PRESETS,
+  type StudioBoardPageData,
+  type StudioBoardStage,
+  type StudioBoardTicket,
+} from "@/lib/admin/studio-board";
+
+type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
+type InspectorTabKey = "details" | "square" | "reply";
+
+function runViewTransition(update: () => void) {
+  if (
+    typeof document !== "undefined" &&
+    "startViewTransition" in document &&
+    typeof (document as Document & { startViewTransition?: (cb: () => void) => void })
+      .startViewTransition === "function"
+  ) {
+    (
+      document as Document & { startViewTransition: (cb: () => void) => void }
+    ).startViewTransition(update);
+    return;
+  }
+  update();
+}
+
+function formatMoney(amount: number): string {
+  return new Intl.NumberFormat("en-US", {
+    currency: "USD",
+    maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    minimumFractionDigits: 0,
+    style: "currency",
+  }).format(amount);
+}
+
+function roundMoney(amount: number): number {
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
+function SquareRadialRing({
+  isPartialDeposit,
+  percent,
+  size = 26,
+}: {
+  isPartialDeposit?: boolean;
+  percent: number;
+  size?: number;
+}) {
+  const stroke = 2.75;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, percent));
+  const dashOffset = circumference - (clamped / 100) * circumference;
+
+  const strokeColor =
+    clamped >= 100
+      ? "var(--brand-sage)"
+      : isPartialDeposit
+        ? "var(--brand-rose)"
+        : clamped > 0
+          ? "var(--brand-gold)"
+          : "var(--ink-muted)";
+
+  return (
+    <svg
+      aria-hidden="true"
+      className="shrink-0"
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      width={size}
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        fill="none"
+        r={radius}
+        stroke="var(--hairline-strong)"
+        strokeWidth={stroke}
+      />
+      {clamped > 0 ? (
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          fill="none"
+          r={radius}
+          stroke={strokeColor}
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          strokeLinecap="round"
+          strokeWidth={stroke}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      ) : null}
+    </svg>
+  );
+}
+
+export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoardPageData }) {
+  const router = useRouter();
+  const [tickets, setTickets] = useState<StudioBoardTicket[]>(initialData.tickets);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState<QuickFilterKey>("all");
+  const [activeMobileStage, setActiveMobileStage] = useState<StudioBoardStage>("inquiries");
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<InspectorTabKey>("details");
+  const [weekendOpenFallback, setWeekendOpenFallback] = useState(false);
+  const [supportsPopover, setSupportsPopover] = useState(true);
+  const [toastBanner, setToastBanner] = useState<{
+    message: string;
+    tone: "neutral" | "positive" | "warning";
+  } | null>(null);
+  const [advancingTicketId, setAdvancingTicketId] = useState<string | null>(null);
+  const [isSyncingSquare, startSyncTransition] = useTransition();
+
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const stageRefs = useRef<Record<StudioBoardStage, HTMLElement | null>>({
+    baking: null,
+    inquiries: null,
+    "picked-up": null,
+    quoted: null,
+  });
+
+  useEffect(() => {
+    setTickets(initialData.tickets);
+  }, [initialData.tickets]);
+
+  useEffect(() => {
+    if (typeof HTMLElement !== "undefined") {
+      setSupportsPopover("showPopover" in HTMLElement.prototype);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toastBanner) {
+      return;
+    }
+    const timer = window.setTimeout(() => setToastBanner(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toastBanner]);
+
+  const filteredTickets = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return tickets.filter((ticket) => {
+      if (quickFilter === "needs-reply" && ticket.intakeReview.missingFlags.length === 0) {
+        return false;
+      }
+      if (quickFilter === "vip" && !ticket.vip.isReturningVip) {
+        return false;
+      }
+      if (quickFilter === "delivery" && ticket.fulfillmentMethod !== "delivery") {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      const haystack = [
+        ticket.clientName,
+        ticket.clientEmail,
+        ticket.clientPhone,
+        ticket.eventType,
+        ticket.itemConciseSummary,
+        ticket.flavorSummary,
+        ticket.referenceCode,
+        ticket.venueName,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [quickFilter, searchQuery, tickets]);
+
+  const ticketsByStage = useMemo(() => {
+    const grouped: Record<StudioBoardStage, StudioBoardTicket[]> = {
+      baking: [],
+      inquiries: [],
+      "picked-up": [],
+      quoted: [],
+    };
+    for (const ticket of filteredTickets) {
+      grouped[ticket.stage].push(ticket);
+    }
+    return grouped;
+  }, [filteredTickets]);
+
+  const selectedTicket = useMemo(
+    () => tickets.find((t) => t.id === selectedTicketId) ?? null,
+    [selectedTicketId, tickets],
+  );
+
+  function handleSelectMobileStage(stage: StudioBoardStage) {
+    setActiveMobileStage(stage);
+    const el = stageRefs.current[stage];
+    if (el && scrollerRef.current) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+    }
+  }
+
+  function handleStageScroll() {
+    const container = scrollerRef.current;
+    if (!container) {
+      return;
+    }
+    const scrollLeft = container.scrollLeft;
+    let closestStage: StudioBoardStage = "inquiries";
+    let smallestDelta = Number.POSITIVE_INFINITY;
+
+    for (const stage of STUDIO_BOARD_STAGES) {
+      const el = stageRefs.current[stage.key];
+      if (!el) {
+        continue;
+      }
+      const delta = Math.abs(el.offsetLeft - container.offsetLeft - scrollLeft);
+      if (delta < smallestDelta) {
+        smallestDelta = delta;
+        closestStage = stage.key;
+      }
+    }
+
+    if (closestStage !== activeMobileStage) {
+      setActiveMobileStage(closestStage);
+    }
+  }
+
+  async function handleOneTapAdvance(
+    event: ReactMouseEvent<HTMLButtonElement>,
+    ticket: StudioBoardTicket,
+  ) {
+    event.stopPropagation();
+    if (!ticket.nextStage || advancingTicketId) {
+      return;
+    }
+
+    const targetStage = ticket.nextStage;
+    const previousTickets = tickets;
+    setAdvancingTicketId(ticket.id);
+
+    runViewTransition(() => {
+      setTickets((current) =>
+        current.map((item) =>
+          item.id === ticket.id ? { ...item, stage: targetStage } : item,
+        ),
+      );
+    });
+
+    const result = await advanceStudioTicketStageAction({
+      inquiryId: ticket.inquiryId,
+      kind: ticket.kind,
+      orderId: ticket.orderId,
+      targetStage,
+    });
+
+    setAdvancingTicketId(null);
+
+    if (!result.ok) {
+      setTickets(previousTickets);
+      setToastBanner({ message: result.message, tone: "warning" });
+      return;
+    }
+
+    setToastBanner({ message: result.message, tone: "positive" });
+    router.refresh();
+  }
+
+  function handleSyncSquare() {
+    startSyncTransition(async () => {
+      const res = await syncStudioSquareAction();
+      setToastBanner({
+        message: res.message,
+        tone: res.ok ? "positive" : "neutral",
+      });
+      if (res.ok) {
+        router.refresh();
+      }
+    });
+  }
+
+  function openInspector(ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) {
+    const tabToOpen: InspectorTabKey =
+      defaultTab ??
+      (ticket.intakeReview.missingFlags.length > 0 && ticket.stage === "inquiries"
+        ? "reply"
+        : ticket.stage === "quoted"
+          ? "square"
+          : "details");
+    setActiveTab(tabToOpen);
+    setSelectedTicketId(ticket.id);
+  }
+
+  const { weekendTally } = initialData;
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Studio Board Top Action Bar */}
+      <section
+        aria-label="Studio board controls"
+        className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Declarative Popover Trigger (+ accessible state fallback) for Weekend Prep */}
+          <div className="relative">
+            <button
+              aria-expanded={!supportsPopover ? weekendOpenFallback : undefined}
+              className="btn-soft"
+              onClick={
+                !supportsPopover
+                  ? () => setWeekendOpenFallback((open) => !open)
+                  : undefined
+              }
+              popoverTarget={supportsPopover ? "weekend-prep-popover" : undefined}
+              type="button"
+            >
+              <ChefHat
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-gold-deep)" }}
+              />
+              <span>Weekend Prep</span>
+              <span
+                className="mono-num rounded-full px-2 py-0.5 text-xs font-semibold"
+                style={{
+                  background: "var(--brand-gold-soft)",
+                  color: "var(--brand-gold-deep)",
+                }}
+              >
+                {weekendTally.totalOrders}
+              </span>
+            </button>
+
+            <div
+              className={
+                supportsPopover
+                  ? "m-auto w-[min(24rem,calc(100vw-1.5rem))] p-4"
+                  : weekendOpenFallback
+                    ? "pass-card absolute left-0 top-12 z-40 w-[min(24rem,calc(100vw-1.5rem))] p-4"
+                    : "hidden"
+              }
+              id="weekend-prep-popover"
+              popover={supportsPopover ? "auto" : undefined}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="studio-h2">Weekend Bake Sheet</h2>
+                  <p className="mt-0.5 text-sm" style={{ color: "var(--ink-secondary)" }}>
+                    {weekendTally.windowLabel} · {weekendTally.totalOrders} locked{" "}
+                    {weekendTally.totalOrders === 1 ? "order" : "orders"}
+                  </p>
+                </div>
+                {!supportsPopover ? (
+                  <button
+                    aria-label="Close weekend prep"
+                    className="btn-soft !min-h-8 !px-2 !py-1"
+                    onClick={() => setWeekendOpenFallback(false)}
+                    type="button"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+              </div>
+
+              {weekendTally.totalOrders === 0 ? (
+                <p
+                  className="mt-3 rounded-xl p-3 text-sm"
+                  style={{
+                    background: "var(--bg-inset)",
+                    color: "var(--ink-secondary)",
+                  }}
+                >
+                  No confirmed Baking orders land on {weekendTally.windowLabel} yet. Orders move
+                  here automatically once a 50% Square deposit is paid or locked.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
+                    <span
+                      className="rounded-full px-2.5 py-1"
+                      style={{ background: "var(--bg-inset)" }}
+                    >
+                      {weekendTally.pickupCount} Centerville{" "}
+                      {weekendTally.pickupCount === 1 ? "pickup" : "pickups"}
+                    </span>
+                    <span
+                      className="rounded-full px-2.5 py-1"
+                      style={{ background: "var(--bg-inset)" }}
+                    >
+                      {weekendTally.deliveryCount}{" "}
+                      {weekendTally.deliveryCount === 1 ? "delivery" : "deliveries"}
+                    </span>
+                  </div>
+
+                  <div className="field-group">
+                    {weekendTally.lines.map((line) => (
+                      <div
+                        className="field-row !flex-row items-center justify-between !py-2.5"
+                        key={line.category}
+                      >
+                        <div>
+                          <div className="text-sm font-semibold" style={{ color: "var(--ink-primary)" }}>
+                            {line.category}
+                          </div>
+                          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                            {line.detail}
+                          </div>
+                        </div>
+                        <span
+                          className="mono-num rounded-full px-2.5 py-1 text-xs font-semibold"
+                          style={{
+                            background: "var(--brand-gold-soft)",
+                            color: "var(--brand-gold-deep)",
+                          }}
+                        >
+                          {line.countLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {weekendTally.flavorBatches.length > 0 ? (
+                    <div>
+                      <div className="mb-1.5 text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
+                        Mixer &amp; Filling Flavors
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {weekendTally.flavorBatches.map((batch) => (
+                          <span
+                            className="rounded-full px-2.5 py-1 text-xs font-medium"
+                            key={batch.flavor}
+                            style={{
+                              background: "var(--bg-inset)",
+                              border: "1px solid var(--hairline)",
+                              color: "var(--ink-primary)",
+                            }}
+                          >
+                            {batch.flavor}
+                            {batch.count > 1 ? ` ×${batch.count}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sync Square Button */}
+          <button
+            className="btn-soft"
+            disabled={isSyncingSquare}
+            onClick={handleSyncSquare}
+            type="button"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${isSyncingSquare ? "animate-spin" : ""}`}
+              strokeWidth={1.75}
+            />
+            <span>{isSyncingSquare ? "Syncing Square…" : "Sync Square"}</span>
+          </button>
+
+          {/* Filter Chips */}
+          <div
+            aria-label="Quick ticket filters"
+            className="inline-flex items-center gap-1 rounded-full p-1"
+            role="group"
+            style={{
+              background: "var(--bg-well)",
+              border: "1px solid var(--hairline)",
+            }}
+          >
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "needs-reply", label: "Needs Reply" },
+                { key: "vip", label: "VIP" },
+                { key: "delivery", label: "Delivery" },
+              ] as const
+            ).map((pill) => {
+              const active = quickFilter === pill.key;
+              return (
+                <button
+                  aria-pressed={active}
+                  className="rounded-full px-2.5 py-1 text-xs font-medium transition-colors"
+                  key={pill.key}
+                  onClick={() => runViewTransition(() => setQuickFilter(pill.key))}
+                  style={{
+                    background: active ? "var(--bg-card)" : "transparent",
+                    boxShadow: active ? "0 1px 3px rgba(31,25,20,0.08)" : "none",
+                    color: active ? "var(--ink-primary)" : "var(--ink-secondary)",
+                  }}
+                  type="button"
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Search Input + Discreet Legacy Table Links */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[13.5rem] flex-1 sm:flex-initial">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
+              strokeWidth={1.75}
+              style={{ color: "var(--ink-muted)" }}
+            />
+            <input
+              aria-label="Search clients, flavors, or order numbers"
+              className="field-input !min-h-[2.375rem] !rounded-full !py-1.5 !pl-9 !pr-8"
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search client, flavor, date…"
+              type="search"
+              value={searchQuery}
+            />
+            {searchQuery ? (
+              <button
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1"
+                onClick={() => setSearchQuery("")}
+                style={{ color: "var(--ink-muted)" }}
+                type="button"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+            ) : null}
+          </div>
+
+          <div
+            className="hidden items-center gap-2 text-xs sm:inline-flex"
+            style={{ color: "var(--ink-muted)" }}
+          >
+            <Link
+              className="rounded-full px-2.5 py-1 transition-colors hover:underline"
+              href="/admin/inquiries"
+              style={{ color: "var(--ink-secondary)" }}
+            >
+              Inquiries table
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              className="rounded-full px-2.5 py-1 transition-colors hover:underline"
+              href="/admin/orders"
+              style={{ color: "var(--ink-secondary)" }}
+            >
+              Orders table
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Live Feedback Toast Banner */}
+      {toastBanner ? (
+        <div
+          aria-live="polite"
+          className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-sm font-medium"
+          role="status"
+          style={{
+            background:
+              toastBanner.tone === "positive"
+                ? "var(--brand-sage-soft)"
+                : toastBanner.tone === "warning"
+                  ? "var(--brand-rose-soft)"
+                  : "var(--brand-gold-soft)",
+            border: "1px solid var(--hairline)",
+            color: "var(--ink-primary)",
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{toastBanner.message}</span>
+          </div>
+          <button
+            aria-label="Dismiss notification"
+            className="rounded-full p-1"
+            onClick={() => setToastBanner(null)}
+            type="button"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Mobile Synced Stage Pills (<768px) */}
+      <nav
+        aria-label="Board stages"
+        className="grid grid-cols-4 gap-1 rounded-full p-1 md:hidden"
+        style={{
+          background: "var(--bg-well)",
+          border: "1px solid var(--hairline)",
+        }}
+      >
+        {STUDIO_BOARD_STAGES.map((stage) => {
+          const isActive = activeMobileStage === stage.key;
+          const count = ticketsByStage[stage.key].length;
+          return (
+            <button
+              aria-current={isActive ? "step" : undefined}
+              className="flex items-center justify-center gap-1 rounded-full px-2 py-2 text-xs font-semibold transition-all"
+              key={stage.key}
+              onClick={() => handleSelectMobileStage(stage.key)}
+              style={{
+                background: isActive ? "var(--bg-card)" : "transparent",
+                boxShadow: isActive ? "0 1px 3px rgba(31,25,20,0.08)" : "none",
+                color: isActive ? "var(--ink-primary)" : "var(--ink-secondary)",
+              }}
+              type="button"
+            >
+              <span className="truncate">{stage.shortLabel}</span>
+              <span
+                className="mono-num text-[11px]"
+                style={{ color: isActive ? "var(--brand-gold-deep)" : "var(--ink-muted)" }}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* 4 Recessed Stage Wells (Snap Scroller on Mobile, 2x2 on iPad, 4-Column on Desktop) */}
+      <div
+        className="stage-scroller md:grid md:grid-cols-2 md:gap-3.5 xl:grid-cols-4 items-start"
+        onScroll={handleStageScroll}
+        ref={scrollerRef}
+      >
+        {STUDIO_BOARD_STAGES.map((stage) => {
+          const stageTickets = ticketsByStage[stage.key];
+
+          return (
+            <section
+              aria-label={`${stage.label} stage`}
+              className="well-tray flex flex-col gap-2.5"
+              key={stage.key}
+              ref={(node) => {
+                stageRefs.current[stage.key] = node;
+              }}
+            >
+              <header className="flex items-center justify-between px-2 pt-1">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="studio-h3">{stage.label}</h2>
+                    <span
+                      className="mono-num inline-flex min-w-[1.5rem] items-center justify-center rounded-full px-2 py-0.5 text-xs font-semibold"
+                      style={{
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--hairline)",
+                        color: "var(--ink-secondary)",
+                      }}
+                    >
+                      {stageTickets.length}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs" style={{ color: "var(--ink-muted)" }}>
+                    {stage.description}
+                  </p>
+                </div>
+              </header>
+
+              {stageTickets.length === 0 ? (
+                <div
+                  className="flex min-h-[8.5rem] flex-col items-center justify-center rounded-2xl px-4 py-6 text-center"
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px dashed var(--hairline-strong)",
+                  }}
+                >
+                  <p className="text-sm font-medium" style={{ color: "var(--ink-secondary)" }}>
+                    No {stage.label.toLowerCase()} passes right now
+                  </p>
+                  <p className="mt-1 text-xs" style={{ color: "var(--ink-muted)" }}>
+                    {stage.key === "inquiries"
+                      ? "New website requests land here automatically."
+                      : stage.key === "quoted"
+                        ? "Price any inquiry to create a Square draft."
+                        : stage.key === "baking"
+                          ? "Paid 50% Square deposits lock onto Baking."
+                          : "Completed pickups appear here for review follow-up."}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {stageTickets.map((ticket) => (
+                    <OrderPassCard
+                      isAdvancing={advancingTicketId === ticket.id}
+                      key={ticket.id}
+                      onAdvance={handleOneTapAdvance}
+                      onOpen={openInspector}
+                      ticket={ticket}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Mobile Legacy Table Links Footer */}
+      <div
+        className="flex items-center justify-center gap-3 pt-1 text-xs sm:hidden"
+        style={{ color: "var(--ink-muted)" }}
+      >
+        <Link className="underline" href="/admin/inquiries">
+          All inquiries list
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link className="underline" href="/admin/orders">
+          All orders list
+        </Link>
+      </div>
+
+      {/* Native <dialog closedby="any"> Ticket Inspector Sheet */}
+      <TicketInspectorDialog
+        activeTab={activeTab}
+        key={selectedTicket?.id ?? "closed-inspector"}
+        onChangeTab={(tab) => runViewTransition(() => setActiveTab(tab))}
+        onClose={() => setSelectedTicketId(null)}
+        onNotify={(message, tone = "positive") => {
+          setToastBanner({ message, tone });
+          router.refresh();
+        }}
+        squareConfigured={initialData.squareConfigured}
+        ticket={selectedTicket}
+      />
+    </div>
+  );
+}
+
+function OrderPassCard({
+  isAdvancing,
+  onAdvance,
+  onOpen,
+  ticket,
+}: {
+  isAdvancing: boolean;
+  onAdvance: (event: ReactMouseEvent<HTMLButtonElement>, ticket: StudioBoardTicket) => void;
+  onOpen: (ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) => void;
+  ticket: StudioBoardTicket;
+}) {
+  const missingCount = ticket.intakeReview.missingFlags.length;
+  const showMissingAlert =
+    missingCount > 0 && (ticket.stage === "inquiries" || ticket.stage === "quoted");
+
+  const priceHeadline =
+    ticket.totalAmount > 0
+      ? formatMoney(ticket.totalAmount)
+      : ticket.estimatedRangeLabel ?? "Quote needed";
+
+  const paymentSublabel =
+    ticket.paymentStatus === "paid"
+      ? "Paid in full"
+      : ticket.paymentStatus === "deposit-paid"
+        ? `50% paid · ${formatMoney(ticket.balanceDueAmount)} left`
+        : ticket.isPartialDeposit
+          ? `${formatMoney(ticket.totalPaidAmount)} partial (< deposit)`
+          : ticket.squareStatus === "DRAFT"
+            ? "Square draft ready"
+            : ticket.stage === "quoted"
+              ? "Awaiting deposit"
+              : ticket.relativeDateLabel;
+
+  return (
+    <article
+      aria-label={`${ticket.clientName}, ${ticket.eventType} on ${ticket.eventDate}`}
+      className="pass-card interactive-pass flex flex-col gap-3 !p-3.5"
+      onClick={() => onOpen(ticket)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen(ticket);
+        }
+      }}
+      role="button"
+      tabIndex={0}
+    >
+      {/* Top Row: Stacked Date Tile + Client & Occasion + Square Radial Ring */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          {/* Apple-Wallet Stacked Date Tile */}
+          <div
+            className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl"
+            style={{
+              background:
+                ticket.relativeDateLabel === "Today" || ticket.relativeDateLabel === "Tomorrow"
+                  ? "var(--brand-gold-soft)"
+                  : "var(--bg-inset)",
+              border: "1px solid var(--hairline)",
+            }}
+          >
+            <span
+              className="mono-num text-[10px] font-semibold leading-none"
+              style={{ color: "var(--brand-gold-deep)" }}
+            >
+              {ticket.dateBadgeMonth}
+            </span>
+            <span
+              className="mono-num mt-0.5 text-base font-bold leading-none"
+              style={{ color: "var(--ink-primary)" }}
+            >
+              {ticket.dateBadgeDay}
+            </span>
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="studio-h3 truncate">{ticket.clientName}</h3>
+            <div
+              className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs"
+              style={{ color: "var(--ink-secondary)" }}
+            >
+              <span>{ticket.eventType}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                {ticket.fulfillmentMethod === "delivery" ? (
+                  <Truck className="h-3 w-3" strokeWidth={1.75} />
+                ) : (
+                  <MapPin className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {ticket.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
+                {ticket.timeWindow ? ` ${ticket.timeWindow}` : ""}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Square Radial Progress + Tabular Price */}
+        <div className="flex shrink-0 items-center gap-2 text-right">
+          <div>
+            <div
+              className="mono-num text-sm font-semibold leading-tight"
+              style={{ color: "var(--ink-primary)" }}
+            >
+              {priceHeadline}
+            </div>
+            <div
+              className="tabular text-[11px] leading-tight"
+              style={{
+                color: ticket.isPartialDeposit
+                  ? "var(--brand-rose-deep)"
+                  : ticket.paymentStatus === "paid"
+                    ? "var(--brand-sage)"
+                    : "var(--ink-muted)",
+              }}
+            >
+              {paymentSublabel}
+            </div>
+          </div>
+          <SquareRadialRing
+            isPartialDeposit={ticket.isPartialDeposit}
+            percent={ticket.squareProgressPercent}
+          />
+        </div>
+      </div>
+
+      {/* Item & Flavor Concise Line */}
+      <div
+        className="rounded-xl px-2.5 py-2 text-xs leading-relaxed"
+        style={{
+          background: "var(--bg-inset)",
+          color: "var(--ink-primary)",
+        }}
+      >
+        <div className="line-clamp-2 font-medium">{ticket.itemConciseSummary}</div>
+        {ticket.flavorSummary ? (
+          <div className="mt-0.5 truncate" style={{ color: "var(--ink-secondary)" }}>
+            Flavor: {ticket.flavorSummary}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Contextual Badges: Returning VIP · Missing Details · Skylight Sync */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {ticket.vip.isReturningVip ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: "var(--brand-gold-soft)",
+              color: "var(--brand-gold-deep)",
+            }}
+          >
+            <Award className="h-3 w-3" strokeWidth={1.75} />
+            <span>VIP · {ticket.vip.badgeLabel}</span>
+          </span>
+        ) : null}
+
+        {showMissingAlert ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: "var(--brand-rose-soft)",
+              color: "var(--brand-rose-deep)",
+            }}
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>
+              {missingCount === 1
+                ? ticket.intakeReview.missingFlags[0]
+                : `${missingCount} details needed`}
+            </span>
+          </span>
+        ) : null}
+
+        {(ticket.stage === "baking" || ticket.stage === "quoted") ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+            style={{
+              background:
+                ticket.skylightStatus === "synced"
+                  ? "var(--brand-sage-soft)"
+                  : ticket.skylightStatus === "fuzzy_match"
+                    ? "var(--brand-gold-soft)"
+                    : "var(--bg-inset)",
+              color:
+                ticket.skylightStatus === "synced"
+                  ? "var(--brand-sage)"
+                  : ticket.skylightStatus === "fuzzy_match"
+                    ? "var(--brand-gold-deep)"
+                    : "var(--ink-muted)",
+            }}
+          >
+            {ticket.skylightStatus === "synced" ? (
+              <CalendarCheck2 className="h-3 w-3" strokeWidth={1.75} />
+            ) : (
+              <CalendarClock className="h-3 w-3" strokeWidth={1.75} />
+            )}
+            <span>{ticket.skylightLabel}</span>
+          </span>
+        ) : null}
+
+        {ticket.squareInvoiceNumber ? (
+          <span
+            className="mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[11px]"
+            style={{
+              background: "var(--bg-inset)",
+              color: "var(--ink-secondary)",
+            }}
+          >
+            Sq #{ticket.squareInvoiceNumber}
+          </span>
+        ) : null}
+      </div>
+
+      {/* Bottom Pass Footer: Relative Date / Review Prompt + 1-Tap Stage Advance */}
+      <div
+        className="flex items-center justify-between gap-2 pt-1"
+        style={{ borderTop: "1px solid var(--hairline)" }}
+      >
+        <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+          {ticket.stage === "picked-up" && !ticket.hasLeftReview
+            ? "Ready for Google review ask"
+            : ticket.relativeDateLabel}
+        </span>
+
+        {ticket.nextStage && ticket.nextStageActionLabel ? (
+          <button
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+            disabled={isAdvancing}
+            onClick={(event) => onAdvance(event, ticket)}
+            style={{
+              background:
+                ticket.nextStage === "baking"
+                  ? "var(--brand-gold-soft)"
+                  : "var(--bg-inset)",
+              border: "1px solid var(--hairline)",
+              color:
+                ticket.nextStage === "baking"
+                  ? "var(--brand-gold-deep)"
+                  : "var(--ink-primary)",
+            }}
+            type="button"
+          >
+            <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
+            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        ) : ticket.stage === "picked-up" && !ticket.hasLeftReview && ticket.reviewSmsHref ? (
+          <a
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+            href={ticket.reviewSmsHref}
+            onClick={(event) => event.stopPropagation()}
+            style={{
+              background: "var(--brand-gold-soft)",
+              color: "var(--brand-gold-deep)",
+            }}
+          >
+            <Star className="h-3 w-3" strokeWidth={1.75} />
+            <span>Text Review Link</span>
+          </a>
+        ) : (
+          <span
+            className="inline-flex items-center gap-1 text-xs font-medium"
+            style={{ color: "var(--brand-sage)" }}
+          >
+            <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Complete</span>
+          </span>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function TicketInspectorDialog({
+  activeTab,
+  onChangeTab,
+  onClose,
+  onNotify,
+  squareConfigured,
+  ticket,
+}: {
+  activeTab: InspectorTabKey;
+  onChangeTab: (tab: InspectorTabKey) => void;
+  onClose: () => void;
+  onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
+  squareConfigured: boolean;
+  ticket: StudioBoardTicket | null;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  // Editable Details & Kitchen fields
+  const [clientName, setClientName] = useState(ticket?.clientName ?? "");
+  const [clientPhone, setClientPhone] = useState(ticket?.clientPhone ?? "");
+  const [clientEmail, setClientEmail] = useState(ticket?.clientEmail ?? "");
+  const [eventDate, setEventDate] = useState(ticket?.eventDate ?? "");
+  const [eventType, setEventType] = useState(ticket?.eventType ?? "");
+  const [fulfillmentMethod, setFulfillmentMethod] = useState<"pickup" | "delivery">(
+    ticket?.fulfillmentMethod ?? "pickup",
+  );
+  const [timeWindow, setTimeWindow] = useState(ticket?.timeWindow ?? "");
+  const [venueName, setVenueName] = useState(ticket?.venueName ?? "");
+  const [venueAddress, setVenueAddress] = useState(ticket?.venueAddress ?? "");
+  const [itemLabel, setItemLabel] = useState(
+    ticket?.items[0]?.label ?? ticket?.itemConciseSummary ?? "",
+  );
+  const [flavorSummary, setFlavorSummary] = useState(ticket?.flavorSummary ?? "");
+  const [designNotes, setDesignNotes] = useState(ticket?.designNotes ?? "");
+  const [kitchenNotes, setKitchenNotes] = useState(ticket?.kitchenNotes ?? "");
+
+  // Square & Quick Price fields
+  const [totalInput, setTotalInput] = useState(
+    ticket && ticket.totalAmount > 0 ? String(ticket.totalAmount) : "",
+  );
+  const [depositInput, setDepositInput] = useState(
+    ticket && ticket.depositDueAmount > 0 ? String(ticket.depositDueAmount) : "",
+  );
+  const [depositManuallyEdited, setDepositManuallyEdited] = useState(false);
+  const [copiedSquareText, setCopiedSquareText] = useState(false);
+
+  // Client & Reply fields
+  const [replyDraft, setReplyDraft] = useState(ticket?.intakeReview.smsDraft ?? "");
+  const [emailSubject, setEmailSubject] = useState(ticket?.intakeReview.emailSubject ?? "");
+  const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
+  const [copiedReply, setCopiedReply] = useState(false);
+
+  const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+
+    if (ticket) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      document.querySelector(".floating-dock-wrap")?.setAttribute("data-suppressed", "true");
+    } else if (dialog.open) {
+      dialog.close();
+      document.querySelector(".floating-dock-wrap")?.removeAttribute("data-suppressed");
+    }
+
+    return () => {
+      document.querySelector(".floating-dock-wrap")?.removeAttribute("data-suppressed");
+    };
+  }, [ticket]);
+
+  if (!ticket) {
+    return null;
+  }
+
+  const parsedTotal = Number(totalInput.replace(/[$,\s]/g, "")) || 0;
+  const parsedDeposit = depositManuallyEdited
+    ? Math.min(Number(depositInput.replace(/[$,\s]/g, "")) || 0, parsedTotal)
+    : roundMoney(parsedTotal * 0.5);
+  const computedBalance = Math.max(roundMoney(parsedTotal - parsedDeposit), 0);
+
+  function handleTotalChange(nextValue: string) {
+    setTotalInput(nextValue);
+    if (!depositManuallyEdited) {
+      const numeric = Number(nextValue.replace(/[$,\s]/g, "")) || 0;
+      setDepositInput(numeric > 0 ? String(roundMoney(numeric * 0.5)) : "");
+    }
+  }
+
+  // Safari backdrop click light-dismiss fallback (when clicking ::backdrop directly on <dialog>)
+  function handleDialogBackdropClick(event: ReactMouseEvent<HTMLDialogElement>) {
+    if (event.target === dialogRef.current) {
+      onClose();
+    }
+  }
+
+  // Touch grab-handle drag-to-dismiss
+  function handleGrabPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    dragStartYRef.current = event.clientY;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleGrabPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (dragStartYRef.current === null) {
+      return;
+    }
+    const delta = Math.max(0, event.clientY - dragStartYRef.current);
+    setDragOffsetY(delta);
+  }
+
+  function handleGrabPointerUp() {
+    if (dragOffsetY > 85) {
+      setDragOffsetY(0);
+      dragStartYRef.current = null;
+      onClose();
+      return;
+    }
+    setDragOffsetY(0);
+    dragStartYRef.current = null;
+  }
+
+  function handleSaveDetails() {
+    if (!ticket) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await saveStudioTicketEditsAction({
+        clientEmail,
+        clientId: ticket.clientId,
+        clientName,
+        clientPhone,
+        designNotes,
+        eventDate,
+        eventType,
+        flavorSummary,
+        fulfillmentMethod,
+        inquiryId: ticket.inquiryId,
+        itemLabel,
+        kind: ticket.kind,
+        kitchenNotes,
+        orderId: ticket.orderId,
+        pinnedNoteId: ticket.pinnedNoteId,
+        primaryItemId: ticket.primaryItemId,
+        timeWindow,
+        venueAddress,
+        venueName,
+      });
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handlePriceAndSquare(pushToSquare: boolean) {
+    if (!ticket) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await quickPriceAndPushSquareAction({
+        depositDueAmount: parsedDeposit,
+        inquiryId: ticket.inquiryId,
+        kind: ticket.kind,
+        orderId: ticket.orderId,
+        pushToSquare,
+        totalAmount: parsedTotal,
+      });
+
+      if (res.copySummary && !res.pushedToSquare && pushToSquare) {
+        try {
+          await navigator.clipboard.writeText(res.copySummary);
+          setCopiedSquareText(true);
+          window.setTimeout(() => setCopiedSquareText(false), 2500);
+        } catch {
+          // Clipboard permission optional
+        }
+      }
+
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  async function handleCopySquareSummary() {
+    if (!ticket) {
+      return;
+    }
+    const summary = buildCopyForSquareSummary({
+      clientEmail,
+      clientName,
+      clientPhone,
+      depositDueAmount: parsedDeposit,
+      eventDate,
+      eventType,
+      fulfillmentMethod,
+      itemSummary: itemLabel || ticket.itemConciseSummary,
+      timeWindow,
+      totalAmount: parsedTotal || ticket.totalAmount,
+    });
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedSquareText(true);
+      window.setTimeout(() => setCopiedSquareText(false), 2500);
+    } catch {
+      onNotify("Unable to access clipboard in this browser.", "warning");
+    }
+  }
+
+  function handleStageJump(targetStage: StudioBoardStage) {
+    if (!ticket || targetStage === ticket.stage) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await advanceStudioTicketStageAction({
+        inquiryId: ticket.inquiryId,
+        kind: ticket.kind,
+        orderId: ticket.orderId,
+        targetStage,
+      });
+      onNotify(res.message, res.ok ? "positive" : "warning");
+      if (res.ok) {
+        onClose();
+      }
+    });
+  }
+
+  const liveSmsHref = buildSmsActionHref(clientPhone, replyDraft);
+  const liveMailtoHref = buildMailtoActionHref(clientEmail, emailSubject, replyDraft);
+  const liveReviewSmsHref = buildSmsActionHref(clientPhone, reviewDraft);
+
+  return (
+    <dialog
+      aria-labelledby="studio-ticket-sheet-title"
+      className="studio-dialog"
+      closedby="any"
+      onClick={handleDialogBackdropClick}
+      onClose={onClose}
+      ref={dialogRef}
+      style={
+        dragOffsetY > 0
+          ? {
+              transform: `translateY(${dragOffsetY}px)`,
+              transition: "none",
+            }
+          : undefined
+      }
+    >
+      <div className="flex flex-col">
+        {/* Touch Drag-to-Dismiss Grab Handle */}
+        <div
+          aria-hidden="true"
+          className="flex cursor-grab touch-none justify-center pb-1 pt-3 active:cursor-grabbing"
+          onPointerCancel={handleGrabPointerUp}
+          onPointerDown={handleGrabPointerDown}
+          onPointerMove={handleGrabPointerMove}
+          onPointerUp={handleGrabPointerUp}
+        >
+          <span
+            className="h-1.5 w-11 rounded-full"
+            style={{ background: "var(--hairline-strong)" }}
+          />
+        </div>
+
+        {/* Sticky Sheet Header */}
+        <header
+          className="px-5 pb-3.5 pt-1"
+          style={{ borderBottom: "1px solid var(--hairline)" }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl"
+                style={{
+                  background: "var(--brand-gold-soft)",
+                  border: "1px solid var(--hairline)",
+                }}
+              >
+                <span
+                  className="mono-num text-[10px] font-semibold leading-none"
+                  style={{ color: "var(--brand-gold-deep)" }}
+                >
+                  {ticket.dateBadgeMonth}
+                </span>
+                <span
+                  className="mono-num mt-0.5 text-base font-bold leading-none"
+                  style={{ color: "var(--ink-primary)" }}
+                >
+                  {ticket.dateBadgeDay}
+                </span>
+              </div>
+
+              <div className="min-w-0">
+                <h2 className="studio-h2 truncate" id="studio-ticket-sheet-title">
+                  {clientName || ticket.clientName}
+                </h2>
+                <div
+                  className="mt-0.5 flex flex-wrap items-center gap-2 text-xs"
+                  style={{ color: "var(--ink-secondary)" }}
+                >
+                  <span className="mono-num">{ticket.referenceCode}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{ticket.itemConciseSummary}</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              aria-label="Close inspector"
+              className="btn-soft !min-h-9 !w-9 !p-0"
+              onClick={onClose}
+              type="button"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+
+          {/* 1-Tap Stage Stepper Row */}
+          <div className="mt-3 grid grid-cols-4 gap-1.5">
+            {STUDIO_BOARD_STAGES.map((st) => {
+              const current = ticket.stage === st.key;
+              return (
+                <button
+                  aria-pressed={current}
+                  className="rounded-xl px-2 py-1.5 text-xs font-semibold transition-all"
+                  disabled={isPending}
+                  key={st.key}
+                  onClick={() => handleStageJump(st.key)}
+                  style={{
+                    background: current ? "var(--ink-primary)" : "var(--bg-inset)",
+                    color: current ? "var(--bg-canvas)" : "var(--ink-secondary)",
+                  }}
+                  type="button"
+                >
+                  {st.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 3 Segmented Inspector Tabs */}
+          <div
+            className="mt-3 grid grid-cols-3 gap-1 rounded-full p-1"
+            role="tablist"
+            style={{
+              background: "var(--bg-well)",
+              border: "1px solid var(--hairline)",
+            }}
+          >
+            {(
+              [
+                { key: "details", label: "Details & Kitchen" },
+                { key: "square", label: "Square & Price" },
+                {
+                  badge: ticket.intakeReview.missingFlags.length,
+                  key: "reply",
+                  label: "Client & Reply",
+                },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.key;
+              return (
+                <button
+                  aria-selected={selected}
+                  className="flex items-center justify-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-semibold transition-all"
+                  key={tab.key}
+                  onClick={() => onChangeTab(tab.key)}
+                  role="tab"
+                  style={{
+                    background: selected ? "var(--bg-card)" : "transparent",
+                    boxShadow: selected ? "0 1px 3px rgba(31,25,20,0.08)" : "none",
+                    color: selected ? "var(--ink-primary)" : "var(--ink-secondary)",
+                  }}
+                  type="button"
+                >
+                  <span className="truncate">{tab.label}</span>
+                  {"badge" in tab && tab.badge > 0 ? (
+                    <span
+                      className="mono-num rounded-full px-1.5 py-0.2 text-[10px]"
+                      style={{
+                        background: "var(--brand-rose-soft)",
+                        color: "var(--brand-rose-deep)",
+                      }}
+                    >
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        {/* Sheet Body */}
+        <div className="space-y-4 p-5">
+          {activeTab === "details" ? (
+            <div className="space-y-4">
+              <div className="field-group">
+                <div className="grid sm:grid-cols-2">
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-edit-date">
+                      Event Date
+                    </label>
+                    <input
+                      className="field-input mono-num"
+                      id="studio-edit-date"
+                      onChange={(e) => setEventDate(e.target.value)}
+                      type="date"
+                      value={eventDate}
+                    />
+                  </div>
+                  <div
+                    className="field-row"
+                    style={{ borderTop: "1px solid var(--hairline)" }}
+                  >
+                    <label className="field-label" htmlFor="studio-edit-occasion">
+                      Occasion
+                    </label>
+                    <input
+                      className="field-input"
+                      id="studio-edit-occasion"
+                      onChange={(e) => setEventType(e.target.value)}
+                      placeholder="Birthday, Wedding, Baby Shower…"
+                      type="text"
+                      value={eventType}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                  <div className="field-row">
+                    <span className="field-label">Fulfillment</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(["pickup", "delivery"] as const).map((method) => {
+                        const active = fulfillmentMethod === method;
+                        return (
+                          <button
+                            aria-pressed={active}
+                            className="rounded-xl px-3 py-2 text-sm font-medium transition-colors"
+                            key={method}
+                            onClick={() => setFulfillmentMethod(method)}
+                            style={{
+                              background: active ? "var(--ink-primary)" : "var(--bg-card)",
+                              border: "1px solid var(--hairline)",
+                              color: active ? "var(--bg-canvas)" : "var(--ink-primary)",
+                            }}
+                            type="button"
+                          >
+                            {method === "pickup" ? "Centerville Pickup" : "Delivery"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-edit-window">
+                      {fulfillmentMethod === "delivery" ? "Delivery Time Window" : "Pickup Time Window"}
+                    </label>
+                    <input
+                      className="field-input"
+                      id="studio-edit-window"
+                      onChange={(e) => setTimeWindow(e.target.value)}
+                      placeholder="e.g. Saturday 10:30 AM"
+                      type="text"
+                      value={timeWindow}
+                    />
+                  </div>
+                </div>
+
+                {fulfillmentMethod === "delivery" ? (
+                  <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                    <div className="field-row">
+                      <label className="field-label" htmlFor="studio-edit-venue">
+                        Venue Name
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-venue"
+                        onChange={(e) => setVenueName(e.target.value)}
+                        placeholder="e.g. Eldredge Manor"
+                        type="text"
+                        value={venueName}
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label" htmlFor="studio-edit-address">
+                        Venue / Delivery Address
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-address"
+                        onChange={(e) => setVenueAddress(e.target.value)}
+                        placeholder="Street, City, ZIP"
+                        type="text"
+                        value={venueAddress}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Bakery Specs & Kitchen Notes */}
+              <div className="field-group">
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-edit-item">
+                    Dessert / Item Summary
+                  </label>
+                  <input
+                    className="field-input"
+                    id="studio-edit-item"
+                    onChange={(e) => setItemLabel(e.target.value)}
+                    placeholder="e.g. 8-inch Custom Cake + 2 doz Cupcakes"
+                    type="text"
+                    value={itemLabel}
+                  />
+                </div>
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-edit-flavor">
+                    Cake &amp; Filling Flavors
+                  </label>
+                  <input
+                    className="field-input"
+                    id="studio-edit-flavor"
+                    onChange={(e) => setFlavorSummary(e.target.value)}
+                    placeholder="e.g. Almond cake, raspberry compote, vanilla bean buttercream"
+                    type="text"
+                    value={flavorSummary}
+                  />
+                </div>
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-edit-design">
+                    Design &amp; Color Palette Notes
+                  </label>
+                  <textarea
+                    className="field-input !min-h-[4.25rem]"
+                    id="studio-edit-design"
+                    onChange={(e) => setDesignNotes(e.target.value)}
+                    placeholder="Piping style, florals, topper wording, palette…"
+                    value={designNotes}
+                  />
+                </div>
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-edit-kitchen">
+                    Pinned Kitchen &amp; Prep Notes
+                  </label>
+                  <textarea
+                    className="field-input !min-h-[4.25rem]"
+                    id="studio-edit-kitchen"
+                    onChange={(e) => setKitchenNotes(e.target.value)}
+                    placeholder="Internal prep reminders, dowel/box size, chill notes…"
+                    value={kitchenNotes}
+                  />
+                </div>
+              </div>
+
+              {/* Client Contact Inline Group */}
+              <div className="field-group">
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-edit-name">
+                    Client Full Name
+                  </label>
+                  <input
+                    className="field-input"
+                    id="studio-edit-name"
+                    onChange={(e) => setClientName(e.target.value)}
+                    type="text"
+                    value={clientName}
+                  />
+                </div>
+                <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-edit-phone">
+                      Mobile Phone
+                    </label>
+                    <input
+                      className="field-input mono-num"
+                      id="studio-edit-phone"
+                      onChange={(e) => setClientPhone(e.target.value)}
+                      type="tel"
+                      value={clientPhone}
+                    />
+                  </div>
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-edit-email">
+                      Email Address
+                    </label>
+                    <input
+                      className="field-input"
+                      id="studio-edit-email"
+                      onChange={(e) => setClientEmail(e.target.value)}
+                      type="email"
+                      value={clientEmail}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <Link
+                  className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline"
+                  href={
+                    ticket.orderId
+                      ? `/admin/orders/${ticket.orderId}`
+                      : `/admin/inquiries/${ticket.inquiryId}`
+                  }
+                  style={{ color: "var(--ink-secondary)" }}
+                >
+                  <span>Open full {ticket.orderId ? "order" : "inquiry"} record</span>
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Link>
+
+                <button
+                  className="btn-island"
+                  disabled={isPending}
+                  onClick={handleSaveDetails}
+                  type="button"
+                >
+                  <span className="btn-island-circle">
+                    <Check className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                  <span>{isPending ? "Saving…" : "Save Changes"}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeTab === "square" ? (
+            <div className="space-y-4">
+              {/* Square Invoice Status Card */}
+              <div
+                className="flex items-center justify-between gap-3 rounded-2xl p-4"
+                style={{
+                  background: "var(--bg-inset)",
+                  border: "1px solid var(--hairline)",
+                }}
+              >
+                <div className="flex items-center gap-3">
+                  <SquareRadialRing
+                    isPartialDeposit={ticket.isPartialDeposit}
+                    percent={ticket.squareProgressPercent}
+                    size={38}
+                  />
+                  <div>
+                    <div className="studio-h3">
+                      {ticket.squareInvoiceNumber
+                        ? `Square Invoice #${ticket.squareInvoiceNumber}`
+                        : "Square Draft Invoice ($0 Free Tier)"}
+                    </div>
+                    <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                      {ticket.squareStatus
+                        ? `Status: ${ticket.squareStatus} · ${formatMoney(ticket.totalPaidAmount)} paid of ${formatMoney(ticket.totalAmount)}`
+                        : ticket.estimatedRangeLabel
+                          ? `Website estimate: ${ticket.estimatedRangeLabel} · 50% deposit locks Baking`
+                          : "Set total below — Square splits 50% deposit now + 50% day before pickup"}
+                    </p>
+                  </div>
+                </div>
+
+                {ticket.squareInvoiceUrl ? (
+                  <a
+                    className="btn-soft !px-3 !py-1.5 !text-xs"
+                    href={ticket.squareInvoiceUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <span>Open in Square</span>
+                    <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                ) : null}
+              </div>
+
+              {/* Quick Price + Live 50% Deposit / Balance Split */}
+              <div className="field-group">
+                <div className="grid sm:grid-cols-2">
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-quick-total">
+                      Order Total ($)
+                    </label>
+                    <input
+                      className="field-input mono-num text-lg font-semibold"
+                      id="studio-quick-total"
+                      inputMode="decimal"
+                      onChange={(e) => handleTotalChange(e.target.value)}
+                      placeholder="320"
+                      type="text"
+                      value={totalInput}
+                    />
+                  </div>
+                  <div className="field-row">
+                    <div className="flex items-center justify-between">
+                      <label className="field-label" htmlFor="studio-quick-deposit">
+                        Deposit Due Now (50% default)
+                      </label>
+                      {depositManuallyEdited ? (
+                        <button
+                          className="text-xs font-medium underline"
+                          onClick={() => {
+                            setDepositManuallyEdited(false);
+                            setDepositInput(
+                              parsedTotal > 0 ? String(roundMoney(parsedTotal * 0.5)) : "",
+                            );
+                          }}
+                          style={{ color: "var(--brand-gold-deep)" }}
+                          type="button"
+                        >
+                          Reset 50%
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      className="field-input mono-num"
+                      id="studio-quick-deposit"
+                      inputMode="decimal"
+                      onChange={(e) => {
+                        setDepositManuallyEdited(true);
+                        setDepositInput(e.target.value);
+                      }}
+                      placeholder="160"
+                      type="text"
+                      value={depositManuallyEdited ? depositInput : parsedDeposit > 0 ? String(parsedDeposit) : ""}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  className="field-row !flex-row items-center justify-between"
+                  style={{ background: "var(--bg-card)" }}
+                >
+                  <span className="text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
+                    Remaining Balance (auto-scheduled day before {eventDate || ticket.eventDate})
+                  </span>
+                  <span className="mono-num text-sm font-semibold" style={{ color: "var(--ink-primary)" }}>
+                    {formatMoney(computedBalance)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Expandable <details> Recipe & Labor Presets + Deep 6-Stage Quote Engine Link */}
+              <details
+                className="rounded-2xl p-3.5"
+                style={{
+                  background: "var(--bg-inset)",
+                  border: "1px solid var(--hairline)",
+                }}
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles
+                      className="h-4 w-4"
+                      strokeWidth={1.75}
+                      style={{ color: "var(--brand-gold-deep)" }}
+                    />
+                    <span>Recipe &amp; Size Quick-Add Presets</span>
+                  </span>
+                  <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                    Tap to add
+                  </span>
+                </summary>
+
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {STUDIO_RECIPE_PRESETS.map((preset) => (
+                    <button
+                      className="flex items-center justify-between rounded-xl p-2.5 text-left transition-transform active:scale-98"
+                      key={preset.id}
+                      onClick={() => {
+                        const nextTotal = roundMoney(parsedTotal + preset.basePrice);
+                        handleTotalChange(String(nextTotal));
+                      }}
+                      style={{
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--hairline)",
+                      }}
+                      type="button"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="truncate text-xs font-semibold">{preset.label}</div>
+                        <div
+                          className="truncate text-[11px]"
+                          style={{ color: "var(--ink-muted)" }}
+                        >
+                          {preset.description}
+                        </div>
+                      </div>
+                      <span
+                        className="mono-num inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold"
+                        style={{
+                          background: "var(--brand-gold-soft)",
+                          color: "var(--brand-gold-deep)",
+                        }}
+                      >
+                        <Plus className="h-3 w-3" strokeWidth={2} />${preset.basePrice}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {ticket.inquiryId ? (
+                  <div
+                    className="mt-3 flex items-center justify-between gap-2 pt-3"
+                    style={{ borderTop: "1px solid var(--hairline)" }}
+                  >
+                    <span className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                      Complex tiered wedding or custom sculpted labor?
+                    </span>
+                    <Link
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold underline"
+                      href={`/admin/inquiries/${ticket.inquiryId}/quote`}
+                      style={{ color: "var(--brand-gold-deep)" }}
+                    >
+                      <Calculator className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Open 6-Stage Quote Builder</span>
+                    </Link>
+                  </div>
+                ) : null}
+              </details>
+
+              {/* Primary Square Draft & Fallback Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className="btn-soft"
+                    disabled={isPending || parsedTotal <= 0}
+                    onClick={() => handlePriceAndSquare(false)}
+                    type="button"
+                  >
+                    <span>Save Quote Price</span>
+                  </button>
+
+                  <button
+                    className="btn-soft"
+                    onClick={handleCopySquareSummary}
+                    type="button"
+                  >
+                    {copiedSquareText ? (
+                      <Check className="h-4 w-4" strokeWidth={1.75} />
+                    ) : (
+                      <Copy className="h-4 w-4" strokeWidth={1.75} />
+                    )}
+                    <span>{copiedSquareText ? "Copied for Square!" : "Copy for Square"}</span>
+                  </button>
+                </div>
+
+                <button
+                  className="btn-island"
+                  disabled={isPending || parsedTotal <= 0}
+                  onClick={() => handlePriceAndSquare(true)}
+                  type="button"
+                >
+                  <span className="btn-island-circle">
+                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                  <span>
+                    {isPending
+                      ? "Pushing…"
+                      : squareConfigured
+                        ? "Push Draft to Square"
+                        : "Save & Copy for Square"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeTab === "reply" ? (
+            <div className="space-y-4">
+              {/* Returning VIP Hospitality Callout */}
+              {ticket.vip.isReturningVip ? (
+                <div
+                  className="rounded-2xl p-3.5"
+                  style={{
+                    background: "var(--brand-gold-soft)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--brand-gold-deep)" }}>
+                    <Award className="h-4 w-4" strokeWidth={1.75} />
+                    <span>Returning VIP Client · {ticket.vip.badgeLabel}</span>
+                  </div>
+                  {ticket.vip.pastFlavorNotes.length > 0 ? (
+                    <p className="mt-1 text-xs" style={{ color: "var(--ink-primary)" }}>
+                      Past favorites: {ticket.vip.pastFlavorNotes.join(" · ")}
+                    </p>
+                  ) : null}
+                  {ticket.vip.customerNotes ? (
+                    <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
+                      Note: {ticket.vip.customerNotes}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Missing-Detail Checklist */}
+              <div
+                className="rounded-2xl p-3.5"
+                style={{
+                  background:
+                    ticket.intakeReview.missingFlags.length > 0
+                      ? "var(--brand-rose-soft)"
+                      : "var(--brand-sage-soft)",
+                  border: "1px solid var(--hairline)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
+                    {ticket.intakeReview.missingFlags.length > 0
+                      ? "Intake Check: Details to Confirm Before Quoting"
+                      : "Intake Check: All Quoting Details Present"}
+                  </span>
+                  <span className="text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+                    {ticket.intakeReview.reviewedBy === "hydrogen"
+                      ? "Polished by Hydrogen"
+                      : "Instant intake check"}
+                  </span>
+                </div>
+
+                {ticket.intakeReview.missingFlags.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {ticket.intakeReview.missingFlags.map((flag) => (
+                      <button
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
+                        key={flag}
+                        onClick={() => {
+                          if (!replyDraft.toLowerCase().includes(flag.toLowerCase())) {
+                            setReplyDraft((prev) => `${prev.trim()} Also, could you confirm: ${flag.toLowerCase()}?`);
+                          }
+                        }}
+                        style={{
+                          background: "var(--bg-card)",
+                          color: "var(--brand-rose-deep)",
+                        }}
+                        type="button"
+                      >
+                        <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+                        <span>{flag}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                {ticket.intakeReview.attentionNotes.length > 0 ? (
+                  <ul className="mt-2 space-y-1 text-xs" style={{ color: "var(--ink-secondary)" }}>
+                    {ticket.intakeReview.attentionNotes.map((note) => (
+                      <li key={note}>• {note}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+
+              {/* Editable Follow-Up Message */}
+              <div className="field-group">
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-reply-subject">
+                    Email Subject
+                  </label>
+                  <input
+                    className="field-input"
+                    id="studio-reply-subject"
+                    onChange={(e) => setEmailSubject(e.target.value)}
+                    type="text"
+                    value={emailSubject}
+                  />
+                </div>
+                <div className="field-row">
+                  <label className="field-label" htmlFor="studio-reply-body">
+                    Personal Text / Email Message
+                  </label>
+                  <textarea
+                    className="field-input !min-h-[6rem]"
+                    id="studio-reply-body"
+                    onChange={(e) => setReplyDraft(e.target.value)}
+                    value={replyDraft}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {liveMailtoHref ? (
+                    <a className="btn-soft" href={liveMailtoHref}>
+                      <Mail className="h-4 w-4" strokeWidth={1.75} />
+                      <span>Send Email</span>
+                    </a>
+                  ) : null}
+
+                  <button
+                    className="btn-soft"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(replyDraft);
+                        setCopiedReply(true);
+                        window.setTimeout(() => setCopiedReply(false), 2000);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    type="button"
+                  >
+                    {copiedReply ? (
+                      <Check className="h-4 w-4" strokeWidth={1.75} />
+                    ) : (
+                      <Copy className="h-4 w-4" strokeWidth={1.75} />
+                    )}
+                    <span>{copiedReply ? "Copied!" : "Copy Text"}</span>
+                  </button>
+                </div>
+
+                {liveSmsHref ? (
+                  <a className="btn-island" href={liveSmsHref}>
+                    <span className="btn-island-circle">
+                      <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                    </span>
+                    <span>Text via Messages</span>
+                  </a>
+                ) : (
+                  <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
+                    Add a 10-digit phone number to open iOS/macOS Messages
+                  </span>
+                )}
+              </div>
+
+              {/* Picked-Up Google Review Link Ask */}
+              {ticket.stage === "picked-up" && !ticket.hasLeftReview ? (
+                <div
+                  className="space-y-3 rounded-2xl p-4"
+                  style={{
+                    background: "var(--brand-gold-soft)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Star
+                        className="h-4 w-4"
+                        strokeWidth={1.75}
+                        style={{ color: "var(--brand-gold-deep)" }}
+                      />
+                      <span className="studio-h3">Thank-You &amp; Google Review Ask</span>
+                    </div>
+                    <span className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                      Not yet reviewed
+                    </span>
+                  </div>
+
+                  <textarea
+                    aria-label="Google review thank-you text"
+                    className="field-input !min-h-[4.75rem]"
+                    onChange={(e) => setReviewDraft(e.target.value)}
+                    value={reviewDraft}
+                  />
+
+                  <div className="flex justify-end">
+                    {liveReviewSmsHref ? (
+                      <a className="btn-island" href={liveReviewSmsHref}>
+                        <span className="btn-island-circle">
+                          <Send className="h-3.5 w-3.5" strokeWidth={2} />
+                        </span>
+                        <span>Text Google Review Link</span>
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </dialog>
+  );
+}

@@ -83,7 +83,15 @@ function getDueDateSectionKey(entry: OrderListViewEntry, today: string): OrderDu
   return "later";
 }
 
-export function getOrderRelativeDateLabel(eventDate: string, today: string) {
+export function getOrderRelativeDateLabel(eventDate: string, today: string, status?: string) {
+  if (status === "completed" || status === "fulfilled") {
+    return "Completed";
+  }
+
+  if (status === "cancelled") {
+    return "Cancelled";
+  }
+
   const dayDifference = getDayDifference(eventDate, today);
 
   if (dayDifference === 0) {

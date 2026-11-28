@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { serializeNetlifyFormsPayload, submitNetlifyFormsBridge } from "./netlify-bridge.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { buildInquiryIntakeReview, buildInquirySubmissionMetadata } from "./intake-review.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { isAllowedInquiryRequestOrigin } from "./request-origin.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { submitInquiryRequest } from "./client-submit.ts";
-import type { InquiryProductItem } from "@/types/domain";
+import type { InquiryEstimate, InquiryProductItem } from "@/types/domain";
+import type { InquiryFormValues } from "@/lib/validations/inquiry";
 
 test("serializeNetlifyFormsPayload correctly formats URL-encoded parameters", () => {
   const mockItems: InquiryProductItem[] = [
@@ -293,4 +298,86 @@ test("submitInquiryRequest rejects failed requests and unconfirmed success paylo
     }),
     /could not confirm/i,
   );
+});
+
+test("submitInquiry populates metadata.intakeReview while preserving all existing metadata fields", () => {
+  const sampleValues: InquiryFormValues = {
+    eventType: "Birthday",
+    eventDate: "2026-09-12",
+    guestCount: 20,
+    fulfillmentMethod: "delivery",
+    deliveryZip: "84014",
+    budgetRange: "150-300",
+    budgetFlexibility: "moderate",
+    colorPalette: "Cream and gold",
+    inspirationLinks: ["https://pinterest.com/pin/abc"],
+    inspirationText: undefined,
+    customerName: "Hannah Brooks",
+    customerEmail: "hannah@example.com",
+    customerPhone: "801-555-0192",
+    instagramHandle: "@hannah",
+    preferredContact: "text",
+    howDidYouHear: "Google",
+    additionalNotes: undefined,
+    orderItems: [
+      {
+        productType: "custom-cake",
+        quantity: 1,
+        servings: 20,
+      },
+    ],
+  };
+
+  const sampleEstimate: InquiryEstimate = {
+    minimum: 165,
+    maximum: 235,
+    summary: [],
+    lineItems: [
+      {
+        productType: "custom-cake",
+        label: "Custom cake",
+        minimum: 165,
+        maximum: 235,
+      },
+    ],
+  };
+
+  const signals = {
+    clarity: "medium",
+    priority: "standard",
+    urgency: "standard",
+    daysUntilEvent: 30,
+  };
+
+  const intakeReview = buildInquiryIntakeReview(
+    sampleValues,
+    sampleEstimate,
+    new Date("2026-08-13T12:00:00.000Z"),
+  );
+  const metadata = buildInquirySubmissionMetadata({
+    values: sampleValues,
+    referenceCode: "SF-1234ABCD",
+    signals,
+    intakeReview,
+  });
+
+  assert.equal(metadata.source, "start-order-wizard");
+  assert.equal(metadata.referenceCode, "SF-1234ABCD");
+  assert.equal(metadata.deliveryZip, "84014");
+  assert.equal(metadata.budgetRange, "150-300");
+  assert.equal(metadata.budgetRangeLabel, "$150 to $300");
+  assert.equal(metadata.budgetFlexibility, "moderate");
+  assert.equal(metadata.budgetFlexibilityLabel, "Some flexibility");
+  assert.deepEqual(metadata.placeholderSignals, signals);
+  assert.equal(metadata.linkCount, 1);
+  assert.equal(metadata.intakeReview.status, "needs_follow_up");
+  assert.equal(metadata.intakeReview.reviewedBy, "instant-rules");
+  assert.ok(metadata.intakeReview.missingFlags.length >= 2);
+
+  const submitSource = readFileSync(
+    join(process.cwd(), "src/lib/inquiries/submit.ts"),
+    "utf8",
+  );
+  assert.match(submitSource, /buildInquiryIntakeReview\(parsed\.data,\s*estimate\)/);
+  assert.match(submitSource, /buildInquirySubmissionMetadata\(\{/);
 });

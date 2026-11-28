@@ -1,7 +1,9 @@
-export type AdminPrimaryNavKey = "dashboard" | "inquiries" | "orders" | "calendar";
+export type AdminPrimaryNavKey = "board" | "calendar" | "website" | "studio";
 export type AdminMoreNavGroup = "Catalog" | "Site" | "Operations" | "System";
 export type AdminPageKey =
   | AdminPrimaryNavKey
+  | "inquiries"
+  | "orders"
   | "products"
   | "pricing"
   | "content"
@@ -29,7 +31,7 @@ export type AdminMoreNavItem = {
 };
 
 export type AdminPageMeta = {
-  activePrimaryKey: AdminPrimaryNavKey | "more";
+  activePrimaryKey: AdminPrimaryNavKey;
   key: AdminPageKey;
   title: string;
 };
@@ -37,10 +39,10 @@ export type AdminPageMeta = {
 export const ADMIN_HOME_HREF = "/admin";
 
 export const ADMIN_PRIMARY_NAV_ITEMS: AdminPrimaryNavItem[] = [
-  { href: "/admin", key: "dashboard", label: "Dashboard" },
-  { href: "/admin/inquiries", key: "inquiries", label: "Inquiries" },
-  { href: "/admin/orders", key: "orders", label: "Orders" },
+  { href: "/admin", key: "board", label: "Board" },
   { href: "/admin/calendar", key: "calendar", label: "Calendar" },
+  { href: "/admin/website", key: "website", label: "Website" },
+  { href: "/admin/studio", key: "studio", label: "Studio" },
 ];
 
 export const ADMIN_MORE_NAV_ITEMS: AdminMoreNavItem[] = [
@@ -64,46 +66,93 @@ export const ADMIN_MORE_NAV_ITEMS: AdminMoreNavItem[] = [
 ];
 
 const PRIMARY_TITLE_BY_KEY: Record<AdminPrimaryNavKey, string> = {
-  dashboard: "Dashboard",
+  board: "Board",
   calendar: "Calendar",
-  inquiries: "Inquiries",
-  orders: "Orders",
+  website: "Website",
+  studio: "Studio",
 };
 
 const EXACT_ROUTE_META: Record<string, AdminPageMeta> = {
   "/admin/orders/new": {
-    activePrimaryKey: "orders",
+    activePrimaryKey: "board",
     key: "orders",
     title: "Add manual order",
   },
 };
 
-const DETAIL_ROUTE_META: Array<{ href: string; key: AdminPageKey; title: string; activePrimaryKey: AdminPrimaryNavKey | "more" }> = [
+const DETAIL_ROUTE_META: Array<{
+  activePrimaryKey: AdminPrimaryNavKey;
+  href: string;
+  key: AdminPageKey;
+  title: string;
+}> = [
   {
+    activePrimaryKey: "board",
     href: "/admin/inquiries",
     key: "inquiries",
     title: "Inquiry detail",
-    activePrimaryKey: "inquiries",
   },
   {
+    activePrimaryKey: "board",
     href: "/admin/orders",
     key: "orders",
     title: "Order detail",
-    activePrimaryKey: "orders",
   },
   {
+    activePrimaryKey: "studio",
     href: "/admin/customers",
     key: "customers",
     title: "Customer detail",
-    activePrimaryKey: "more",
   },
 ];
 
-export function isAdminHrefActive(pathname: string, href: string) {
-  if (href === "/admin") {
-    return pathname === "/admin";
+const LEGACY_SECTION_META: Array<{
+  activePrimaryKey: AdminPrimaryNavKey;
+  href: string;
+  key: AdminPageKey;
+  title: string;
+}> = [
+  { activePrimaryKey: "board", href: "/admin/inquiries", key: "inquiries", title: "Inquiries" },
+  { activePrimaryKey: "board", href: "/admin/orders", key: "orders", title: "Orders" },
+  { activePrimaryKey: "website", href: "/admin/media", key: "media", title: "Media" },
+  { activePrimaryKey: "website", href: "/admin/content", key: "content", title: "Content" },
+  { activePrimaryKey: "website", href: "/admin/products", key: "products", title: "Products" },
+  { activePrimaryKey: "website", href: "/admin/pricing", key: "pricing", title: "Pricing" },
+  { activePrimaryKey: "website", href: "/admin/faqs", key: "faqs", title: "FAQs" },
+  {
+    activePrimaryKey: "website",
+    href: "/admin/testimonials",
+    key: "testimonials",
+    title: "Testimonials",
+  },
+  { activePrimaryKey: "studio", href: "/admin/customers", key: "customers", title: "Customers" },
+  { activePrimaryKey: "studio", href: "/admin/reports", key: "reports", title: "Reports" },
+  {
+    activePrimaryKey: "studio",
+    href: "/admin/notifications",
+    key: "notifications",
+    title: "Notifications",
+  },
+  { activePrimaryKey: "studio", href: "/admin/users", key: "users", title: "Users" },
+  { activePrimaryKey: "studio", href: "/admin/settings", key: "settings", title: "Settings" },
+];
+
+function normalizeAdminPathname(pathname: string) {
+  if (!pathname || pathname === "/admin/") {
+    return ADMIN_HOME_HREF;
   }
-  return pathname === href || pathname.startsWith(`${href}/`);
+
+  return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+}
+
+export function isAdminHrefActive(pathname: string, href: string) {
+  const normalized = normalizeAdminPathname(pathname);
+
+  if (href === "/admin") {
+    return normalized === "/admin";
+  }
+
+  return normalized === href || normalized.startsWith(`${href}/`);
 }
 
 export function getAdminMoreGroups() {
@@ -127,23 +176,24 @@ export function getAdminMoreGroups() {
 }
 
 export function getAdminPageMeta(pathname: string): AdminPageMeta {
-  const normalizedPathname = pathname === "/admin" ? ADMIN_HOME_HREF : pathname;
+  const normalizedPathname = normalizeAdminPathname(pathname);
   const exactRoute = EXACT_ROUTE_META[normalizedPathname];
 
   if (exactRoute) {
     return exactRoute;
   }
 
-  if (/^\/admin\/inquiries\/[^/]+\/quote\/?$/.test(normalizedPathname)) {
+  if (/^\/admin\/inquiries\/[^/]+\/quote$/.test(normalizedPathname)) {
     return {
-      activePrimaryKey: "inquiries",
+      activePrimaryKey: "board",
       key: "inquiries",
       title: "Build quote",
     };
   }
 
   const detailRoute = DETAIL_ROUTE_META.find(
-    (route) => normalizedPathname !== route.href && isAdminHrefActive(normalizedPathname, route.href),
+    (route) =>
+      normalizedPathname !== route.href && isAdminHrefActive(normalizedPathname, route.href),
   );
 
   if (detailRoute) {
@@ -166,21 +216,21 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
     };
   }
 
-  const moreRoute = ADMIN_MORE_NAV_ITEMS.find((item) =>
-    isAdminHrefActive(normalizedPathname, item.href),
+  const legacyRoute = LEGACY_SECTION_META.find((route) =>
+    isAdminHrefActive(normalizedPathname, route.href),
   );
 
-  if (moreRoute) {
+  if (legacyRoute) {
     return {
-      activePrimaryKey: "more",
-      key: moreRoute.key,
-      title: moreRoute.label,
+      activePrimaryKey: legacyRoute.activePrimaryKey,
+      key: legacyRoute.key,
+      title: legacyRoute.title,
     };
   }
 
   return {
-    activePrimaryKey: "inquiries",
-    key: "inquiries",
-    title: PRIMARY_TITLE_BY_KEY.inquiries,
+    activePrimaryKey: "board",
+    key: "board",
+    title: PRIMARY_TITLE_BY_KEY.board,
   };
 }

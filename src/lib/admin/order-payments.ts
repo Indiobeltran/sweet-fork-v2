@@ -9,6 +9,7 @@ export type OrderPaymentSnapshot = {
   balanceDue: number;
   depositPaid: number;
   finalPaid: number;
+  isPartialDeposit: boolean;
   otherPaid: number;
   paymentStatus: Enums<"payment_status">;
   refundTotal: number;
@@ -152,21 +153,26 @@ export function calculateOrderPaymentSnapshot(
   const balanceDue = Math.max(order.total_amount - totalPaid, 0);
 
   let paymentStatus: Enums<"payment_status"> = "unpaid";
+  let isPartialDeposit = false;
 
   if (refundTotal > 0 && totalPaid <= 0) {
     paymentStatus = "refunded";
   } else if (order.total_amount > 0 && totalPaid >= order.total_amount) {
     paymentStatus = "paid";
   } else if (totalPaid > 0) {
-    // Any partial payment (deposit or otherwise) counts as deposit-paid — the
-    // closest available status to "partially paid".
-    paymentStatus = "deposit-paid";
+    if (order.deposit_due_amount > 0 && totalPaid + 1e-6 < order.deposit_due_amount) {
+      paymentStatus = "unpaid";
+      isPartialDeposit = true;
+    } else {
+      paymentStatus = "deposit-paid";
+    }
   }
 
   return {
     balanceDue,
     depositPaid,
     finalPaid,
+    isPartialDeposit,
     otherPaid,
     paymentStatus,
     refundTotal,

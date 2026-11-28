@@ -2,6 +2,92 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-11-27 - Sweet Fork Studio Spatial Admin Overhaul, Square/Skylight/GBP Integrations, And Hydrogen Automation
+
+### Status
+
+Accepted by explicit owner authorization on branch `antigravity/studio-admin-overhaul`. Implemented and verified locally; all changes remain unstaged with no commit, push, or deployment.
+
+### Context
+
+The legacy `/admin` workspace spanned 16 routes with boxy editorial/serif chrome and high operational friction, causing the owner to fall back to paper order tracking and leaving quoted inquiries disconnected from confirmed orders. The owner authorized an in-place overhaul using existing Next.js, Supabase, and Netlify infrastructure with zero backup projects and zero new paid subscriptions, moving completely away from the legacy admin aesthetic while keeping only the main site's color palette and official logos.
+
+### Options Considered
+
+- Incremental cosmetic polish on the existing 16-route admin shell.
+- Separate standalone admin app or paid third-party bakery SaaS subscription.
+- In-place Spatial Atelier UI overhaul consolidating daily operations into 4 tabs (`Board`, `Calendar`, `Website`, `Studio`) with zero-subscription Square Free API, Google Calendar → Skylight sync, GBP Reviews API, and local Hydrogen (`--model=flash_lite`) automation.
+
+### Decision
+
+1. **Spatial Atelier UI Scoped Strictly to `/admin`**: Load `Figtree` and `Fira Code` via `src/app/admin/layout.tsx` + `src/app/admin/studio-theme.css` (Porcelain Light and Velvet Espresso Dark modes, machined Cake-Fork squircle emblem `/brand/mark-gold.png`, floating translucent capsule dock, Apple-Wallet-style order passes, and Home Screen PWA `src/app/manifest.ts`). Preserve the public `(site)` routes' editorial `Cormorant Garamond` / `Inter` styling untouched.
+2. **4-Tab Consolidation Without Patronizing Labels**: Consolidate primary admin navigation into `Board` (`/admin`), `Calendar` (`/admin/calendar`), `Website` (`/admin/website`), and `Studio` (`/admin/studio`), mapping all legacy sub-routes cleanly and tucking admin users, delivery logs, reports, and quote calibration into a quiet `<details>` `System & Access` footer in `Studio` (no "Simple Mode" toggle).
+3. **Two-Way Square Free-Tier (`$0/mo`) Integration**: Implement zero-dependency Square REST v2 `DRAFT` invoice push (`50% DEPOSIT` + `BALANCE` split) and fail-closed HMAC-SHA256 webhook sync at `src/app/api/webhooks/square/route.ts` with idempotent `payments` recording and automatic promotion onto the Baking schedule. Fix partial-deposit math in `src/lib/admin/order-payments.ts` (require full `deposit_due_amount` before `"deposit-paid"`) and suppress `"overdue"` labels on completed/cancelled orders in `src/lib/admin/order-list-view.ts`.
+4. **Google Calendar ↔ Skylight Sync + Deterministic Intake Review + Local Hydrogen**: Add instant Layer-1 intake review metadata (`metadata.intakeReview`) on `/start-order` submission in `src/lib/inquiries/submit.ts` with 1-tap `sms:` / `mailto:` drafts; add zero-dependency RS256 service-account Google Calendar REST v3 sync and handwritten dynamic title reconciliation (`[gcal:<id>]` marker in `calendar_entries.notes`, zero DB migration); and add a dry-run-by-default local Hydrogen CLI (`scripts/studio/hydrogen-sync.mjs`) using `agentapi new-conversation --model=flash_lite`. Keep `CAL-9` strictly on hold (no public `/start-order` availability coupling).
+5. **Bento Website Showcase Editor, GBP Reviews & Boutique CRM**: Fix empty product page showcases in `src/lib/site/marketing.ts` by backfilling category-matched `gallery.grid` items after hero deduplication; collapse `/admin/media` warning banners into a single `<details>` disclosure; add GBP `accounts.locations.reviews.list` sync + JSON import bridge + CRM client/order linking (`src/lib/admin/gbp-reviews.ts`); and unify client flavor memory, orders, Square invoices, and Google review status in `/admin/studio`.
+
+### Consequences
+
+- No new npm dependencies, database schema migrations, or paid third-party subscriptions are required.
+- All Square, Google Calendar, and GBP integrations fail closed and degrade gracefully when optional environment variables are not yet configured (setup documented in `docs/studio-integrations-and-hydrogen-setup.md`).
+- Public `/start-order` validation, GA4 lead tracking, and `CAL-9` hold remain intact.
+
+## 2026-10-21 - Authorized Postrelease Search Console And GA4 Operations
+
+### Status
+
+Accepted by explicit owner instruction. Sitemap and retention API operations
+are verified complete; all five new browser indexing requests failed at submission
+because Google's page could not connect to the reCAPTCHA service.
+
+### Context
+
+After the verified Batch 1/2 release, the owner requested sitemap submission,
+14-month GA4 event retention, and Request Indexing for the gallery, homepage,
+custom cakes, wedding cakes, and sugar cookies pages. Existing GSC reporting
+uses a read-only scope; the configured domain property grants `siteFullUser`.
+GA4 property `504065366` initially retained event data for two months.
+
+### Options Considered
+
+- Perform all actions through the browser or broaden the reporting toolkit's
+  permanent scopes.
+- Use existing credentials with one-off write-scoped API calls, preserve normal
+  reporting permissions, and use the signed-in browser for Request Indexing.
+
+### Decision
+
+Use the API-first approach authorized for this task. Submit
+`https://thesweetfork.com/sitemap.xml` for `sc-domain:thesweetfork.com` with a
+one-off `webmasters` scope. Update only GA4 `event_data_retention` to
+`FOURTEEN_MONTHS`; preserve activity-reset behavior and unrelated settings.
+Keep credentials external and their contents uninspected/unprinted. Use the
+existing visible Chrome session for the five UI-only indexing requests, recording
+each confirmation individually. Keep application code and toolkit defaults
+unchanged, and leave documentation updates unstaged.
+
+### Consequences
+
+- Sitemap submission returned HTTP 204. Readback shows submission at
+  `2026-10-21T13:37:22.543Z`, pending processing, zero errors/warnings, and
+  15 submitted URLs.
+- GA4 readback confirms `FOURTEEN_MONTHS` event retention, with
+  `resetUserDataOnNewActivity=true` and existing `FOURTEEN_MONTHS` user retention
+  preserved. No 403 or browser fallback was required for either API operation.
+- All five URL Inspection requests were attempted in order in the existing
+  authenticated Chrome profile; the gallery also received one reload/retry.
+  Each failed at submission with no confirmation and a reCAPTCHA service
+  connection message. No login, 2FA, or interactive challenge appeared. GSC
+  reports the gallery as discovered but not indexed; the other four URLs are
+  already indexed. These existing statuses do not confirm a new crawl request.
+- Leave the final browser error open for the owner, then retry the five
+  already-authorized requests once Google's connection issue is resolved or
+  later. No repeat sitemap/retention write is needed. Submission does not
+  guarantee indexing or restore previously expired analytics data.
+- This is one-time owner authorization; unrelated future external writes and
+  Git publication still require authorization. Existing `output/` and `tmp/`
+  remain untouched, and no production inquiry was submitted.
+
 ## 2026-10-21 - Scope Production Type Checking To Application Sources
 
 ### Status

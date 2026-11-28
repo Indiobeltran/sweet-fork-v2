@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ExternalLink, LogOut } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { signOutAdmin } from "@/app/admin/actions";
-import { Button } from "@/components/ui/button";
 import { cn, toTitleCase } from "@/lib/utils";
 
 type AdminAccountMenuProps = {
@@ -32,37 +31,6 @@ function getAdminInitials(value: string) {
     .map((token) => token.charAt(0))
     .join("")
     .toUpperCase();
-}
-
-function AdminAccountRoleCard({ roleLabel }: Readonly<{ roleLabel: string }>) {
-  return (
-    <div className="rounded-[1.2rem] border border-charcoal/8 bg-paper/72 px-4 py-3">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-charcoal/42">
-        Role
-      </p>
-      <p className="mt-1 text-sm font-medium text-charcoal">{roleLabel}</p>
-    </div>
-  );
-}
-
-function AdminAccountActions({ onNavigate }: Readonly<{ onNavigate: () => void }>) {
-  return (
-    <div className="mt-4 grid gap-2">
-      <Link
-        href="/"
-        onClick={onNavigate}
-        className="inline-flex h-11 items-center justify-center rounded-full border border-charcoal/12 bg-ivory/82 px-4 text-sm font-medium text-charcoal transition hover:border-charcoal/24 hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
-      >
-        View site
-      </Link>
-
-      <form action={signOutAdmin}>
-        <Button type="submit" variant="secondary" className="w-full justify-center">
-          Sign out
-        </Button>
-      </form>
-    </div>
-  );
 }
 
 export function AdminAccountMenu({ admin }: Readonly<AdminAccountMenuProps>) {
@@ -98,26 +66,23 @@ export function AdminAccountMenu({ admin }: Readonly<AdminAccountMenuProps>) {
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         aria-label={isOpen ? "Close account menu" : "Open account menu"}
-        className="flex items-center gap-1.5 rounded-full border border-charcoal/10 bg-white/84 p-1 sm:gap-2 sm:px-2 sm:py-2 text-left shadow-[0_10px_26px_rgba(53,37,29,0.05)] transition hover:border-charcoal/18 hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
         onClick={() => setIsOpen((currentValue) => !currentValue)}
+        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] p-1 text-left transition active:scale-[0.97] sm:pr-2.5"
       >
-        <span className="hidden min-w-0 pr-1 text-right sm:block">
-          <span className="block text-[10px] font-semibold uppercase tracking-[0.18em] text-charcoal/44">
-            Account
-          </span>
-          <span className="block max-w-[8.5rem] truncate text-sm font-medium text-charcoal">
-            {admin.fullName || "Profile"}
-          </span>
-        </span>
-
-        <span className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-charcoal text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.16em] text-ivory shadow-soft">
+        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ink-primary)] text-[11px] font-semibold tracking-[0.04em] text-[var(--bg-canvas)]">
           {initials}
         </span>
+
+        <span className="hidden max-w-[6.5rem] truncate text-[13px] font-medium text-[var(--ink-primary)] lg:block">
+          {admin.fullName || "Account"}
+        </span>
+
         <ChevronDown
           aria-hidden="true"
+          strokeWidth={1.75}
           className={cn(
-            "hidden h-4 w-4 text-charcoal/48 transition sm:block",
-            isOpen ? "rotate-180" : "",
+            "hidden h-3.5 w-3.5 text-[var(--ink-muted)] transition sm:block",
+            isOpen && "rotate-180",
           )}
         />
       </button>
@@ -135,22 +100,40 @@ export function AdminAccountMenu({ admin }: Readonly<AdminAccountMenuProps>) {
             role="dialog"
             aria-modal="true"
             aria-label="Account menu"
-            className="absolute right-0 top-[calc(100%+0.7rem)] z-[70] w-[18.5rem] max-w-[calc(100vw-1.5rem)] rounded-[1.6rem] border border-charcoal/10 bg-white p-4 shadow-[0_24px_64px_rgba(53,37,29,0.14),0_8px_20px_rgba(53,37,29,0.08)] backdrop-blur-xl"
+            className="pass-card absolute right-0 top-[calc(100%+0.55rem)] z-[70] w-[17.5rem] max-w-[calc(100vw-1.5rem)] !rounded-[20px] !p-4 shadow-[var(--shadow-elevated)]"
           >
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-charcoal/45">
-              Sweet Fork Admin
-            </p>
-            <p className="mt-3 text-base font-medium text-charcoal">{identity}</p>
-            <p className="mt-1 text-sm text-charcoal/62">{admin.email}</p>
-
-            <div className="mt-4">
-              <AdminAccountRoleCard roleLabel={roleLabel} />
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-[15px] font-semibold text-[var(--ink-primary)]">
+                  {identity}
+                </p>
+                <p className="mt-0.5 truncate text-[13px] text-[var(--ink-secondary)]">
+                  {admin.email}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-[var(--brand-gold-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--brand-gold-deep)]">
+                {roleLabel}
+              </span>
             </div>
 
-            <AdminAccountActions onNavigate={() => setIsOpen(false)} />
+            <div className="mt-4 grid gap-2 border-t border-[var(--hairline)] pt-3.5">
+              <Link
+                href="/"
+                onClick={() => setIsOpen(false)}
+                className="btn-soft w-full justify-between !px-3.5"
+              >
+                <span>View public website</span>
+                <ExternalLink aria-hidden="true" className="h-4 w-4 text-[var(--ink-muted)]" strokeWidth={1.75} />
+              </Link>
+
+              <form action={signOutAdmin}>
+                <button type="submit" className="btn-soft w-full justify-between !px-3.5 text-[var(--brand-rose-deep)]">
+                  <span>Sign out</span>
+                  <LogOut aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </form>
+            </div>
           </div>
-
-
         </>
       ) : null}
     </div>

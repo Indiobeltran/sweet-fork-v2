@@ -1,39 +1,47 @@
 import { ChevronDown } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { cn } from "@/lib/utils";
 
 type AdminSectionCardProps = {
-  title: string;
-  description?: string;
-  children: React.ReactNode;
+  children: ReactNode;
+  className?: string;
   collapsible?: boolean;
   defaultOpen?: boolean;
+  description?: string;
+  title: string;
 };
 
 export function AdminSectionCard({
-  title,
-  description,
   children,
+  className,
   collapsible = false,
   defaultOpen = true,
+  description,
+  title,
 }: Readonly<AdminSectionCardProps>) {
   if (collapsible) {
     return (
       <details
         open={defaultOpen}
-        className="group rounded-[1.75rem] border border-charcoal/10 bg-white p-4 shadow-soft sm:p-5"
+        className={cn("pass-card group !rounded-[20px] !p-4 sm:!p-5", className)}
       >
         <summary className="flex cursor-pointer list-none items-start justify-between gap-4 [&::-webkit-details-marker]:hidden">
-          <div className="space-y-2">
-            <h2 className="font-serif text-[2rem] tracking-[-0.04em] text-charcoal sm:text-[2.1rem]">
-              {title}
-            </h2>
+          <div className="min-w-0 space-y-1">
+            <h2 className="studio-h2">{title}</h2>
             {description ? (
-              <p className="max-w-3xl text-sm leading-6 text-charcoal/64">{description}</p>
+              <p className="max-w-3xl text-sm leading-6 text-[var(--ink-secondary)]">
+                {description}
+              </p>
             ) : null}
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-charcoal/10 bg-white/82 px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-charcoal/60 transition group-open:bg-charcoal group-open:text-ivory">
-            <span className="hidden sm:inline">Toggle</span>
-            <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--bg-inset)] text-[var(--ink-secondary)] transition group-open:bg-[var(--ink-primary)] group-open:text-[var(--bg-canvas)]">
+            <ChevronDown
+              aria-hidden="true"
+              className="h-4 w-4 transition group-open:rotate-180"
+              strokeWidth={1.75}
+            />
           </span>
         </summary>
 
@@ -43,13 +51,11 @@ export function AdminSectionCard({
   }
 
   return (
-    <section className="rounded-[1.75rem] border border-charcoal/10 bg-white p-4 shadow-soft sm:p-5">
-      <div className="space-y-2">
-        <h2 className="font-serif text-[2rem] tracking-[-0.04em] text-charcoal sm:text-[2.1rem]">
-          {title}
-        </h2>
+    <section className={cn("pass-card !rounded-[20px] !p-4 sm:!p-5", className)}>
+      <div className="space-y-1">
+        <h2 className="studio-h2">{title}</h2>
         {description ? (
-          <p className="max-w-3xl text-sm leading-6 text-charcoal/64">{description}</p>
+          <p className="max-w-3xl text-sm leading-6 text-[var(--ink-secondary)]">{description}</p>
         ) : null}
       </div>
       <div className="mt-4">{children}</div>

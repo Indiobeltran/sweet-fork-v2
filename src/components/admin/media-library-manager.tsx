@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import Image from "next/image";
-import { AlertTriangle, CheckCircle2, Edit2, Info, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Edit2, Info, Search, Sparkles, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -266,75 +266,89 @@ export function MediaLibraryManager({
 
   return (
     <div className="space-y-6">
-      <div
-        className={`rounded-[1.6rem] border px-4 py-4 sm:px-5 ${
-          hasPlacementWarnings
-            ? "border-rose-200 bg-rose-50"
-            : "border-emerald-200 bg-emerald-50"
-        }`}
-      >
-        <div className="flex gap-3">
-          <span
-            className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-              hasPlacementWarnings
-                ? "bg-rose-100 text-rose-800"
-                : "bg-emerald-100 text-emerald-800"
-            }`}
-            aria-hidden="true"
-          >
-            {hasPlacementWarnings ? (
-              <AlertTriangle className="h-4 w-4" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-          </span>
-          <div className="min-w-0 space-y-2 flex-1">
-            <p className="text-sm font-semibold text-charcoal">
-              {hasPlacementWarnings
-                ? "Major website image placements need attention."
-                : "All major website image placements are assigned."}
-            </p>
-            {hasPlacementWarnings ? (
-              <ul className="space-y-2.5">
-                {placementWarnings.map((warning, index) => {
-                  const isHigh = warning.severity === "high";
-                  return (
-                    <li
-                      key={`${warning.placementKey}-${index}`}
-                      className={`text-sm leading-6 flex flex-col sm:flex-row sm:items-start gap-2 rounded-xl p-3 border ${
-                        isHigh
-                          ? "bg-rose-100/50 border-rose-200 text-rose-900"
-                          : "bg-amber-100/50 border-amber-200 text-amber-900"
-                      }`}
-                    >
-                      <span className="flex-1">
-                        <strong className="font-semibold">{warning.label}:</strong> {warning.message}
-                      </span>
-                      {warning.type === "stale" && warning.assignmentId ? (
-                        <form action={async (formData) => {
-                          const { acknowledgeStalePlacement } = await import("@/app/admin/(protected)/media/actions");
+      {/* Compact Placement Advisory Disclosure Pill */}
+      {hasPlacementWarnings ? (
+        <details
+          data-placement-advisory-disclosure="true"
+          className="group rounded-2xl border border-[color:var(--hairline,rgba(31,25,20,0.08))] bg-[var(--bg-well,#F2EEE7)] text-[var(--ink-primary,#1F1914)]"
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden select-none">
+            <span className="inline-flex min-w-0 items-center gap-2.5">
+              <span
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--brand-gold-soft,rgba(184,150,92,0.16))] text-[var(--brand-gold-deep,#8A6930)]"
+                aria-hidden="true"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </span>
+              <span className="truncate">
+                {placementWarnings.length} website placement{" "}
+                {placementWarnings.length === 1 ? "advisory" : "advisories"}
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-card,#FFFFFF)] px-3 py-1 text-xs font-medium text-[var(--ink-secondary,#65594E)]">
+              <span className="group-open:hidden">Review</span>
+              <span className="hidden group-open:inline">Hide</span>
+              <ChevronDown
+                className="h-3.5 w-3.5 transition-transform duration-200 group-open:rotate-180"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </span>
+          </summary>
+
+          <div className="border-t border-[color:var(--hairline,rgba(31,25,20,0.08))] px-4 py-3">
+            <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {placementWarnings.map((warning, index) => {
+                const isHigh = warning.severity === "high";
+                return (
+                  <li
+                    key={`${warning.placementKey}-${index}`}
+                    className={`flex flex-col gap-2 rounded-xl border p-3 text-sm leading-6 sm:flex-row sm:items-center ${
+                      isHigh
+                        ? "border-rose-200 bg-rose-50/80 text-rose-900"
+                        : "border-amber-200 bg-amber-50/80 text-amber-900"
+                    }`}
+                  >
+                    <span className="flex-1">
+                      <strong className="font-semibold">{warning.label}:</strong> {warning.message}
+                    </span>
+                    {warning.type === "stale" && warning.assignmentId ? (
+                      <form
+                        action={async (formData) => {
+                          const { acknowledgeStalePlacement } = await import(
+                            "@/app/admin/(protected)/media/actions"
+                          );
                           await acknowledgeStalePlacement(formData);
-                        }}>
-                          <input type="hidden" name="assignmentId" value={warning.assignmentId} />
-                          <input type="hidden" name="redirectTo" value="/admin/media" />
-                          <Button type="submit" variant="secondary" size="sm" className="h-8 shrink-0 bg-white shadow-sm border border-amber-300 text-amber-900 hover:bg-amber-50">
-                            Acknowledge
-                          </Button>
-                        </form>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="text-sm leading-6 text-charcoal/70">
-                Product heroes and homepage product-card images have selected
-                website photos.
-              </p>
-            )}
+                        }}
+                      >
+                        <input type="hidden" name="assignmentId" value={warning.assignmentId} />
+                        <input type="hidden" name="redirectTo" value="/admin/media" />
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          size="sm"
+                          className="h-8 shrink-0 border border-amber-300 bg-white text-amber-900 shadow-sm hover:bg-amber-50"
+                        >
+                          Acknowledge
+                        </Button>
+                      </form>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
+        </details>
+      ) : (
+        <div className="inline-flex items-center gap-2 rounded-full border border-[color:var(--hairline,rgba(31,25,20,0.08))] bg-[var(--bg-well,#F2EEE7)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-secondary,#65594E)]">
+          <CheckCircle2
+            className="h-3.5 w-3.5 text-[var(--brand-sage,#46765A)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span>All major website image placements are assigned</span>
         </div>
-      </div>
+      )}
 
       {/* Search and Dynamic Category Filter Chips */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">

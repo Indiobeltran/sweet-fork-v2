@@ -36,17 +36,47 @@ describe("calculateOrderPaymentSnapshot", () => {
     );
 
     assert.equal(snapshot.paymentStatus, "deposit-paid");
+    assert.equal(snapshot.isPartialDeposit, false);
     assert.equal(snapshot.depositPaid, 100);
     assert.equal(snapshot.balanceDue, 300);
   });
 
-  it("marks deposit-paid after a partial non-deposit payment", () => {
+  it("keeps paymentStatus unpaid with isPartialDeposit true when paid amount is below deposit_due_amount", () => {
+    const snapshot = calculateOrderPaymentSnapshot(
+      { deposit_due_amount: 100, total_amount: 400 },
+      [{ amount: 1, payment_type: "deposit", status: "paid" }],
+    );
+
+    assert.equal(snapshot.paymentStatus, "unpaid");
+    assert.equal(snapshot.isPartialDeposit, true);
+    assert.equal(snapshot.depositPaid, 1);
+    assert.equal(snapshot.totalPaid, 1);
+    assert.equal(snapshot.balanceDue, 399);
+  });
+
+  it("marks isPartialDeposit true when a partial refund drops net paid below deposit_due_amount", () => {
+    const snapshot = calculateOrderPaymentSnapshot(
+      { deposit_due_amount: 100, total_amount: 400 },
+      [
+        { amount: 100, payment_type: "deposit", status: "paid" },
+        { amount: 40, payment_type: "refund", status: "paid" },
+      ],
+    );
+
+    assert.equal(snapshot.paymentStatus, "unpaid");
+    assert.equal(snapshot.isPartialDeposit, true);
+    assert.equal(snapshot.totalPaid, 60);
+    assert.equal(snapshot.balanceDue, 340);
+  });
+
+  it("marks deposit-paid after a partial non-deposit payment when deposit_due_amount is 0", () => {
     const snapshot = calculateOrderPaymentSnapshot(
       { deposit_due_amount: 0, total_amount: 400 },
       [{ amount: 200, payment_type: "balance", status: "paid" }],
     );
 
     assert.equal(snapshot.paymentStatus, "deposit-paid");
+    assert.equal(snapshot.isPartialDeposit, false);
     assert.equal(snapshot.finalPaid, 200);
     assert.equal(snapshot.balanceDue, 200);
   });
