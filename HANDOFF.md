@@ -4,6 +4,16 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Studio Polish: Google Places API (New) Reviews Sync & Calendar Grid Fix — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/studio-places-and-calendar-polish` (branched from `main` at `830ec1d`), authorized for PR, merge to `main`, and production Netlify deploy.
+- **Completed work:**
+  - Added first-class **Google Places API (New)** support (`GOOGLE_PLACES_API_KEY` + `GOOGLE_PLACES_PLACE_ID`) in `src/lib/admin/gbp-reviews.ts` (parsing `authorAttribution`, `text.text`, `publishTime`, and `places/.../reviews/...` IDs, preserving historical imported reviews on merge, and auto-building `https://search.google.com/local/writereview?placeid=...`).
+  - Fixed `/admin/calendar` expanded **Month Capacity Grid** in `src/components/admin/studio-calendar-workspace.tsx` and `src/components/admin/interactive-calendar.tsx` by separating Tailwind groups (`group/grid` vs. `group/day`), restricting hover tooltips to `md:group-hover/day:block md:group-focus-visible/day:block`, and replacing `min-w-[70rem]` with responsive `w-full` cells so Saturday no longer clips.
+  - Updated `.env.example`, `docs/studio-integrations-and-hydrogen-setup.md`, and `src/lib/admin/gbp-reviews.test.ts`.
+  - Confirmed live production Square webhook (`200 OK`) and Google Calendar → Skylight (`HTTP 200`, connected in production) plus live Places API (New) (`HTTP 200`, 4.9★ / 24 reviews).
+- **Files preserved:** Local `.env.local` secrets untouched/uncommitted; untracked `output/` and `tmp/` preserved.
+
 ## Sweet Fork Studio In-Place Admin Overhaul — 2026-11-27
 
 - **Current branch / objective / status:** `antigravity/studio-admin-overhaul` (branched from `main` at `23a9eb1`). Implemented the owner-authorized complete in-place Spatial Atelier admin overhaul across 4 consolidated tabs (`Board`, `Calendar`, `Website`, `Studio`), two-way Square Free-tier integration, Google Calendar ↔ Skylight sync with dynamic title reconciliation, deterministic Layer-1 inquiry intake review + local Hydrogen automation, GBP Reviews curator + Boutique CRM, and targeted codebase bug fixes. All changes remain **unstaged**; nothing has been committed, pushed, merged, or deployed.

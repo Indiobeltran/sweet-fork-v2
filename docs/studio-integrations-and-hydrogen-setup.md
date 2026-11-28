@@ -69,29 +69,27 @@ Orders pushed from `/admin/calendar` (or locked onto `Baking` on `/admin`) publi
 
 ---
 
-## 3. Google Business Profile (GBP) Reviews API Setup
+## 3. Google Reviews Sync via Google Places API (New) — Recommended (`$0/mo` Free Tier)
 
-`/admin/website` (`Google Reviews` tab) syncs 5-star Google reviews, matches reviewers to clients in `/admin/studio` (awarding a gold `5-Star Reviewer` badge), and lets Melissa 1-tap publish concise carousel excerpts while preserving full verbatim reviews.
+`/admin/website` (`Google Reviews` tab) syncs 5-star Google reviews, matches reviewers to clients in `/admin/studio` (awarding a gold `5-Star Reviewer` badge), and lets Melissa 1-tap publish concise carousel excerpts while preserving full verbatim reviews. Because Google's GBP Management API restricts single-location small businesses, **Places API (New)** is the recommended zero-approval sync path (free within Google's 1,000 monthly calls):
 
 ### Step-by-Step Setup
 
-1. **Request GBP API Access (`$0`, typically 2–5 business days)**:
-   - Open the [Google Business Profile API Prerequisites & Request Form](https://developers.google.com/my-business/content/prereqs).
-   - Submit the Basic API Access form using the Google account that owns **The Sweet Fork** Business Profile and your Google Cloud Project Number.
-2. **While Waiting for Approval (Immediate JSON Import Bridge)**:
-   - On `/admin/website` → `Google Reviews`, use the **Import Google Reviews JSON** helper to paste exported reviews immediately—no waiting on Google approval.
-3. **Once Approved, Create OAuth Credentials**:
-   - Enable **My Business Account Management API** and **My Business Business Information API** in Google Cloud Console.
-   - Create an **OAuth 2.0 Client ID** (`Web application` with Google OAuth Playground or localhost redirect), authorize scope `https://www.googleapis.com/auth/business.manage` as the GBP owner account, and exchange for a long-lived `refresh_token`.
-   - Look up your `GBP_ACCOUNT_ID` and `GBP_LOCATION_ID`, then add to `.env.local` and Netlify:
+1. **Enable Places API (New) in Google Cloud Console:**
+   - Open your Sweet Fork Google Cloud project → **APIs & Services → Library** → search **`Places API (New)`** → click **Enable** (link a billing account under **Billing** first if prompted, and optionally add a `$1` budget alert).
+2. **Create a Locked-Down API Key (`GOOGLE_PLACES_API_KEY`):**
+   - Go to **APIs & Services → Credentials → + Create Credentials → API key**.
+   - Name it `sweet-fork-places-reviews`, set **API restrictions** to **ONLY `Places API (New)`**, keep **Application restrictions** set to **None** (for server-side Netlify Functions), and click **Create**.
+3. **Copy Your `Place ID` (`GOOGLE_PLACES_PLACE_ID`):**
+   - Open Google's [Place ID Finder](https://developers.google.com/maps/documentation/places/web-service/place-id), search `The Sweet Fork Centerville UT`, and copy the `ChIJ...` Place ID.
+4. **Add to `.env.local` and Netlify:**
 
 ```bash
-GBP_ACCOUNT_ID="12345678901234567890"
-GBP_LOCATION_ID="09876543210987654321"
-GBP_CLIENT_ID="...apps.googleusercontent.com"
-GBP_CLIENT_SECRET="GOCSPX-..."
-GBP_REFRESH_TOKEN="1//0..."
+GOOGLE_PLACES_API_KEY="AIza..."
+GOOGLE_PLACES_PLACE_ID="ChIJ..."
 ```
+
+5. **Historical Reviews Import:** Use the **Import Google Reviews JSON** helper on `/admin/website` → `Google Reviews` once for older historical reviews; subsequent Places API (New) syncs automatically merge new incoming reviews without overwriting historical or curated excerpts, and automatically generate Melissa's direct Google Review request link (`writereview?placeid=...`).
 
 ---
 

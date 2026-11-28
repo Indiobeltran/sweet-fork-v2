@@ -386,4 +386,99 @@ describe("gbp-reviews helpers", () => {
       "Best pistachio and raspberry macarons in Davis County!",
     );
   });
+
+  it("syncs Google Places API (New) reviews, preserves imported history, and builds writereview link", async () => {
+    const mockSupabase = createMockSupabase({
+      customers: [{ id: "cust-3", full_name: "Hannah Brooks" }],
+      orders: [],
+      siteSettingValue: {
+        lastSyncedAt: "2026-10-01T10:00:00Z",
+        reviewRequestUrl: null,
+        reviews: [
+          {
+            carouselExcerpt: "Historical review preserved cleanly.",
+            comment: "Historical review preserved cleanly.",
+            createTime: "2026-09-01T10:00:00Z",
+            customerId: null,
+            customerName: null,
+            excerptEdited: true,
+            matchConfidence: "none",
+            orderId: null,
+            orderSummary: null,
+            publishedTestimonialId: null,
+            reviewId: "legacy-imported-1",
+            reviewerName: "Past Client",
+            reviewerPhotoUrl: null,
+            starRating: 5,
+            syncedAt: "2026-10-01T10:00:00Z",
+            updateTime: "2026-09-01T10:00:00Z",
+          },
+        ],
+      },
+    });
+
+    const placesEnv = {
+      GOOGLE_PLACES_API_KEY: "test-places-key",
+      GOOGLE_PLACES_PLACE_ID: "ChIJTestSweetFork123",
+    };
+    assert.equal(gbp.isPlacesConfigured(placesEnv), true);
+    assert.equal(gbp.isGbpConfigured(placesEnv), true);
+
+    let capturedUrl = "";
+    let capturedKey = "";
+    const synced = await gbp.syncGoogleBusinessReviews({
+      env: placesEnv,
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(url);
+        const headers = new Headers(init?.headers);
+        capturedKey = headers.get("X-Goog-Api-Key") ?? "";
+        return new Response(
+          JSON.stringify({
+            id: "ChIJTestSweetFork123",
+            rating: 4.9,
+            userRatingCount: 24,
+            reviews: [
+              {
+                name: "places/ChIJTestSweetFork123/reviews/places-rev-99",
+                rating: 5,
+                text: {
+                  text: "Melissa made the dreamiest vintage buttercream birthday cake with homemade lemon curd!",
+                  languageCode: "en",
+                },
+                authorAttribution: {
+                  displayName: "Hannah Brooks",
+                  photoUri: "https://example.com/hannah.jpg",
+                },
+                publishTime: "2026-11-25T15:00:00Z",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+      supabase: mockSupabase as never,
+    });
+
+    assert.equal(
+      capturedUrl,
+      "https://places.googleapis.com/v1/places/ChIJTestSweetFork123",
+    );
+    assert.equal(capturedKey, "test-places-key");
+    assert.equal(synced.reviews.length, 2);
+    const syncedPlacesReview = synced.reviews.find((r) => r.reviewId === "places-rev-99");
+    assert.ok(syncedPlacesReview);
+    assert.equal(syncedPlacesReview.reviewerName, "Hannah Brooks");
+    assert.equal(syncedPlacesReview.customerId, "cust-3");
+    assert.equal(syncedPlacesReview.reviewerPhotoUrl, "https://example.com/hannah.jpg");
+
+    const loaded = await gbp.getSyncedGbpReviewsData({
+      env: placesEnv,
+      supabase: mockSupabase as never,
+    });
+    assert.equal(loaded.configured, true);
+    assert.equal(
+      loaded.reviewRequestUrl,
+      "https://search.google.com/local/writereview?placeid=ChIJTestSweetFork123",
+    );
+  });
 });

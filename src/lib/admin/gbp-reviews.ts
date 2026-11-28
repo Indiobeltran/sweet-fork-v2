@@ -13,6 +13,11 @@ const GBP_ENV_KEYS = [
   "GBP_REFRESH_TOKEN",
 ] as const;
 
+const PLACES_ENV_KEYS = [
+  "GOOGLE_PLACES_API_KEY",
+  "GOOGLE_PLACES_PLACE_ID",
+] as const;
+
 const BAKERY_SIGNAL_TERMS = [
   "cake",
   "wedding",
@@ -163,10 +168,22 @@ function getTrimmedString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-export function isGbpConfigured(
+export function isGbpOauthConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return GBP_ENV_KEYS.every((key) => Boolean(getTrimmedString(env[key])));
+}
+
+export function isPlacesConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return PLACES_ENV_KEYS.every((key) => Boolean(getTrimmedString(env[key])));
+}
+
+export function isGbpConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return isPlacesConfigured(env) || isGbpOauthConfigured(env);
 }
 
 function stripTranslateMarkers(text: string): string {
@@ -607,16 +624,31 @@ function normalizeIncomingReview(raw: unknown, index: number, fallbackIso: strin
   }
 
   const reviewerRecord = isRecord(raw.reviewer) ? raw.reviewer : null;
+  const authorAttributionRecord = isRecord(raw.authorAttribution)
+    ? raw.authorAttribution
+    : null;
+  const textRecord = isRecord(raw.text) ? raw.text : null;
+  const originalTextRecord = isRecord(raw.originalText) ? raw.originalText : null;
+
   const reviewerName =
     getTrimmedString(reviewerRecord?.displayName) ??
+    getTrimmedString(authorAttributionRecord?.displayName) ??
     getTrimmedString(raw.reviewerName) ??
     getTrimmedString(raw.displayName) ??
     getTrimmedString(raw.author_name) ??
     getTrimmedString(raw.author) ??
-    getTrimmedString(raw.name && !String(raw.name).includes("accounts/") ? raw.name : null);
+    getTrimmedString(
+      raw.name &&
+        !String(raw.name).includes("accounts/") &&
+        !String(raw.name).includes("places/")
+        ? raw.name
+        : null,
+    );
 
   const comment =
     getTrimmedString(raw.comment) ??
+    getTrimmedString(textRecord?.text) ??
+    getTrimmedString(originalTextRecord?.text) ??
     getTrimmedString(raw.text) ??
     getTrimmedString(raw.quote) ??
     getTrimmedString(raw.fullText) ??
@@ -634,11 +666,13 @@ function normalizeIncomingReview(raw: unknown, index: number, fallbackIso: strin
 
   const createTime =
     getTrimmedString(raw.createTime) ??
+    getTrimmedString(raw.publishTime) ??
     getTrimmedString(raw.createdAt) ??
     getTrimmedString(raw.date) ??
     fallbackIso;
   const updateTime =
     getTrimmedString(raw.updateTime) ??
+    getTrimmedString(raw.publishTime) ??
     getTrimmedString(raw.updatedAt) ??
     createTime;
 
@@ -659,6 +693,7 @@ function normalizeIncomingReview(raw: unknown, index: number, fallbackIso: strin
     reviewerName: reviewerName ?? "Google Reviewer",
     reviewerPhotoUrl:
       getTrimmedString(reviewerRecord?.profilePhotoUrl) ??
+      getTrimmedString(authorAttributionRecord?.photoUri) ??
       getTrimmedString(raw.reviewerPhotoUrl) ??
       getTrimmedString(raw.profile_photo_url) ??
       null,
@@ -937,47 +972,72 @@ export async function syncGoogleBusinessReviews(
 
   if (!isGbpConfigured(env)) {
     throw new Error(
-      "Google Business Profile environment variables (GBP_ACCOUNT_ID, GBP_LOCATION_ID, GBP_CLIENT_ID, GBP_CLIENT_SECRET, GBP_REFRESH_TOKEN) are required to sync.",
+      "Google Reviews sync requires either Google Places API (New) variables (GOOGLE_PLACES_API_KEY, GOOGLE_PLACES_PLACE_ID) or GBP OAuth variables.",
     );
   }
 
-  const accountId = normalizeResourceSegment(env.GBP_ACCOUNT_ID!, "accounts");
-  const locationId = normalizeResourceSegment(env.GBP_LOCATION_ID!, "locations");
-  const accessToken = await fetchGbpAccessToken(env, fetchImpl);
-
   const collectedRaw: unknown[] = [];
-  let pageToken: string | null = null;
-  let pagesFetched = 0;
 
-  do {
-    const endpoint = new URL(
-      `https://mybusiness.googleapis.com/v4/accounts/${encodeURIComponent(accountId)}/locations/${encodeURIComponent(locationId)}/reviews`,
-    );
-    endpoint.searchParams.set("pageSize", "50");
-    if (pageToken) {
-      endpoint.searchParams.set("pageToken", pageToken);
-    }
+  if (isGbpOauthConfigured(env)) {
+    const accountId = normalizeResourceSegment(env.GBP_ACCOUNT_ID!, "accounts");
+    const locationId = normalizeResourceSegment(env.GBP_LOCATION_ID!, "locations");
+    const accessToken = await fetchGbpAccessToken(env, fetchImpl);
 
-    const response = await fetchImpl(endpoint.toString(), {
+    let pageToken: string | null = null;
+    let pagesFetched = 0;
+
+    do {
+      const endpoint = new URL(
+        `https://mybusiness.googleapis.com/v4/accounts/${encodeURIComponent(accountId)}/locations/${encodeURIComponent(locationId)}/reviews`,
+      );
+      endpoint.searchParams.set("pageSize", "50");
+      if (pageToken) {
+        endpoint.searchParams.set("pageToken", pageToken);
+      }
+
+      const response = await fetchImpl(endpoint.toString(), {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        method: "GET",
+      });
+
+      if (!response.ok) {
+        throw new Error(`GBP reviews list failed with status ${response.status}.`);
+      }
+
+      const payload = (await response.json()) as unknown;
+      if (isRecord(payload) && Array.isArray(payload.reviews)) {
+        collectedRaw.push(...payload.reviews);
+      }
+
+      pageToken = isRecord(payload) ? getTrimmedString(payload.nextPageToken) : null;
+      pagesFetched += 1;
+    } while (pageToken && pagesFetched < 4);
+  } else {
+    const apiKey = getTrimmedString(env.GOOGLE_PLACES_API_KEY)!;
+    const placeId = normalizeResourceSegment(env.GOOGLE_PLACES_PLACE_ID!, "places");
+    const endpoint = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`;
+
+    const response = await fetchImpl(endpoint, {
       headers: {
         Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "id,displayName,rating,userRatingCount,googleMapsUri,reviews",
       },
       method: "GET",
     });
 
     if (!response.ok) {
-      throw new Error(`GBP reviews list failed with status ${response.status}.`);
+      throw new Error(`Google Places API (New) reviews sync failed with status ${response.status}.`);
     }
 
     const payload = (await response.json()) as unknown;
     if (isRecord(payload) && Array.isArray(payload.reviews)) {
       collectedRaw.push(...payload.reviews);
     }
-
-    pageToken = isRecord(payload) ? getTrimmedString(payload.nextPageToken) : null;
-    pagesFetched += 1;
-  } while (pageToken && pagesFetched < 4);
+  }
 
   const normalized = collectedRaw
     .map((entry, idx) => normalizeIncomingReview(entry, idx, nowIso))
@@ -1048,9 +1108,14 @@ export async function getSyncedGbpReviewsData(
     .maybeSingle();
 
   const payload = parseStoredGbpPayload(data?.value_json ?? null);
+  const placeId = getTrimmedString(env.GOOGLE_PLACES_PLACE_ID);
+  const placeReviewUrl = placeId
+    ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(normalizeResourceSegment(placeId, "places"))}`
+    : null;
   const fallbackEnvUrl =
     getTrimmedString(env.GBP_REVIEW_REQUEST_URL) ??
-    getTrimmedString(env.GOOGLE_REVIEW_URL);
+    getTrimmedString(env.GOOGLE_REVIEW_URL) ??
+    placeReviewUrl;
 
   return {
     ...payload,
