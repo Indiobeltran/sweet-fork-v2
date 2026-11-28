@@ -2,6 +2,26 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-11-28 - Google Places API (New) Review Sync And Calendar Month Grid Isolation
+
+### Status
+
+Accepted by explicit owner authorization on branch `antigravity/studio-places-and-calendar-polish`.
+
+### Context
+
+Google's GBP Management API access form automatically rejected The Sweet Fork's single-location small business application. Additionally, expanding `Month Capacity Grid & Prep Shadows` inside `/admin/calendar` revealed two UI defects: the outer `<details className="group">` wrapper triggered `group-hover:block` on all 30 day `DayCapacityTooltip` cards simultaneously, and `min-w-[70rem]` clipped Saturday inside the padded desktop container.
+
+### Decision
+
+1. Support **Google Places API (New)** (`GOOGLE_PLACES_API_KEY` + `GOOGLE_PLACES_PLACE_ID`) as a first-class, zero-approval sync provider in `src/lib/admin/gbp-reviews.ts` while preserving existing GBP OAuth compatibility and historical imported reviews. Automatically derive the direct Google review composer link (`https://search.google.com/local/writereview?placeid=...`) when `GBP_REVIEW_REQUEST_URL` is not explicitly set.
+2. Isolate the `<details>` disclosure group (`group/grid`) from individual calendar day cells (`group/day`), gate hover tooltips to `md:group-hover/day:block md:group-focus-visible/day:block` (avoiding sticky touch tooltips on mobile), and remove the mismatched `min-w-[70rem]` wrapper so the 7-column desktop grid aligns cleanly with weekday headers without Saturday overflow.
+
+### Consequences
+
+- Ongoing Google review sync works immediately on production Netlify within Google's free monthly Places tier (`$0/mo`) without waiting on GBP API approval.
+- Expanded Month Capacity Grid renders cleanly on desktop, iPad, and mobile without tooltip collisions or horizontal clipping.
+
 ## 2026-11-27 - Sweet Fork Studio Spatial Admin Overhaul, Square/Skylight/GBP Integrations, And Hydrogen Automation
 
 ### Status

@@ -997,7 +997,7 @@ export function StudioCalendarWorkspace({
       {/* Clean Disclosure for Interactive Month Grid & Capacity Calibration */}
       <details
         open={defaultExpandGrid}
-        className="group pass-card [&_summary::-webkit-details-marker]:hidden"
+        className="group/grid pass-card [&_summary::-webkit-details-marker]:hidden"
       >
         <summary className="flex cursor-pointer items-center justify-between gap-3 py-1 outline-none">
           <div className="flex items-center gap-2.5">
@@ -1019,10 +1019,10 @@ export function StudioCalendarWorkspace({
             </div>
           </div>
           <span className="btn-soft !min-h-[2rem] !px-3 !text-xs">
-            <span className="group-open:hidden">Open Month Grid</span>
-            <span className="hidden group-open:inline">Hide Grid</span>
+            <span className="group-open/grid:hidden">Open Month Grid</span>
+            <span className="hidden group-open/grid:inline">Hide Grid</span>
             <ChevronDown
-              className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+              className="h-3.5 w-3.5 transition-transform group-open/grid:rotate-180"
               strokeWidth={1.75}
             />
           </span>

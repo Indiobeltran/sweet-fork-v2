@@ -141,7 +141,7 @@ function getDayCapacityLabel(day: CalendarDay) {
 
 function DayCapacityTooltip({ day }: Readonly<{ day: CalendarDay }>) {
   return (
-    <div className="pointer-events-none absolute left-2 right-2 top-10 z-20 hidden rounded-2xl border border-charcoal/10 bg-white/96 p-3 text-left text-xs leading-5 text-charcoal shadow-soft group-hover:block group-focus:block">
+    <div className="pointer-events-none absolute left-2 right-2 top-10 z-20 hidden rounded-2xl border border-charcoal/10 bg-white/96 p-3 text-left text-xs leading-5 text-charcoal shadow-soft md:group-hover/day:block md:group-focus-visible/day:block">
       <div className="font-semibold">{getLoadStateLabel(day.capacity.loadState)}</div>
       <div>{day.capacity.orderPoints} capacity points ({day.capacity.duePoints} due, {day.capacity.prepPoints} prep)</div>
       <div>{day.capacity.orderCount} confirmed orders due</div>
@@ -884,7 +884,7 @@ export function InteractiveCalendar({
                       key={`mobile-${day.dateKey}`}
                       aria-label={getDayCapacityLabel(day)}
                       className={cn(
-                        "group relative flex aspect-[0.82] min-w-0 flex-col rounded-[0.95rem] border px-1.5 py-2 outline-none text-left transition focus-visible:ring-2 focus-visible:ring-gold/35 sm:px-2",
+                        "group/day relative flex aspect-[0.82] min-w-0 flex-col rounded-[0.95rem] border px-1.5 py-2 outline-none text-left transition focus-visible:ring-2 focus-visible:ring-gold/35 sm:px-2",
                         day.isCurrentMonth
                           ? hasBlackout
                             ? "border-charcoal/18 bg-charcoal/[0.04]"
@@ -934,8 +934,8 @@ export function InteractiveCalendar({
       </div>
 
       {/* Desktop grid view */}
-      <div className="mt-3 hidden overflow-x-auto md:block">
-        <div className="min-w-[70rem]">
+      <div className="mt-3 hidden md:block">
+        <div className="w-full">
           <div className="space-y-4">
             {calendarWeeks.map((weekDays) => {
               const week = weekByStartKey.get(weekDays[0]?.capacity.weekStartKey ?? "") ?? null;
@@ -944,7 +944,7 @@ export function InteractiveCalendar({
                 <div key={`desktop-week-${weekDays[0]?.dateKey ?? "empty"}`} className="space-y-2">
                   <WeekCapacityBar ceiling={weeklyCapacityCeiling} week={week} />
 
-                  <div className="grid grid-cols-7 gap-3">
+                  <div className="grid grid-cols-7 gap-2 lg:gap-2.5">
                     {weekDays.map((day) => {
                       const hasBlackout = day.items.some((item) => item.kind === "blackout");
 
@@ -955,7 +955,7 @@ export function InteractiveCalendar({
                           key={day.dateKey}
                           aria-label={getDayCapacityLabel(day)}
                           className={cn(
-                            "group relative min-h-[11rem] rounded-[1.45rem] border p-3 shadow-soft outline-none text-left transition focus-visible:ring-2 focus-visible:ring-gold/35 w-full block",
+                            "group/day relative min-h-[10.5rem] min-w-0 rounded-[1.25rem] border p-2.5 shadow-soft outline-none text-left transition focus-visible:ring-2 focus-visible:ring-gold/35 w-full block",
                             day.isCurrentMonth
                               ? hasBlackout
                                 ? "border-charcoal/18 bg-charcoal/[0.04]"
