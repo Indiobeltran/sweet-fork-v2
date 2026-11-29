@@ -4,6 +4,32 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Studio Admin Hardening Suite — Live-Data Blocker Fixes & Runbook (PR #18) — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/studio-admin-hardening-suite` (PR #18 against `main`), updated to resolve every blocker identified in the read-only live-data review without touching production data or merging.
+- **Live-data blocker fixes added on PR #18:**
+  - **Blocker 1 (`c05484e`):** Reworked `supabase/migrations/20261128180000_square_payment_idempotency.sql` to lowercase `provider_name`, rewrite shared legacy keys carrying distinct Square payment IDs (`reference_code` length >= 12) to `sq-pay:<reference_code>`, clear remaining colliding/short-receipt/voided keys to `NULL`, and create the case-insensitive unique partial index on `(lower(provider_name), provider_intent_id) WHERE provider_intent_id IS NOT NULL`. Also fixed `supabase/migrations/20261128182000_payments_tip_refund_and_rentals.sql` to drop `payments_amount_positive` **before** converting positive refunds to negative.
+  - **Blocker 2 + Tip Split (`b1937db`):** Hardened `src/lib/admin/square-integration.ts` to adopt legacy rows via `provider_intent_id`, `reference_code`, or `squareOrderId` + amount, added a net-principal-total guard (`existingNetPrincipal >= squareCompletedPrincipal`) on BOTH the tender path and `sq-req` fallback, and split Square tenders with tips into principal (`sq-pay:<id>`, amount minus tip) and tip (`sq-tip:<id>`, `payment_type = 'tip'`).
+  - **Blocker 3 (`b1937db`):** Checked every select error in `src/lib/admin/studio-board.ts` and `src/lib/admin/orders.ts` (gracefully falling back to legacy columns with a clear `"Database migration pending"` banner if migrations haven't been applied yet instead of returning an empty Board or HTTP 500), and surfaced migration-pending errors clearly in `board-actions.ts`.
+  - **Payment Math & Refunds (`b1937db`):** Unified all payment math onto `calculateOrderPaymentSnapshot` and `applyRefundToOrderNet` in `src/lib/admin/order-payments.ts` across `studio-board.ts`, `board-actions.ts`, `square-integration.ts`, `orders/actions.ts`, `orders.ts`, and `finance.ts`; excluded `status = 'refunded'` on non-refund rows (never double-subtracts) and removed `"Refunded"` as a selectable status on Edit Payment; updated `discount_amount` and `total_amount` whenever a refund is recorded; added tests for Tara's exact shape (`265 + 265 - 90` + voided `90` on subtotal `530` -> net `440`, balance `0`) and Melanie's (`75 + 75 + tip 20` -> balance `0`, tip `20`).
+  - **Other Fixes (`b1937db`):** Filtered unmatched Square invoices to recent/unpaid invoices and excluded already-paid matching orders (Viki, Missy, Bethany, Sarah, Stephanie, Joyce, William, Ella, Rebecca, Marissa July); showed `"Link to Existing Order"` first with duplicate-order detection/blocking in `createOrderFromSquareInvoiceAction`; enforced the same payment balance check when completing directly from an inquiry; replaced the no-op `rental_returned.eq.false` Board filter clause with `and(rental_item.not.is.null,rental_returned.eq.false)`.
+  - **Repair Script & Live-Shape Simulation (`4627a11`):** Created dry-run-by-default `scripts/studio/repair-square-payments.mjs` (verifies tenders against Square API, voids duplicates rather than deleting, handles Tara, Melanie, Deja, Erin Aug 3, Hendy, Marissa, Tiffany, Tricia, Bethany, Erin Sep 26, and Janiel/Katie/Lily, safe pre- or post-migration) + unit tests in `scripts/studio/repair-square-payments.test.mjs` and a live-data first-sync simulation test in `src/lib/admin/square-integration.test.ts` asserting **0** duplicate payment inserts.
+- **Exact Run Order for Brandon (IMPORTANT — apply migrations BEFORE merging PR #18 to `main` because Netlify auto-deploys `main`):**
+  1. Run the repair script in dry-run mode and review every planned change & report:
+     `node scripts/studio/repair-square-payments.mjs --dry-run`
+  2. Apply the 4 new Supabase migrations to production in timestamp order (**BEFORE merging to `main`**):
+     - `20261128180000_square_payment_idempotency.sql`
+     - `20261128181000_order_kind_and_credits.sql`
+     - `20261128182000_payments_tip_refund_and_rentals.sql`
+     - `20261128183000_cleanup_notifications_and_security_definer_grants.sql`
+  3. Run the repair script with `--apply` (idempotent; verifies against Square API before writing):
+     `node scripts/studio/repair-square-payments.mjs --apply`
+  4. Run **one** manual Square sync in `/admin` (or against preview/local connected to prod) and confirm **0 new duplicate payment rows** are inserted and Tara/Melanie balances are exact (`\$0` balance, Tara net `\$440`, Melanie `\$20` tip).
+  5. Set **`CRON_SECRET`** in Netlify environment variables (for `netlify/functions/daily-square-sync.mts` → `POST /api/cron/square-sync`).
+  6. Merge PR #18 into `main` and allow Netlify to auto-deploy.
+  7. Turn on **Leaked Password Protection** in **Supabase Dashboard → Authentication → Attack Protection**.
+  8. Perform mobile QA on Melissa's phone across Board, Ticket Inspector, Orders, Reports, and Calendar.
+
 ## Studio Admin Hardening Suite (Items 1–11 + Nice-to-Have & Security) — 2026-11-28
 
 - **Current branch / objective / status:** `antigravity/studio-admin-hardening-suite` (branched from `main` at `dfc5652`), owner-authorized to fix all 11 prioritized admin hardening items plus the 6 nice-to-have/security items (one commit per item) and open one PR to `main` (without merging).

@@ -30,7 +30,8 @@ A comprehensive admin audit identified critical operational and data-integrity g
 ### Consequences
 
 - All four new migrations are additive and idempotent, preserving existing migrations and live data integrity.
-- Operators must apply the four migrations in timestamp order, set `CRON_SECRET` in Netlify env vars for automated daily Square sync, and enable Leaked Password Protection in Supabase Auth → Attack Protection.
+- **Live-data blocker follow-up (`c05484e`..`4627a11`):** Migration `20261128180000` normalizes `provider_name` casing and repairs shared legacy order-ID keys before creating the case-insensitive unique partial index `(lower(provider_name), provider_intent_id) WHERE provider_intent_id IS NOT NULL`; migration `20261128182000` drops `payments_amount_positive` before negating refund rows; all payment math is unified in `src/lib/admin/order-payments.ts` (excluding `status = 'refunded'` on non-refund rows and updating order net `discount_amount`/`total_amount` on refunds); Square sync adopts legacy `reference_code`/`squareOrderId` rows, enforces a principal-total guard, and splits tender tips into `sq-tip:<id>`; Board and Order Detail catch missing-column errors gracefully instead of failing silently or 500ing; and `scripts/studio/repair-square-payments.mjs` provides a Square-verified, dry-run-by-default data repair step.
+- Operators **must apply the four migrations BEFORE merging PR #18 into `main`** (Netlify auto-deploys `main`), following the 8-step run order in `HANDOFF.md` and PR #18.
 
 ## 2026-11-28 - Google Places API (New) Review Sync And Calendar Month Grid Isolation
 
