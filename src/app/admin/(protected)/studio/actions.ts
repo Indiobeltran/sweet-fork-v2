@@ -169,11 +169,16 @@ export async function toggleStudioClientReviewedAction(formData: FormData) {
   }
 
   const supabase = createAdminClient();
-  const { data: existingRow } = await supabase
+  const { data: existingRow, error: loadError } = await supabase
     .from("site_settings")
     .select("value_json")
     .eq("setting_key", MANUAL_REVIEWED_CLIENTS_SETTING_KEY)
     .maybeSingle();
+
+  if (loadError) {
+    console.error("Unable to load manual review setting.", loadError);
+    redirectToStudio(redirectTarget, "client-error", customerId);
+  }
 
   const currentState = parseManualReviewedClients(existingRow?.value_json ?? null);
   const nextState = applyManualReviewedToggle(currentState, {

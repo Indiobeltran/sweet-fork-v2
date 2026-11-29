@@ -306,6 +306,7 @@ async function getCalendarOrderRows(
   const withCapacityOverride = await supabase
     .from("orders")
     .select("id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, status, order_items(id, product_id, product_type, quantity, capacity_points_override)")
+    .neq("status", "cancelled")
     .gte("event_date", gridStartKey)
     .lte("event_date", gridEndKey)
     .order("event_date", { ascending: true });
@@ -317,6 +318,7 @@ async function getCalendarOrderRows(
   const fallback = await supabase
     .from("orders")
     .select("id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, status, order_items(id, product_id, product_type, quantity)")
+    .neq("status", "cancelled")
     .gte("event_date", gridStartKey)
     .lte("event_date", gridEndKey)
     .order("event_date", { ascending: true });

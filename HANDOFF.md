@@ -4,6 +4,64 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Studio Admin Hardening Suite — Live-Data Blocker Fixes & Runbook (PR #18) — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/studio-admin-hardening-suite` (PR #18 against `main`), updated to resolve every blocker identified in the read-only live-data review without touching production data or merging.
+- **Live-data blocker fixes added on PR #18:**
+  - **Blocker 1 (`c05484e`):** Reworked `supabase/migrations/20261128180000_square_payment_idempotency.sql` to lowercase `provider_name`, rewrite shared legacy keys carrying distinct Square payment IDs (`reference_code` length >= 12) to `sq-pay:<reference_code>`, clear remaining colliding/short-receipt/voided keys to `NULL`, and create the case-insensitive unique partial index on `(lower(provider_name), provider_intent_id) WHERE provider_intent_id IS NOT NULL`. Also fixed `supabase/migrations/20261128182000_payments_tip_refund_and_rentals.sql` to drop `payments_amount_positive` **before** converting positive refunds to negative.
+  - **Blocker 2 + Tip Split (`b1937db`):** Hardened `src/lib/admin/square-integration.ts` to adopt legacy rows via `provider_intent_id`, `reference_code`, or `squareOrderId` + amount, added a net-principal-total guard (`existingNetPrincipal >= squareCompletedPrincipal`) on BOTH the tender path and `sq-req` fallback, and split Square tenders with tips into principal (`sq-pay:<id>`, amount minus tip) and tip (`sq-tip:<id>`, `payment_type = 'tip'`).
+  - **Blocker 3 (`b1937db`):** Checked every select error in `src/lib/admin/studio-board.ts` and `src/lib/admin/orders.ts` (gracefully falling back to legacy columns with a clear `"Database migration pending"` banner if migrations haven't been applied yet instead of returning an empty Board or HTTP 500), and surfaced migration-pending errors clearly in `board-actions.ts`.
+  - **Payment Math & Refunds (`b1937db`):** Unified all payment math onto `calculateOrderPaymentSnapshot` and `applyRefundToOrderNet` in `src/lib/admin/order-payments.ts` across `studio-board.ts`, `board-actions.ts`, `square-integration.ts`, `orders/actions.ts`, `orders.ts`, and `finance.ts`; excluded `status = 'refunded'` on non-refund rows (never double-subtracts) and removed `"Refunded"` as a selectable status on Edit Payment; updated `discount_amount` and `total_amount` whenever a refund is recorded; added tests for Tara's exact shape (`265 + 265 - 90` + voided `90` on subtotal `530` -> net `440`, balance `0`) and Melanie's (`75 + 75 + tip 20` -> balance `0`, tip `20`).
+  - **Other Fixes (`b1937db`):** Filtered unmatched Square invoices to recent/unpaid invoices and excluded already-paid matching orders (Viki, Missy, Bethany, Sarah, Stephanie, Joyce, William, Ella, Rebecca, Marissa July); showed `"Link to Existing Order"` first with duplicate-order detection/blocking in `createOrderFromSquareInvoiceAction`; enforced the same payment balance check when completing directly from an inquiry; replaced the no-op `rental_returned.eq.false` Board filter clause with `and(rental_item.not.is.null,rental_returned.eq.false)`.
+  - **Repair Script & Live-Shape Simulation (`4627a11`):** Created dry-run-by-default `scripts/studio/repair-square-payments.mjs` (verifies tenders against Square API, voids duplicates rather than deleting, handles Tara, Melanie, Deja, Erin Aug 3, Hendy, Marissa, Tiffany, Tricia, Bethany, Erin Sep 26, and Janiel/Katie/Lily, safe pre- or post-migration) + unit tests in `scripts/studio/repair-square-payments.test.mjs` and a live-data first-sync simulation test in `src/lib/admin/square-integration.test.ts` asserting **0** duplicate payment inserts.
+- **Exact Final Run Order for Brandon (IMPORTANT — apply migrations BEFORE merging PR #18 to `main`, and keep the migration→deploy window as short as possible):**
+  > [!WARNING]
+  > Keep the window between **Step 2 (apply migrations)** and **Step 6 (merge/deploy)** as short as possible. During that window, the old production code still running on `main` cannot record refunds under the new signed-amount constraint (`payments_amount_signed_by_type`) and does not understand `sq-pay:` keys (so an incoming Square webhook or manual sync on prod could re-insert payments). Pause the Square webhook in Square Developer Dashboard (or skip manual sync on prod) during this short window and re-enable immediately after Step 6 deploys.
+  1. **Pre-migration dry-run** (confirm the header prints `square_api=true` — `--apply` will abort if `square_api=false`):
+     `node scripts/studio/repair-square-payments.mjs --dry-run`
+     *(Optional: if you want shared keys Square-verified before migration `180000`'s SQL `reference_code` rewrite, you may run `--apply` once here before Step 2; it will safely defer post-migration refund/tip/rental changes.)*
+  2. **Apply the 4 new Supabase migrations to production in timestamp order (BEFORE merging PR #18 to `main`):**
+     - `20261128180000_square_payment_idempotency.sql`
+     - `20261128181000_order_kind_and_credits.sql`
+     - `20261128182000_payments_tip_refund_and_rentals.sql`
+     - `20261128183000_cleanup_notifications_and_security_definer_grants.sql`
+  2b. **Post-migration dry-run & review** (verify `square_api=true` and review Tara's `-90` refund normalization, Tara's `Macaron tower stand` rental fields, and Melanie's `$20` tip that were deferred pre-migration):
+     `node scripts/studio/repair-square-payments.mjs --dry-run`
+  3. **Run the repair script with `--apply`** (Square-API verified, voids duplicates without deleting, idempotent):
+     `node scripts/studio/repair-square-payments.mjs --apply`
+  4. **Run ONE test Square sync from the Netlify deploy preview or a local checkout of `antigravity/studio-admin-hardening-suite` — NEVER from prod `/admin`** (prod still runs old code until Step 6!). Note that a preview/local sync **writes directly to PROD** and therefore needs **prod Supabase + Square credentials**. Confirm **0 new principal payment rows; any new tip rows must match a tip visible in Square**, Tara shows `\$440` net / `\$0` balance with a `"Needs Square review"` badge, and Melanie shows `\$0` balance / `\$20` tip.
+  5. **Set `CRON_SECRET` in Netlify environment variables** (for `netlify/functions/daily-square-sync.mts` → `POST /api/cron/square-sync`).
+  6. **Merge PR #18 into `main`** immediately so Netlify auto-deploys the new code (and re-enable the Square webhook if paused).
+  7. **Turn on Leaked-Password Protection** in **Supabase Dashboard → Authentication → Attack Protection**.
+  8. **Perform mobile QA on Melissa's phone** across Board, Ticket Inspector, Orders, Reports, and Calendar.
+
+## Studio Admin Hardening Suite (Items 1–11 + Nice-to-Have & Security) — 2026-11-28
+
+- **Current branch / objective / status:** `antigravity/studio-admin-hardening-suite` (branched from `main` at `dfc5652`), owner-authorized to fix all 11 prioritized admin hardening items plus the 6 nice-to-have/security items (one commit per item) and open one PR to `main` (without merging).
+- **Last completed work:**
+  - **Item 1 (`2fae80c`):** Replaced Square payment balance-delta inference with idempotent per-tender/payment-ID recording (`sq-pay:<id>` / `sq-req:<invoiceId>:<uid>`), unique partial index migration (`20261128180000_square_payment_idempotency.sql`), real Square `paid_at` timestamps, and refund review flagging (`metadata.squareSyncNeedsReview`).
+  - **Item 2 (`c2fd033`):** Based `"On Skylight"` strictly on `[gcal:<id>]` event markers, added `buildOrderCalendarTimestamps` (`America/Denver` MST/MDT) in `src/lib/business-time.ts`, and pushed to Google Calendar automatically on Lock Baking and Square promotion.
+  - **Item 3 (`7b89a1b`):** Removed `estimated_max` fallback in `autoBridgeInquiryToOrder` and blocked Lock Baking (client + server) until finalized price, pickup/delivery time window, and delivery address (when delivery) are present.
+  - **Item 4 (`4ffb93a`):** Added `order_kind` (`main`, `tasting`, `rental`, `other`), `credit_toward_order_id`, and `credit_amount` (`20261128181000_order_kind_and_credits.sql`), keeping inquiries visible on the Board until an active `main` order exists and applying tasting credits toward main order balances.
+  - **Item 5 (`e9d4aa4`):** Checked all Supabase errors in `board-actions.ts` and `studio/actions.ts` via `assertSupabaseOk`, surfacing real failure messages.
+  - **Item 6 (`c338af1`):** Labeled delivery completions `"Delivered"`, required confirmation or payment when completing orders with a balance owed, stored structured `closeReason` in metadata, prompted `Keep Deposit` vs `Record Refund` on cancellation, offered Square invoice cancellation, and cleaned up local + Google Calendar events.
+  - **Item 7 (`d105de7`):** Added `tip` payment type, `venmo`/`check` methods, negative-amount `refund` enforcement (`20261128182000_payments_tip_refund_and_rentals.sql`), method + editable date picker on Mark Paid, and order rental tracking (`rental_item`, `rental_deposit_amount`, `rental_return_by`, `rental_returned`) with overdue Board flags.
+  - **Item 8 (`3a1359a`):** Surfaced unmatched Square invoices (parsing `#MM/DD/YYYY` titles) in a `"Square Invoices — Needs an Order"` section with 1-tap Create Order / Link to Existing Order, fixed sync summary text, and added fail-closed `/api/cron/square-sync` (`CRON_SECRET`) + daily Netlify scheduled function `netlify/functions/daily-square-sync.mts`.
+  - **Item 9 (`25506e9`):** Counted `in-production` orders alongside `confirmed` in `capacity.ts` and `finance.ts`, and excluded `cancelled` orders from `getCalendarOrderRows`.
+  - **Item 10 (`9e99bfd`):** Synced main-order date/time/address/item edits back to linked inquiries, added an inline `"Update for this order only"` vs `"Update customer everywhere"` prompt when editing order contact details, and recomputed intake-review missing flags live.
+  - **Item 11 (`a3a7efd`):** Switched Reports & Studio revenue to actual net collected (`payments` minus refunds, with tips tracked separately) and replaced sum-of-max pending value with estimate ranges or finalized quoted totals.
+  - **Nice-to-Have & Security (`32a36c1`, `38a4e04`):** Replaced fixed 300/250 ascending Board limits with active+recent filters, switched completed-card 30-day rolloff to `completed_at`, loaded quote presets from `product_prices`, excluded missing time windows from `Needs Reply` on baking/completed orders, stopped inserting `inquiry.submitted.web` internal notifications as `pending`, and added migration `20261128183000_cleanup_notifications_and_security_definer_grants.sql` to mark old pending internal logs `skipped` and revoke unneeded `EXECUTE` grants on `current_admin_role`, `is_admin`, `is_owner`, and `rls_auto_enable`.
+- **In-progress work:** None. Ready for owner review on the PR.
+- **Next exact task:** Owner reviews the PR, applies the 4 new Supabase migrations in order, enables **Leaked Password Protection** in Supabase Auth → Attack Protection, sets **`CRON_SECRET`** in Netlify environment variables for the daily Square sync, and verifies on mobile deploy preview before merging.
+- **Commands run & verification results:**
+  - `npm run lint`: passed (`0` errors, `0` warnings).
+  - `npm run typecheck`: passed (`0` errors).
+  - `npm test`: passed (all unit + analytics tests, `0` failures).
+  - `npm run build`: passed (`28/28` static pages + all dynamic/API routes including `/api/cron/square-sync`).
+- **Commands still needed:** Apply the 4 new migrations against production Supabase (not executed by this task per no-prod-data-writes rule) and perform live mobile browser QA on the deploy preview.
+- **Files preserved:** Existing migrations untouched; local `.env.local` untouched; untracked `output/` and `tmp/` preserved; `CAL-9` hold preserved.
+- **Known issues & open decisions:** Supabase leaked-password protection is a dashboard toggle (cannot be set via SQL migration) and must be enabled manually. `CRON_SECRET` must be added in Netlify so `netlify/functions/daily-square-sync.mts` can authenticate to `/api/cron/square-sync`.
+
 ## Studio Board Lifecycle, Picked-Up Cleanup & Manual Review Marking — 2026-11-28
 
 - **Current branch / objective / status:** `antigravity/studio-board-lifecycle-and-review-linking` (branched from `main` at `6a33c06`), owner-authorized to build and ship all three Board/CRM workflow polish items via PR to `main`.

@@ -1130,6 +1130,8 @@ export type Database = {
           completed_at: string | null
           confirmed_at: string | null
           created_at: string
+          credit_amount: number
+          credit_toward_order_id: string | null
           customer_id: string
           delivery_address: string | null
           delivery_fee: number
@@ -1147,9 +1149,14 @@ export type Database = {
           inquiry_id: string | null
           internal_summary: string | null
           metadata: Json
+          order_kind: Database["public"]["Enums"]["order_kind"]
           payment_status: Database["public"]["Enums"]["payment_status"]
           production_notes: string | null
           quoted_at: string | null
+          rental_deposit_amount: number
+          rental_item: string | null
+          rental_return_by: string | null
+          rental_returned: boolean
           status: Database["public"]["Enums"]["order_status"]
           subtotal_amount: number
           tax_amount: number
@@ -1164,6 +1171,8 @@ export type Database = {
           completed_at?: string | null
           confirmed_at?: string | null
           created_at?: string
+          credit_amount?: number
+          credit_toward_order_id?: string | null
           customer_id: string
           delivery_address?: string | null
           delivery_fee?: number
@@ -1181,9 +1190,14 @@ export type Database = {
           inquiry_id?: string | null
           internal_summary?: string | null
           metadata?: Json
+          order_kind?: Database["public"]["Enums"]["order_kind"]
           payment_status?: Database["public"]["Enums"]["payment_status"]
           production_notes?: string | null
           quoted_at?: string | null
+          rental_deposit_amount?: number
+          rental_item?: string | null
+          rental_return_by?: string | null
+          rental_returned?: boolean
           status?: Database["public"]["Enums"]["order_status"]
           subtotal_amount?: number
           tax_amount?: number
@@ -1198,6 +1212,8 @@ export type Database = {
           completed_at?: string | null
           confirmed_at?: string | null
           created_at?: string
+          credit_amount?: number
+          credit_toward_order_id?: string | null
           customer_id?: string
           delivery_address?: string | null
           delivery_fee?: number
@@ -1215,9 +1231,14 @@ export type Database = {
           inquiry_id?: string | null
           internal_summary?: string | null
           metadata?: Json
+          order_kind?: Database["public"]["Enums"]["order_kind"]
           payment_status?: Database["public"]["Enums"]["payment_status"]
           production_notes?: string | null
           quoted_at?: string | null
+          rental_deposit_amount?: number
+          rental_item?: string | null
+          rental_return_by?: string | null
+          rental_returned?: boolean
           status?: Database["public"]["Enums"]["order_status"]
           subtotal_amount?: number
           tax_amount?: number
@@ -1237,8 +1258,15 @@ export type Database = {
           {
             foreignKeyName: "orders_inquiry_id_fkey"
             columns: ["inquiry_id"]
-            isOneToOne: true
+            isOneToOne: false
             referencedRelation: "inquiries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "orders_credit_toward_order_id_fkey"
+            columns: ["credit_toward_order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
             referencedColumns: ["id"]
           },
         ]
@@ -1737,6 +1765,7 @@ export type Database = {
       media_source_kind: "upload" | "external"
       notification_channel: "email" | "sms" | "internal"
       notification_delivery_status: "pending" | "sent" | "failed" | "skipped"
+      order_kind: "main" | "tasting" | "rental" | "other"
       order_status:
         | "draft"
         | "quoted"
@@ -1745,7 +1774,7 @@ export type Database = {
         | "fulfilled"
         | "completed"
         | "cancelled"
-      payment_method: "cash" | "card" | "invoice" | "bank-transfer" | "other"
+      payment_method: "cash" | "card" | "invoice" | "bank-transfer" | "venmo" | "check" | "other"
       payment_record_status:
         | "pending"
         | "paid"
@@ -1753,7 +1782,7 @@ export type Database = {
         | "refunded"
         | "voided"
       payment_status: "unpaid" | "deposit-paid" | "paid" | "refunded"
-      payment_type: "deposit" | "balance" | "full" | "adjustment" | "refund"
+      payment_type: "deposit" | "balance" | "full" | "adjustment" | "refund" | "tip"
       pricing_adjustment_mode:
         | "fixed"
         | "per-unit"
@@ -1976,6 +2005,7 @@ export const Constants = {
       media_source_kind: ["upload", "external"],
       notification_channel: ["email", "sms", "internal"],
       notification_delivery_status: ["pending", "sent", "failed", "skipped"],
+      order_kind: ["main", "tasting", "rental", "other"],
       order_status: [
         "draft",
         "quoted",
@@ -1985,7 +2015,7 @@ export const Constants = {
         "completed",
         "cancelled",
       ],
-      payment_method: ["cash", "card", "invoice", "bank-transfer", "other"],
+      payment_method: ["cash", "card", "invoice", "bank-transfer", "venmo", "check", "other"],
       payment_record_status: [
         "pending",
         "paid",
@@ -1994,7 +2024,7 @@ export const Constants = {
         "voided",
       ],
       payment_status: ["unpaid", "deposit-paid", "paid", "refunded"],
-      payment_type: ["deposit", "balance", "full", "adjustment", "refund"],
+      payment_type: ["deposit", "balance", "full", "adjustment", "refund", "tip"],
       pricing_adjustment_mode: [
         "fixed",
         "per-unit",

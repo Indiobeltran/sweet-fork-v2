@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/auth";
 import {
   getSafeRedirectTarget,
   parseAmount,
+  parseBoolean,
   parseDateInputAsIso,
   parseOptionalString,
   parseRequiredString,
@@ -22,7 +23,11 @@ import {
   isOrderDeleteConfirmationValid,
   type OrderDeleteClient,
 } from "@/lib/admin/order-deletion";
-import { validateManualOrderPaymentAmounts } from "@/lib/admin/order-payments";
+import {
+  applyRefundToOrderNet,
+  normalizeStoredPaymentAmount,
+  validateManualOrderPaymentAmounts,
+} from "@/lib/admin/order-payments";
 import {
   reconcileQuoteBackedItemCounts,
   resolveInquiryOrderConversion,
@@ -442,7 +447,9 @@ export async function createManualOrder(formData: FormData) {
 }
 
 export async function markOrderPaidQuickAction(input: {
+  method?: Enums<"payment_method">;
   orderId: string;
+  paidDate?: string;
 }): Promise<OrderQuickActionResult> {
   await requireAdmin();
 
@@ -451,6 +458,16 @@ export async function markOrderPaidQuickAction(input: {
   if (!orderId) {
     return { ok: false, message: "Order could not be found." };
   }
+
+  const chosenMethod: Enums<"payment_method"> =
+    input.method &&
+    Constants.public.Enums.payment_method.includes(input.method)
+      ? input.method
+      : "other";
+  const paidAtIso =
+    input.paidDate && /^\d{4}-\d{2}-\d{2}$/.test(input.paidDate.trim())
+      ? `${input.paidDate.trim()}T12:00:00.000Z`
+      : new Date().toISOString();
 
   const supabase = createAdminClient();
   const { data: order, error } = await supabase
@@ -474,10 +491,10 @@ export async function markOrderPaidQuickAction(input: {
     .insert({
       amount: snapshot.balanceDue,
       customer_id: order.customer_id,
-      method: "other",
-      notes: "Marked paid from the orders list.",
+      method: chosenMethod,
+      notes: "Marked paid via quick action.",
       order_id: order.id,
-      paid_at: new Date().toISOString(),
+      paid_at: paidAtIso,
       payment_type: snapshot.totalPaid > 0 ? "balance" : "full",
       status: "paid",
     } satisfies TablesInsert<"payments">)
@@ -1037,6 +1054,12 @@ export async function updateOrderDetails(formData: FormData) {
   const squareInvoiceUrl = parseOptionalString(formData.get("squareInvoiceUrl"));
   const squareInvoiceStatus = parseOptionalString(formData.get("squareInvoiceStatus"));
   const fulfillmentNotes = parseOptionalString(formData.get("fulfillmentNotes"));
+  const rentalItem = parseOptionalString(formData.get("rentalItem"));
+  const rentalDepositAmount = Math.max(parseAmount(formData.get("rentalDepositAmount")) ?? 0, 0);
+  const rawRentalReturnBy = parseOptionalString(formData.get("rentalReturnBy"));
+  const rentalReturnBy =
+    rawRentalReturnBy && /^\d{4}-\d{2}-\d{2}$/.test(rawRentalReturnBy) ? rawRentalReturnBy : null;
+  const rentalReturned = parseBoolean(formData.get("rentalReturned"));
 
   if (!orderId || !eventType || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
     redirectWithNotice(redirectTarget, "order-error");
@@ -1055,7 +1078,7 @@ export async function updateOrderDetails(formData: FormData) {
   const { data: currentOrder, error: currentOrderError } = await supabase
     .from("orders")
     .select(
-      "id, customer_id, inquiry_id, metadata, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at",
+      "id, customer_id, inquiry_id, order_kind, metadata, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -1090,6 +1113,10 @@ export async function updateOrderDetails(formData: FormData) {
     internal_summary: internalSummary,
     metadata,
     production_notes: productionNotes,
+    rental_deposit_amount: rentalDepositAmount,
+    rental_item: rentalItem,
+    rental_return_by: rentalReturnBy,
+    rental_returned: rentalReturned,
     status: nextStatus as Enums<"order_status">,
     subtotal_amount: subtotalAmount ?? derivedSubtotal,
     tax_amount: taxAmount,
@@ -1103,6 +1130,22 @@ export async function updateOrderDetails(formData: FormData) {
 
   if (updateError) {
     redirectWithNotice(redirectTarget, "order-error");
+  }
+
+  // Keep linked inquiry synchronized for main orders when editing event date, time window, or address
+  if (currentOrder.inquiry_id && (currentOrder.order_kind ?? "main") === "main") {
+    await supabase
+      .from("inquiries")
+      .update({
+        delivery_window: fulfillmentWindow,
+        event_date: eventDate,
+        event_type: eventType,
+        fulfillment_method: fulfillmentMethod as Enums<"fulfillment_method">,
+        internal_summary: internalSummary,
+        venue_address: deliveryAddress ?? venueAddress,
+        venue_name: venueName,
+      })
+      .eq("id", currentOrder.inquiry_id);
   }
 
   await syncOrderPaymentState(orderId);
@@ -1126,26 +1169,34 @@ export async function addOrderPayment(formData: FormData) {
   const providerIntentId = parseOptionalString(formData.get("providerIntentId"));
   const notes = parseOptionalString(formData.get("notes"));
 
-  if (!orderId || amount === null || amount <= 0) {
-    redirectWithNotice(redirectTarget, "payment-error");
-  }
-
   const storedPaymentType = getStoredPaymentType(paymentUiType);
+  const normalizedAmount =
+    storedPaymentType && amount !== null
+      ? normalizeStoredPaymentAmount(storedPaymentType, amount)
+      : null;
 
   if (
+    !orderId ||
     !storedPaymentType ||
+    normalizedAmount === null ||
     !Constants.public.Enums.payment_record_status.includes(
       status as Enums<"payment_record_status">,
     ) ||
+    (status === "refunded" && storedPaymentType !== "refund") ||
     !Constants.public.Enums.payment_method.includes(method as Enums<"payment_method">)
   ) {
     redirectWithNotice(redirectTarget, "payment-error");
   }
 
+  const normalizedStatus: Enums<"payment_record_status"> =
+    storedPaymentType === "refund" && status === "refunded"
+      ? "paid"
+      : (status as Enums<"payment_record_status">);
+
   const supabase = createAdminClient();
   const { data: order, error: orderError } = await supabase
     .from("orders")
-    .select("id, customer_id, inquiry_id")
+    .select("id, customer_id, inquiry_id, discount_amount, total_amount")
     .eq("id", orderId)
     .maybeSingle();
 
@@ -1154,24 +1205,36 @@ export async function addOrderPayment(formData: FormData) {
   }
 
   const paymentInsert: TablesInsert<"payments"> = {
-    amount,
+    amount: normalizedAmount,
     customer_id: order.customer_id,
     due_at: dueAt,
     method: method as Enums<"payment_method">,
     notes,
     order_id: orderId,
-    paid_at: status === "paid" ? paidAt ?? new Date().toISOString() : paidAt,
+    paid_at: normalizedStatus === "paid" ? paidAt ?? new Date().toISOString() : paidAt,
     payment_type: storedPaymentType,
     provider_intent_id: providerIntentId,
-    provider_name: providerName,
+    provider_name: providerName ? providerName.toLowerCase() : null,
     reference_code: referenceCode,
-    status: status as Enums<"payment_record_status">,
+    status: normalizedStatus,
   };
 
   const { error: paymentError } = await supabase.from("payments").insert(paymentInsert);
 
   if (paymentError) {
     redirectWithNotice(redirectTarget, "payment-error");
+  }
+
+  // Recording a paid refund updates the order's net (discount_amount + total_amount)
+  if (storedPaymentType === "refund" && normalizedStatus === "paid") {
+    const netUpdate = applyRefundToOrderNet(order, Math.abs(normalizedAmount));
+    const { error: netErr } = await supabase
+      .from("orders")
+      .update(netUpdate)
+      .eq("id", orderId);
+    if (netErr) {
+      redirectWithNotice(redirectTarget, "payment-error");
+    }
   }
 
   await syncOrderPaymentState(orderId);
@@ -1196,44 +1259,62 @@ export async function updateOrderPayment(formData: FormData) {
   const providerIntentId = parseOptionalString(formData.get("providerIntentId"));
   const notes = parseOptionalString(formData.get("notes"));
 
-  if (!orderId || !paymentId || amount === null || amount <= 0) {
-    redirectWithNotice(redirectTarget, "payment-error");
-  }
-
   const storedPaymentType = getStoredPaymentType(paymentUiType);
+  const normalizedAmount =
+    storedPaymentType && amount !== null
+      ? normalizeStoredPaymentAmount(storedPaymentType, amount)
+      : null;
 
   if (
+    !orderId ||
+    !paymentId ||
     !storedPaymentType ||
+    normalizedAmount === null ||
     !Constants.public.Enums.payment_record_status.includes(
       status as Enums<"payment_record_status">,
     ) ||
+    (status === "refunded" && storedPaymentType !== "refund") ||
     !Constants.public.Enums.payment_method.includes(method as Enums<"payment_method">)
   ) {
     redirectWithNotice(redirectTarget, "payment-error");
   }
 
-  const supabase = createAdminClient();
-  const { data: order, error: orderError } = await supabase
-    .from("orders")
-    .select("id, customer_id, inquiry_id")
-    .eq("id", orderId)
-    .maybeSingle();
+  const normalizedStatus: Enums<"payment_record_status"> =
+    storedPaymentType === "refund" && status === "refunded"
+      ? "paid"
+      : (status as Enums<"payment_record_status">);
 
-  if (orderError || !order) {
+  const supabase = createAdminClient();
+  const [{ data: order, error: orderError }, { data: existingPayment, error: prevPayErr }] =
+    await Promise.all([
+      supabase
+        .from("orders")
+        .select("id, customer_id, inquiry_id, discount_amount, total_amount")
+        .eq("id", orderId)
+        .maybeSingle(),
+      supabase
+        .from("payments")
+        .select("amount, payment_type, status")
+        .eq("id", paymentId)
+        .eq("order_id", orderId)
+        .maybeSingle(),
+    ]);
+
+  if (orderError || !order || prevPayErr || !existingPayment) {
     redirectWithNotice(redirectTarget, "payment-error");
   }
 
   const paymentUpdate: TablesUpdate<"payments"> = {
-    amount,
+    amount: normalizedAmount,
     due_at: dueAt,
     method: method as Enums<"payment_method">,
     notes,
-    paid_at: status === "paid" ? paidAt ?? new Date().toISOString() : paidAt,
+    paid_at: normalizedStatus === "paid" ? paidAt ?? new Date().toISOString() : paidAt,
     payment_type: storedPaymentType,
     provider_intent_id: providerIntentId,
-    provider_name: providerName,
+    provider_name: providerName ? providerName.toLowerCase() : null,
     reference_code: referenceCode,
-    status: status as Enums<"payment_record_status">,
+    status: normalizedStatus,
   };
 
   const { error: paymentError } = await supabase
@@ -1244,6 +1325,29 @@ export async function updateOrderPayment(formData: FormData) {
 
   if (paymentError) {
     redirectWithNotice(redirectTarget, "payment-error");
+  }
+
+  // Keep order net (discount_amount + total_amount) synced when a refund row changes
+  const prevActiveRefund =
+    existingPayment.payment_type === "refund" &&
+    (existingPayment.status === "paid" || existingPayment.status === "refunded")
+      ? Math.abs(existingPayment.amount)
+      : 0;
+  const nextActiveRefund =
+    storedPaymentType === "refund" && normalizedStatus === "paid"
+      ? Math.abs(normalizedAmount)
+      : 0;
+  const refundDelta = nextActiveRefund - prevActiveRefund;
+
+  if (Math.abs(refundDelta) > 0.001) {
+    const netUpdate = applyRefundToOrderNet(order, refundDelta);
+    const { error: netErr } = await supabase
+      .from("orders")
+      .update(netUpdate)
+      .eq("id", orderId);
+    if (netErr) {
+      redirectWithNotice(redirectTarget, "payment-error");
+    }
   }
 
   await syncOrderPaymentState(orderId);

@@ -18,7 +18,7 @@ export default async function AdminReportsPage() {
       <AdminPageHeader
         hideTitleOnMobile
         title="Reports"
-        description="A lightweight read on booked order value using the order totals already saved in the admin workspace."
+        description="Net collected revenue from recorded payments minus refunds, with tips tracked separately."
         meta={
           <span>
             <span className="font-semibold text-charcoal">{data.totalOrderCount}</span>{" "}
@@ -27,14 +27,19 @@ export default async function AdminReportsPage() {
         }
       />
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <article className="rounded-[1.35rem] border border-charcoal/10 bg-white/88 p-4 shadow-soft">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/45">
-            This month
+            Net collected (this month)
           </p>
           <p className="mt-2 font-serif text-[1.8rem] tracking-[-0.04em] text-charcoal">
             {data.currentMonthRevenueLabel}
           </p>
+          {data.currentMonthTips > 0 ? (
+            <p className="mt-1 text-xs text-charcoal/60">
+              + {data.currentMonthTipsLabel} tips
+            </p>
+          ) : null}
         </article>
         <article className="rounded-[1.35rem] border border-charcoal/10 bg-white/88 p-4 shadow-soft">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/45">
@@ -54,7 +59,20 @@ export default async function AdminReportsPage() {
         </article>
         <article className="rounded-[1.35rem] border border-charcoal/10 bg-white/88 p-4 shadow-soft">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/45">
-            Average order value
+            Tips (trailing 12 mo)
+          </p>
+          <p className="mt-2 font-serif text-[1.8rem] tracking-[-0.04em] text-charcoal">
+            {data.trailingTwelveMonthTipsLabel}
+          </p>
+          {data.currentMonthTips > 0 ? (
+            <p className="mt-1 text-xs text-charcoal/60">
+              {data.currentMonthTipsLabel} this month
+            </p>
+          ) : null}
+        </article>
+        <article className="rounded-[1.35rem] border border-charcoal/10 bg-white/88 p-4 shadow-soft">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/45">
+            Avg collected / order
           </p>
           <p className="mt-2 font-serif text-[1.8rem] tracking-[-0.04em] text-charcoal">
             {data.averageOrderValueLabel}
@@ -63,8 +81,8 @@ export default async function AdminReportsPage() {
       </section>
 
       <AdminSectionCard
-        title="Order count by month"
-        description="Each row shows counted order totals and booked value for the trailing twelve months."
+        title="Net collected by month"
+        description="Each row shows counted orders and net payments collected (minus refunds) for the trailing twelve months. Tips are shown separately."
       >
         <div className="space-y-3">
           {data.monthlyOrderCounts.map((month) => (
@@ -76,12 +94,15 @@ export default async function AdminReportsPage() {
                 <span className="font-medium text-charcoal">{month.monthLabel}</span>
                 <span className="text-charcoal/64">
                   {month.orderCount} order{month.orderCount === 1 ? "" : "s"} · {month.revenueLabel}
+                  {month.tips > 0 ? ` · +${month.tipsLabel} tips` : ""}
                 </span>
               </div>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-charcoal/8">
                 <div
                   className="h-full rounded-full bg-gold"
-                  style={{ width: `${Math.max((month.revenue / maxMonthlyRevenue) * 100, month.revenue > 0 ? 6 : 0)}%` }}
+                  style={{
+                    width: `${Math.max((Math.max(month.revenue, 0) / maxMonthlyRevenue) * 100, month.revenue > 0 ? 6 : 0)}%`,
+                  }}
                 />
               </div>
             </div>

@@ -1,8 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 
+import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import type { Database, Enums, Json, Tables } from "@/types/supabase.generated";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension for shared pure helpers.
+import { calculateOrderPaymentSnapshot } from "./order-payments.ts";
 
 const MANUAL_REVIEWED_CLIENTS_KEY = "studio.manual-reviewed-clients";
+const UNMATCHED_SQUARE_INVOICES_KEY = "square.unmatched-invoices";
 
 type CustomerRow = Tables<"customers">;
 type InquiryRow = Tables<"inquiries">;
@@ -96,11 +100,14 @@ export type StudioTicketVipInfo = {
 };
 
 export type StudioBoardTicket = {
+  appliedCreditsTotal: number;
   balanceDueAmount: number;
   clientEmail: string;
   clientId: string | null;
   clientName: string;
   clientPhone: string;
+  creditAmount: number;
+  creditTowardOrderId: string | null;
   dateBadgeDay: string;
   dateBadgeMonth: string;
   depositDueAmount: number;
@@ -115,13 +122,16 @@ export type StudioBoardTicket = {
   inquiryId: string | null;
   intakeReview: StudioTicketIntakeReview;
   isPartialDeposit: boolean;
+  isRentalOverdue: boolean;
   itemConciseSummary: string;
   items: StudioTicketItemSummary[];
   kind: "inquiry" | "order";
   kitchenNotes: string;
+  lockBakingBlockers: string[];
   nextStage: StudioBoardStage | null;
   nextStageActionLabel: string | null;
   orderId: string | null;
+  orderKind: Enums<"order_kind">;
   paymentStatus: Enums<"payment_status">;
   pinnedNoteId: string | null;
   preferredContact: Enums<"contact_preference">;
@@ -129,6 +139,10 @@ export type StudioBoardTicket = {
   rawStatus: string;
   referenceCode: string;
   relativeDateLabel: string;
+  rentalDepositAmount: number;
+  rentalItem: string;
+  rentalReturnBy: string;
+  rentalReturned: boolean;
   reviewSmsDraft: string;
   reviewSmsHref: string | null;
   skylightLabel: string;
@@ -137,6 +151,8 @@ export type StudioBoardTicket = {
   squareInvoiceUrl: string | null;
   squareProgressPercent: number;
   squareStatus: string | null;
+  squareSyncNeedsReview: boolean;
+  squareSyncReviewReason: string | null;
   stage: StudioBoardStage;
   timeWindow: string;
   totalAmount: number;
@@ -310,6 +326,15 @@ export type StudioBoardOrderSource = Pick<
   | "venue_address"
   | "venue_name"
 > & {
+  completed_at?: string | null;
+  credit_amount?: number | null;
+  credit_toward_order_id?: string | null;
+  fulfilled_at?: string | null;
+  order_kind?: Enums<"order_kind"> | null;
+  rental_deposit_amount?: number | null;
+  rental_item?: string | null;
+  rental_return_by?: string | null;
+  rental_returned?: boolean | null;
   customers: Pick<
     CustomerRow,
     "email" | "full_name" | "id" | "notes" | "phone" | "preferred_contact"
@@ -362,11 +387,102 @@ export type StudioBoardCalendarEntryRow = Pick<
 export type StudioBoardPageData = {
   countsByStage: Record<StudioBoardStage, number>;
   googleReviewUrl: string;
+  loadError?: string | null;
+  migrationPending?: boolean;
+  recipePresets?: StudioRecipePreset[];
   squareConfigured: boolean;
   tickets: StudioBoardTicket[];
   todayKey: string;
+  unmatchedSquareInvoices?: UnmatchedSquareInvoice[];
   weekendTally: WeekendBakeSheetTally;
 };
+
+function isMissingSchemaColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) {
+    return false;
+  }
+  if (error.code === "42703" || error.code === "PGRST204") {
+    return true;
+  }
+  const msg = error.message ?? "";
+  return /column .* does not exist|schema cache|could not find the .* column/i.test(msg);
+}
+
+export type ProductPricePresetSource = {
+  id: string;
+  is_active: boolean;
+  label: string;
+  maximum_amount: number | null;
+  minimum_amount: number;
+  notes: string | null;
+  products: {
+    display_order: number;
+    is_active: boolean;
+    name: string;
+    product_type: Enums<"product_type">;
+  } | null;
+  unit_label: string | null;
+};
+
+export function mapProductPricesToPresets(
+  rows: ProductPricePresetSource[],
+): StudioRecipePreset[] {
+  const validRows = rows
+    .filter(
+      (row) =>
+        row.is_active &&
+        row.minimum_amount > 0 &&
+        row.products &&
+        row.products.is_active,
+    )
+    .sort((a, b) => {
+      const orderDiff = (a.products?.display_order ?? 0) - (b.products?.display_order ?? 0);
+      if (orderDiff !== 0) {
+        return orderDiff;
+      }
+      return a.minimum_amount - b.minimum_amount;
+    });
+
+  if (validRows.length === 0) {
+    return [...STUDIO_RECIPE_PRESETS];
+  }
+
+  return validRows.map((row) => {
+    const product = row.products!;
+    const descriptionParts = [
+      row.notes?.trim() || null,
+      row.unit_label?.trim() ? `per ${row.unit_label.trim()}` : null,
+      row.maximum_amount && row.maximum_amount > row.minimum_amount
+        ? `up to ${formatWholeCurrency(row.maximum_amount)}`
+        : null,
+    ].filter(Boolean);
+
+    return {
+      basePrice: Math.round(row.minimum_amount),
+      description: descriptionParts.join(" · ") || product.name,
+      id: row.id,
+      label: row.label.trim() || product.name,
+      productType: product.product_type,
+    };
+  });
+}
+
+export function ticketNeedsReply(ticket: {
+  intakeReview: Pick<StudioTicketIntakeReview, "missingFlags">;
+  stage: StudioBoardStage;
+}): boolean {
+  const flags = ticket.intakeReview.missingFlags;
+  if (flags.length === 0) {
+    return false;
+  }
+  // Already baking or completed orders shouldn't trigger "Needs Reply" over a missing time window
+  if (ticket.stage === "baking" || ticket.stage === "picked-up") {
+    return flags.some((flag) => !/time window/i.test(flag));
+  }
+  return true;
+}
 
 const BUSINESS_TIME_ZONE = "America/Denver";
 const DEFAULT_GOOGLE_REVIEW_URL = "https://www.google.com/search?q=The+Sweet+Fork+Centerville+Utah+reviews";
@@ -604,7 +720,10 @@ export function resolveOrderStage(status: Enums<"order_status">): StudioBoardSta
   }
 }
 
-function getNextStageInfo(stage: StudioBoardStage): {
+function getNextStageInfo(
+  stage: StudioBoardStage,
+  fulfillmentMethod: Enums<"fulfillment_method"> = "pickup",
+): {
   actionLabel: string | null;
   nextStage: StudioBoardStage | null;
 } {
@@ -614,13 +733,17 @@ function getNextStageInfo(stage: StudioBoardStage): {
     case "quoted":
       return { actionLabel: "Lock Baking", nextStage: "baking" };
     case "baking":
-      return { actionLabel: "Picked Up", nextStage: "picked-up" };
+      return {
+        actionLabel: fulfillmentMethod === "delivery" ? "Delivered" : "Picked Up",
+        nextStage: "picked-up",
+      };
     case "picked-up":
       return { actionLabel: null, nextStage: null };
   }
 }
 
 function computeTicketPaymentMetrics(params: {
+  appliedCredits?: number;
   depositDueAmount: number;
   payments: Array<Pick<PaymentRow, "amount" | "payment_type" | "status">>;
   totalAmount: number;
@@ -629,64 +752,25 @@ function computeTicketPaymentMetrics(params: {
   isPartialDeposit: boolean;
   paymentStatus: Enums<"payment_status">;
   squareProgressPercent: number;
+  tipTotal: number;
   totalPaid: number;
 } {
-  let depositPaid = 0;
-  let finalPaid = 0;
-  let otherPaid = 0;
-  let refundTotal = 0;
-
-  for (const payment of params.payments) {
-    if (payment.status === "paid") {
-      if (payment.payment_type === "deposit") {
-        depositPaid += payment.amount;
-      } else if (payment.payment_type === "balance" || payment.payment_type === "full") {
-        finalPaid += payment.amount;
-      } else if (payment.payment_type === "refund") {
-        refundTotal += payment.amount;
-      } else {
-        otherPaid += payment.amount;
-      }
-    } else if (payment.status === "refunded") {
-      refundTotal += payment.amount;
-    }
-  }
-
-  const rawPaid = depositPaid + finalPaid + otherPaid - refundTotal;
-  const totalPaid = Math.max(roundMoney(rawPaid), 0);
-  const balanceDue = Math.max(roundMoney(params.totalAmount - rawPaid), 0);
-
-  let paymentStatus: Enums<"payment_status"> = "unpaid";
-  let isPartialDeposit = false;
-
-  if (refundTotal > 0 && rawPaid <= 0) {
-    paymentStatus = "refunded";
-  } else if (params.totalAmount > 0 && rawPaid + 1e-6 >= params.totalAmount) {
-    paymentStatus = "paid";
-  } else if (rawPaid > 0) {
-    if (params.depositDueAmount > 0 && rawPaid + 1e-6 < params.depositDueAmount) {
-      paymentStatus = "unpaid";
-      isPartialDeposit = true;
-    } else {
-      paymentStatus = "deposit-paid";
-    }
-  }
-
-  const squareProgressPercent =
-    paymentStatus === "paid"
-      ? 100
-      : params.totalAmount > 0
-        ? Math.min(99, Math.max(0, Math.round((totalPaid / params.totalAmount) * 100)))
-        : paymentStatus === "deposit-paid"
-          ? 50
-          : 0;
+  const snapshot = calculateOrderPaymentSnapshot(
+    {
+      applied_credits: params.appliedCredits ?? 0,
+      deposit_due_amount: params.depositDueAmount,
+      total_amount: params.totalAmount,
+    },
+    params.payments,
+  );
 
   return {
-    balanceDue,
-    isPartialDeposit,
-    paymentStatus,
-    squareProgressPercent,
-    totalPaid,
+    balanceDue: snapshot.balanceDue,
+    isPartialDeposit: snapshot.isPartialDeposit,
+    paymentStatus: snapshot.paymentStatus,
+    squareProgressPercent: snapshot.squareProgressPercent,
+    tipTotal: snapshot.tipTotal,
+    totalPaid: snapshot.totalPaid,
   };
 }
 
@@ -709,39 +793,7 @@ export function buildFallbackIntakeReview(params: {
   const rootMeta = isJsonRecord(params.storedMetadata) ? params.storedMetadata : null;
   const storedIntake = rootMeta && isRecord(rootMeta.intakeReview) ? rootMeta.intakeReview : null;
 
-  if (storedIntake) {
-    const missingFlags = readStringArray(storedIntake.missingFlags);
-    const attentionNotes = readStringArray(storedIntake.attentionNotes);
-    const firstName = params.clientName.trim().split(/\s+/)[0] || "there";
-    const smsDraft =
-      readTrimmedString(storedIntake.smsDraft) ??
-      `Hi ${firstName}! This is Melissa at The Sweet Fork. Thank you so much for your ${params.eventType.toLowerCase()} inquiry for ${params.eventDate}!`;
-    const emailSubject =
-      readTrimmedString(storedIntake.emailSubject) ??
-      `Your ${params.eventType} inquiry with The Sweet Fork (${params.eventDate})`;
-    const emailBody =
-      readTrimmedString(storedIntake.emailBody) ?? smsDraft;
-    const reviewedBy =
-      storedIntake.reviewedBy === "hydrogen" ? "hydrogen" : "instant-rules";
-    const status =
-      storedIntake.status === "needs_follow_up" || missingFlags.length > 0
-        ? "needs_follow_up"
-        : "ready";
-
-    return {
-      attentionNotes,
-      emailBody,
-      emailSubject,
-      generatedAt: readTrimmedString(storedIntake.generatedAt) ?? new Date().toISOString(),
-      mailtoHref: buildMailtoActionHref(params.clientEmail, emailSubject, emailBody),
-      missingFlags,
-      reviewedBy,
-      smsDraft,
-      smsHref: buildSmsActionHref(params.clientPhone, smsDraft),
-      status,
-    };
-  }
-
+  // Always recompute missingFlags & attentionNotes live from current fields (never trust stale snapshot flags)
   const missingFlags: string[] = [];
   const attentionNotes: string[] = [];
 
@@ -800,36 +852,56 @@ export function buildFallbackIntakeReview(params: {
           .join(", ")}?`
       : " Everything looks clear on my end—I'll put your custom quote together shortly!";
 
-  const smsDraft = `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${params.eventDate}!${askQuestions}`;
-  const emailSubject = `The Sweet Fork · ${params.eventType} on ${params.eventDate}`;
-  const emailBody = [
-    `Hi ${firstName},`,
-    "",
-    `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${params.eventDate}!`,
-    missingFlags.length > 0
-      ? `Before I send over your Square quote, could you confirm:\n${missingFlags.map((flag) => `- ${flag}`).join("\n")}`
-      : "I have all the details I need to prepare your custom quote and Square deposit invoice.",
-    "",
-    "Warmly,",
-    "Melissa",
-    "The Sweet Fork · Centerville, UT",
-  ].join("\n");
+  const storedFlags = storedIntake ? readStringArray(storedIntake.missingFlags) : [];
+  const storedFlagsMatchLive =
+    storedIntake !== null &&
+    storedFlags.length === missingFlags.length &&
+    storedFlags.every((flag, idx) => flag === missingFlags[idx]);
+
+  const smsDraft =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.smsDraft) : null) ??
+    `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${params.eventDate}!${askQuestions}`;
+  const emailSubject =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailSubject) : null) ??
+    `The Sweet Fork · ${params.eventType} on ${params.eventDate}`;
+  const emailBody =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailBody) : null) ??
+    [
+      `Hi ${firstName},`,
+      "",
+      `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${params.eventDate}!`,
+      missingFlags.length > 0
+        ? `Before I send over your Square quote, could you confirm:\n${missingFlags.map((flag) => `- ${flag}`).join("\n")}`
+        : "I have all the details I need to prepare your custom quote and Square deposit invoice.",
+      "",
+      "Warmly,",
+      "Melissa",
+      "The Sweet Fork · Centerville, UT",
+    ].join("\n");
+
+  const reviewedBy =
+    storedFlagsMatchLive && storedIntake?.reviewedBy === "hydrogen" ? "hydrogen" : "instant-rules";
 
   return {
     attentionNotes,
     emailBody,
     emailSubject,
-    generatedAt: new Date().toISOString(),
+    generatedAt:
+      (storedFlagsMatchLive ? readTrimmedString(storedIntake?.generatedAt) : null) ??
+      new Date().toISOString(),
     mailtoHref: buildMailtoActionHref(params.clientEmail, emailSubject, emailBody),
     missingFlags,
-    reviewedBy: "instant-rules",
+    reviewedBy,
     smsDraft,
     smsHref: buildSmsActionHref(params.clientPhone, smsDraft),
     status: missingFlags.length > 0 ? "needs_follow_up" : "ready",
   };
 }
 
-function resolveSkylightStatus(params: {
+const STUDIO_GCAL_SYNCED_MARKER_REGEX = /\[gcal:([^\s[\]]+)\]/i;
+const STUDIO_GCAL_FUZZY_MARKER_REGEX = /\[gcal-match:([^\s[\]|]+)(?:\|([^\]]*))?\]/i;
+
+export function resolveSkylightStatus(params: {
   calendarEntries: StudioBoardCalendarEntryRow[];
   inquiryId: string | null;
   orderId: string | null;
@@ -844,16 +916,31 @@ function resolveSkylightStatus(params: {
     return { label: "Not on Skylight", status: "not_synced" };
   }
 
+  // Only show "On Skylight" when an actual Google Calendar event ID marker is stored
+  const hasSyncedGcalEvent = matching.some((entry) =>
+    STUDIO_GCAL_SYNCED_MARKER_REGEX.test(entry.notes ?? ""),
+  );
+
+  if (hasSyncedGcalEvent) {
+    return { label: "On Skylight", status: "synced" };
+  }
+
   const hasFuzzy = matching.some((entry) => {
-    const notes = (entry.notes ?? "").toLowerCase();
-    return notes.includes("gcal-fuzzy") || notes.includes("fuzzy_match") || notes.includes("fuzzy match");
+    const notes = entry.notes ?? "";
+    const lower = notes.toLowerCase();
+    return (
+      STUDIO_GCAL_FUZZY_MARKER_REGEX.test(notes) ||
+      lower.includes("gcal-fuzzy") ||
+      lower.includes("fuzzy_match") ||
+      lower.includes("fuzzy match")
+    );
   });
 
   if (hasFuzzy) {
     return { label: "GCal Match", status: "fuzzy_match" };
   }
 
-  return { label: "On Skylight", status: "synced" };
+  return { label: "Not on Skylight", status: "not_synced" };
 }
 
 function resolveVipHistory(params: {
@@ -933,8 +1020,42 @@ function resolveVipHistory(params: {
   };
 }
 
+export function getLockBakingBlockers(input: {
+  finalizedPrice: number | null | undefined;
+  fulfillmentMethod: Enums<"fulfillment_method">;
+  timeWindow: string | null | undefined;
+  venueAddress: string | null | undefined;
+}): string[] {
+  const blockers: string[] = [];
+
+  if (
+    typeof input.finalizedPrice !== "number" ||
+    !Number.isFinite(input.finalizedPrice) ||
+    input.finalizedPrice <= 0
+  ) {
+    blockers.push("Quote needed");
+  }
+
+  if (!input.timeWindow || input.timeWindow.trim().length === 0) {
+    blockers.push(
+      input.fulfillmentMethod === "delivery" ? "Add delivery time" : "Add pickup time",
+    );
+  }
+
+  if (
+    input.fulfillmentMethod === "delivery" &&
+    (!input.venueAddress || input.venueAddress.trim().length === 0)
+  ) {
+    blockers.push("Add delivery address");
+  }
+
+  return blockers;
+}
+
 export function shouldHidePickedUpOrderFromBoard(params: {
+  completedAt?: string | null;
   eventDate: string;
+  fulfilledAt?: string | null;
   metadata: Json | null | undefined;
   todayKey: string;
   windowDays?: number;
@@ -945,8 +1066,14 @@ export function shouldHidePickedUpOrderFromBoard(params: {
     return true;
   }
 
+  const completionTimestamp =
+    readTrimmedString(params.completedAt) ?? readTrimmedString(params.fulfilledAt);
+  const referenceDateKey = completionTimestamp
+    ? completionTimestamp.slice(0, 10)
+    : params.eventDate;
+
   const cutoffKey = shiftDateKey(params.todayKey, -windowDays);
-  return params.eventDate < cutoffKey;
+  return referenceDateKey < cutoffKey;
 }
 
 export function buildStudioBoardTickets(params: {
@@ -965,11 +1092,34 @@ export function buildStudioBoardTickets(params: {
   const reviewedNamesLower = params.reviewedNamesLower ?? new Set<string>();
   const reviewedOrderIds = params.reviewedOrderIds ?? new Set<string>();
 
+  // Only hide an inquiry from the Board once it has an active MAIN order (tasting/rental/other orders keep the inquiry visible)
   const convertedInquiryIds = new Set(
     params.orders
-      .filter((order) => order.status !== "cancelled" && Boolean(order.inquiry_id))
+      .filter(
+        (order) =>
+          order.status !== "cancelled" &&
+          Boolean(order.inquiry_id) &&
+          (order.order_kind ?? "main") === "main",
+      )
       .map((order) => order.inquiry_id as string),
   );
+
+  // Sum applied tasting/auxiliary credits pointing to each target order
+  const appliedCreditsByOrderId = new Map<string, number>();
+  for (const order of params.orders) {
+    if (
+      order.status !== "cancelled" &&
+      order.credit_toward_order_id &&
+      typeof order.credit_amount === "number" &&
+      order.credit_amount > 0
+    ) {
+      const prev = appliedCreditsByOrderId.get(order.credit_toward_order_id) ?? 0;
+      appliedCreditsByOrderId.set(
+        order.credit_toward_order_id,
+        roundMoney(prev + order.credit_amount),
+      );
+    }
+  }
 
   const tickets: StudioBoardTicket[] = [];
 
@@ -1067,16 +1217,19 @@ export function buildStudioBoardTickets(params: {
       `SF-${inquiry.id.slice(0, 8).toUpperCase()}`;
 
     const { day: dateBadgeDay, month: dateBadgeMonth } = getDateBadgeParts(inquiry.event_date);
-    const nextStageInfo = getNextStageInfo(stage);
+    const nextStageInfo = getNextStageInfo(stage, inquiry.fulfillment_method);
     const firstName = inquiry.customer_name.trim().split(/\s+/)[0] || "there";
     const reviewSmsDraft = `Hi ${firstName}! Thank you again for letting The Sweet Fork bake for your ${inquiry.event_type.toLowerCase()}! If you loved your treats, a quick Google review means the world to my small studio: ${googleReviewUrl}`;
 
     tickets.push({
+      appliedCreditsTotal: 0,
       balanceDueAmount: totalAmount,
       clientEmail: inquiry.customer_email,
       clientId: matchedCustomerId,
       clientName: inquiry.customer_name,
       clientPhone: inquiry.customer_phone,
+      creditAmount: 0,
+      creditTowardOrderId: null,
       dateBadgeDay,
       dateBadgeMonth,
       depositDueAmount,
@@ -1103,13 +1256,21 @@ export function buildStudioBoardTickets(params: {
       inquiryId: inquiry.id,
       intakeReview,
       isPartialDeposit: false,
+      isRentalOverdue: false,
       itemConciseSummary: buildConciseItemSummary(mappedItems, inquiry.internal_summary),
       items: mappedItems,
       kind: "inquiry",
       kitchenNotes: pinnedNote?.note_body ?? inquiry.internal_summary ?? "",
+      lockBakingBlockers: getLockBakingBlockers({
+        finalizedPrice: currentQuote?.final_price ?? 0,
+        fulfillmentMethod: inquiry.fulfillment_method,
+        timeWindow,
+        venueAddress: inquiry.venue_address,
+      }),
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: null,
+      orderKind: "main",
       paymentStatus: "unpaid",
       pinnedNoteId: pinnedNote?.id ?? null,
       preferredContact: inquiry.preferred_contact,
@@ -1117,6 +1278,10 @@ export function buildStudioBoardTickets(params: {
       rawStatus: inquiry.status,
       referenceCode,
       relativeDateLabel: computeRelativeDateLabel(inquiry.event_date, params.todayKey),
+      rentalDepositAmount: 0,
+      rentalItem: "",
+      rentalReturnBy: "",
+      rentalReturned: false,
       reviewSmsDraft,
       reviewSmsHref: buildSmsActionHref(inquiry.customer_phone, reviewSmsDraft),
       skylightLabel: skylight.label,
@@ -1125,6 +1290,8 @@ export function buildStudioBoardTickets(params: {
       squareInvoiceUrl: null,
       squareProgressPercent: 0,
       squareStatus: null,
+      squareSyncNeedsReview: false,
+      squareSyncReviewReason: null,
       stage,
       timeWindow,
       totalAmount,
@@ -1143,8 +1310,11 @@ export function buildStudioBoardTickets(params: {
 
     if (
       stage === "picked-up" &&
+      !(order.rental_item && !order.rental_returned) &&
       shouldHidePickedUpOrderFromBoard({
+        completedAt: order.completed_at,
         eventDate: order.event_date,
+        fulfilledAt: order.fulfilled_at,
         metadata: order.metadata,
         todayKey: params.todayKey,
       })
@@ -1190,9 +1360,20 @@ export function buildStudioBoardTickets(params: {
     const squareStatus = orderMeta ? readTrimmedString(orderMeta.squareInvoiceStatus) : null;
     const workflowDesignNotes = orderMeta ? readTrimmedString(orderMeta.designNotes) : null;
 
-    const clientName = order.customers?.full_name ?? "Sweet Fork Client";
-    const clientEmail = order.customers?.email ?? "";
-    const clientPhone = order.customers?.phone ?? "";
+    const contactOverride =
+      orderMeta && isRecord(orderMeta.contactOverride) ? orderMeta.contactOverride : null;
+    const clientName =
+      (contactOverride && readTrimmedString(contactOverride.name)) ??
+      order.customers?.full_name ??
+      "Sweet Fork Client";
+    const clientEmail =
+      (contactOverride && readTrimmedString(contactOverride.email)) ??
+      order.customers?.email ??
+      "";
+    const clientPhone =
+      (contactOverride && readTrimmedString(contactOverride.phone)) ??
+      order.customers?.phone ??
+      "";
     const preferredContact = order.customers?.preferred_contact ?? "text";
 
     const pinnedNote =
@@ -1241,16 +1422,44 @@ export function buildStudioBoardTickets(params: {
       `ORD-${order.id.slice(0, 8).toUpperCase()}`;
 
     const { day: dateBadgeDay, month: dateBadgeMonth } = getDateBadgeParts(order.event_date);
-    const nextStageInfo = getNextStageInfo(stage);
+    const nextStageInfo = getNextStageInfo(stage, order.fulfillment_method);
     const firstName = clientName.trim().split(/\s+/)[0] || "there";
     const reviewSmsDraft = `Hi ${firstName}! Thank you so much for trusting The Sweet Fork with your ${order.event_type.toLowerCase()}! If you have 30 seconds, a Google review helps my Centerville bakery so much: ${googleReviewUrl}`;
 
+    const orderKind: Enums<"order_kind"> = order.order_kind ?? "main";
+    const appliedCreditsTotal = appliedCreditsByOrderId.get(order.id) ?? 0;
+    const effectiveBalanceDue = Math.max(
+      roundMoney(paymentMetrics.balanceDue - appliedCreditsTotal),
+      0,
+    );
+
+    const rentalItem = order.rental_item?.trim() ?? "";
+    const rentalReturnBy = order.rental_return_by?.trim() ?? "";
+    const rentalReturned = Boolean(order.rental_returned);
+    const isRentalOverdue = Boolean(
+      rentalItem && !rentalReturned && rentalReturnBy && rentalReturnBy < params.todayKey,
+    );
+
+    const hasActiveRefund = (order.payments ?? []).some(
+      (p) => p.status !== "voided" && (p.payment_type === "refund" || p.amount < 0),
+    );
+    const squareSyncNeedsReview =
+      Boolean(orderMeta?.squareSyncNeedsReview) || hasActiveRefund;
+    const squareSyncReviewReason =
+      (orderMeta ? readTrimmedString(orderMeta.squareSyncReviewReason) : null) ??
+      (hasActiveRefund
+        ? "Order has a refund — automatic Square sync is paused; check Square manually for any new payments."
+        : null);
+
     tickets.push({
-      balanceDueAmount: paymentMetrics.balanceDue,
+      appliedCreditsTotal,
+      balanceDueAmount: effectiveBalanceDue,
       clientEmail,
       clientId: matchedCustomerId,
       clientName,
       clientPhone,
+      creditAmount: roundMoney(order.credit_amount ?? 0),
+      creditTowardOrderId: order.credit_toward_order_id ?? null,
       dateBadgeDay,
       dateBadgeMonth,
       depositDueAmount: effectiveDeposit,
@@ -1278,6 +1487,7 @@ export function buildStudioBoardTickets(params: {
       inquiryId: order.inquiry_id,
       intakeReview,
       isPartialDeposit: paymentMetrics.isPartialDeposit,
+      isRentalOverdue,
       itemConciseSummary: buildConciseItemSummary(mappedItems, order.internal_summary),
       items: mappedItems,
       kind: "order",
@@ -1287,9 +1497,16 @@ export function buildStudioBoardTickets(params: {
         sortedItems[0]?.kitchen_notes ??
         order.internal_summary ??
         "",
+      lockBakingBlockers: getLockBakingBlockers({
+        finalizedPrice: order.total_amount,
+        fulfillmentMethod: order.fulfillment_method,
+        timeWindow,
+        venueAddress: order.delivery_address ?? order.venue_address,
+      }),
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: order.id,
+      orderKind,
       paymentStatus: paymentMetrics.paymentStatus,
       pinnedNoteId: pinnedNote?.id ?? null,
       preferredContact,
@@ -1301,6 +1518,10 @@ export function buildStudioBoardTickets(params: {
         params.todayKey,
         order.status,
       ),
+      rentalDepositAmount: roundMoney(order.rental_deposit_amount ?? 0),
+      rentalItem,
+      rentalReturnBy,
+      rentalReturned,
       reviewSmsDraft,
       reviewSmsHref: buildSmsActionHref(clientPhone, reviewSmsDraft),
       skylightLabel: skylight.label,
@@ -1309,6 +1530,8 @@ export function buildStudioBoardTickets(params: {
       squareInvoiceUrl,
       squareProgressPercent: paymentMetrics.squareProgressPercent,
       squareStatus,
+      squareSyncNeedsReview,
+      squareSyncReviewReason,
       stage,
       timeWindow,
       totalAmount: order.total_amount,
@@ -1542,6 +1765,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         quoted: 0,
       },
       googleReviewUrl: process.env.NEXT_PUBLIC_GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL,
+      recipePresets: [...STUDIO_RECIPE_PRESETS],
       squareConfigured,
       tickets: [],
       todayKey,
@@ -1556,13 +1780,23 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     },
   });
 
+  const recentOrderCutoffKey = shiftDateKey(todayKey, -(PICKED_UP_BOARD_WINDOW_DAYS + 14));
+  const recentOrderCutoffIso = `${recentOrderCutoffKey}T00:00:00.000Z`;
+
+  const ordersSelectModern =
+    "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+
+  const ordersSelectLegacy =
+    "id, customer_id, inquiry_id, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+
   const [
     inquiriesRes,
-    ordersRes,
+    initialOrdersRes,
     customersRes,
     calendarRes,
     testimonialsRes,
     settingsRes,
+    productPricesRes,
   ] = await Promise.all([
     supabase
       .from("inquiries")
@@ -1571,27 +1805,24 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
       )
       .in("status", ["new", "reviewing", "quoted", "approved"])
       .is("archived_at", null)
-      .order("event_date", { ascending: true })
-      .limit(250),
+      .order("event_date", { ascending: true }),
     supabase
       .from("orders")
-      .select(
-        "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
-      )
+      .select(ordersSelectModern)
       .neq("status", "cancelled")
-      .order("event_date", { ascending: true })
-      .limit(300),
+      .or(
+        `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey},and(rental_item.not.is.null,rental_returned.eq.false)`,
+      )
+      .order("event_date", { ascending: true }),
     supabase
       .from("customers")
       .select(
         "id, full_name, email, phone, notes, orders(id, status, total_amount, order_items(flavor_notes, product_label))",
-      )
-      .limit(400),
+      ),
     supabase
       .from("calendar_entries")
       .select("id, entry_type, title, starts_at, order_id, inquiry_id, notes")
-      .gte("starts_at", `${shiftDateKey(todayKey, -90)}T00:00:00.000Z`)
-      .limit(400),
+      .gte("starts_at", `${shiftDateKey(todayKey, -90)}T00:00:00.000Z`),
     supabase
       .from("testimonials")
       .select("id, customer_id, attribution_name"),
@@ -1602,12 +1833,71 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         "gbp.synced-reviews",
         "studio.google-review-url",
         MANUAL_REVIEWED_CLIENTS_KEY,
+        UNMATCHED_SQUARE_INVOICES_KEY,
       ]),
+    supabase
+      .from("product_prices")
+      .select(
+        "id, label, minimum_amount, maximum_amount, unit_label, notes, is_active, products(name, product_type, display_order, is_active)",
+      )
+      .eq("is_active", true),
   ]);
+
+  let migrationPending = false;
+  let ordersData: unknown[] = (initialOrdersRes.data ?? []) as unknown[];
+  const loadErrors: string[] = [];
+
+  if (initialOrdersRes.error) {
+    if (isMissingSchemaColumnError(initialOrdersRes.error)) {
+      migrationPending = true;
+      const fallbackOrdersRes = await supabase
+        .from("orders")
+        .select(ordersSelectLegacy)
+        .neq("status", "cancelled")
+        .or(
+          `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey}`,
+        )
+        .order("event_date", { ascending: true });
+      if (fallbackOrdersRes.error) {
+        loadErrors.push(`Orders query failed: ${fallbackOrdersRes.error.message}`);
+      } else {
+        ordersData = (fallbackOrdersRes.data ?? []) as unknown[];
+      }
+    } else {
+      loadErrors.push(`Orders query failed: ${initialOrdersRes.error.message}`);
+    }
+  }
+
+  if (inquiriesRes.error) {
+    loadErrors.push(`Inquiries query failed: ${inquiriesRes.error.message}`);
+  }
+  if (customersRes.error) {
+    loadErrors.push(`Customers query failed: ${customersRes.error.message}`);
+  }
+  if (calendarRes.error) {
+    loadErrors.push(`Calendar query failed: ${calendarRes.error.message}`);
+  }
+  if (testimonialsRes.error) {
+    loadErrors.push(`Testimonials query failed: ${testimonialsRes.error.message}`);
+  }
+  if (settingsRes.error) {
+    loadErrors.push(`Settings query failed: ${settingsRes.error.message}`);
+  }
+  if (productPricesRes.error) {
+    loadErrors.push(`Pricing presets query failed: ${productPricesRes.error.message}`);
+  }
+
+  const loadError =
+    migrationPending && loadErrors.length === 0
+      ? "Database migration pending: apply the latest Supabase migrations before using order kinds, tasting credits, or rental tracking."
+      : loadErrors.length > 0
+        ? loadErrors.join(" · ")
+        : null;
 
   const reviewedCustomerIds = new Set<string>();
   const reviewedNamesLower = new Set<string>();
   const reviewedOrderIds = new Set<string>();
+  const unmatchedSquareInvoices: UnmatchedSquareInvoice[] = [];
 
   for (const row of (testimonialsRes.data ?? []) as Array<
     Pick<TestimonialRow, "attribution_name" | "customer_id" | "id">
@@ -1690,6 +1980,39 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         }
       }
     }
+
+    if (setting.setting_key === UNMATCHED_SQUARE_INVOICES_KEY && isJsonRecord(setting.value_json)) {
+      const rawInvoices = Array.isArray(setting.value_json.invoices)
+        ? setting.value_json.invoices
+        : [];
+      for (const item of rawInvoices) {
+        if (!isRecord(item)) {
+          continue;
+        }
+        const invoiceId = readTrimmedString(item.invoiceId);
+        const invoiceNumber = readTrimmedString(item.invoiceNumber);
+        if (!invoiceId || !invoiceNumber) {
+          continue;
+        }
+        unmatchedSquareInvoices.push({
+          amountDollars: typeof item.amountDollars === "number" ? item.amountDollars : 0,
+          completedDollars: typeof item.completedDollars === "number" ? item.completedDollars : 0,
+          createdAt: readTrimmedString(item.createdAt),
+          customerEmail: readTrimmedString(item.customerEmail),
+          customerName: readTrimmedString(item.customerName) ?? "Square Customer",
+          customerPhone: readTrimmedString(item.customerPhone),
+          eventDate: readTrimmedString(item.eventDate),
+          invoiceId,
+          invoiceNumber,
+          publicUrl: readTrimmedString(item.publicUrl),
+          squareOrderId: readTrimmedString(item.squareOrderId),
+          status: readTrimmedString(item.status) ?? "UNPAID",
+          suggestedOrderId: readTrimmedString(item.suggestedOrderId),
+          suggestedOrderSummary: readTrimmedString(item.suggestedOrderSummary),
+          title: readTrimmedString(item.title) ?? `Square Invoice #${invoiceNumber}`,
+        });
+      }
+    }
   }
 
   const tickets = buildStudioBoardTickets({
@@ -1697,7 +2020,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     customerHistories: (customersRes.data ?? []) as unknown as StudioBoardCustomerHistoryRow[],
     googleReviewUrl,
     inquiries: (inquiriesRes.data ?? []) as unknown as StudioBoardInquirySource[],
-    orders: (ordersRes.data ?? []) as unknown as StudioBoardOrderSource[],
+    orders: ordersData as unknown as StudioBoardOrderSource[],
     reviewedCustomerIds,
     reviewedNamesLower,
     reviewedOrderIds,
@@ -1715,13 +2038,20 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
   }
 
   const weekendTally = buildWeekendBakeSheetTally(tickets, todayKey);
+  const recipePresets = mapProductPricesToPresets(
+    (productPricesRes.data ?? []) as unknown as ProductPricePresetSource[],
+  );
 
   return {
     countsByStage,
     googleReviewUrl,
+    loadError,
+    migrationPending,
+    recipePresets,
     squareConfigured,
     tickets,
     todayKey,
+    unmatchedSquareInvoices,
     weekendTally,
   };
 }

@@ -3,20 +3,35 @@
 import { revalidatePath } from "next/cache";
 
 import { requireAdmin } from "@/lib/auth";
+import { buildOrderCalendarTimestamps } from "@/lib/business-time";
+import {
+  deleteOrderGoogleCalendarEvent,
+  isGoogleCalendarConfigured,
+  pushOrderToGoogleCalendar,
+} from "@/lib/admin/google-calendar-sync";
 import {
   applyManualReviewedToggle,
   MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
   parseManualReviewedClients,
   toManualReviewedSettingJson,
 } from "@/lib/admin/manual-reviews";
+import {
+  applyRefundToOrderNet,
+  calculateOrderPaymentSnapshot,
+  resolveOrderTotalsFromGrandTotal,
+} from "@/lib/admin/order-payments";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
+  cancelSquareInvoice,
   isSquareConfigured,
   pushOrderDraftToSquare,
   syncRecentSquareInvoices,
+  UNMATCHED_SQUARE_INVOICES_SETTING_KEY,
+  type UnmatchedSquareInvoice,
 } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
+  getLockBakingBlockers,
   type StudioBoardStage,
 } from "@/lib/admin/studio-board";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -24,6 +39,8 @@ import type { Enums, Json, TablesInsert, TablesUpdate } from "@/types/supabase.g
 
 export type StudioActionResponse = {
   copySummary?: string;
+  duplicateMatchOrderId?: string | null;
+  duplicateMatchSummary?: string | null;
   invoiceNumber?: string | null;
   invoiceUrl?: string | null;
   message: string;
@@ -63,6 +80,24 @@ function normalizePhoneDigits(value: string | null | undefined): string {
   return value ? value.replace(/\D/g, "") : "";
 }
 
+function assertSupabaseOk(
+  error: { code?: string | null; message: string } | null | undefined,
+  actionLabel: string,
+): void {
+  if (error) {
+    if (
+      error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /column .* does not exist|schema cache|could not find the .* column/i.test(error.message)
+    ) {
+      throw new Error(
+        `Database migration pending — apply the latest Supabase migrations before running "${actionLabel}".`,
+      );
+    }
+    throw new Error(`${actionLabel}: ${error.message}`);
+  }
+}
+
 async function ensureOrderCalendarRow(
   supabase: ReturnType<typeof createAdminClient>,
   params: {
@@ -77,15 +112,22 @@ async function ensureOrderCalendarRow(
     venueAddress: string | null;
     venueName: string | null;
   },
-) {
-  const { data: existing } = await supabase
+): Promise<{ syncedToGoogle: boolean; warning: string | null }> {
+  const { data: existing, error: lookupError } = await supabase
     .from("calendar_entries")
     .select("id")
     .eq("order_id", params.orderId)
     .limit(1)
     .maybeSingle();
 
-  const startsAt = `${params.eventDate.slice(0, 10)}T17:00:00.000Z`;
+  if (lookupError) {
+    throw new Error(`Unable to check calendar entry: ${lookupError.message}`);
+  }
+
+  const { allDay, endsAtIso, startsAtIso } = buildOrderCalendarTimestamps(
+    params.eventDate,
+    params.fulfillmentWindow,
+  );
   const locationText =
     params.fulfillmentMethod === "delivery"
       ? params.venueName ?? params.venueAddress ?? "Northern Utah delivery"
@@ -93,33 +135,55 @@ async function ensureOrderCalendarRow(
   const title = `${params.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${params.customerName} · ${params.eventType}`;
 
   if (existing?.id) {
-    await supabase
+    const { error: updateError } = await supabase
       .from("calendar_entries")
       .update({
-        all_day: !params.fulfillmentWindow,
+        all_day: allDay,
+        ends_at: endsAtIso,
         entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
         location_text: locationText,
-        starts_at: startsAt,
+        starts_at: startsAtIso,
         title,
       })
       .eq("id", existing.id);
-    return;
+
+    if (updateError) {
+      throw new Error(`Unable to update calendar entry: ${updateError.message}`);
+    }
+  } else {
+    const { error: insertError } = await supabase.from("calendar_entries").insert({
+      all_day: allDay,
+      customer_id: params.customerId,
+      ends_at: endsAtIso,
+      entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+      inquiry_id: params.inquiryId,
+      is_private: false,
+      location_text: locationText,
+      notes: params.fulfillmentWindow
+        ? `Window: ${params.fulfillmentWindow}`
+        : "Scheduled from Studio Board",
+      order_id: params.orderId,
+      starts_at: startsAtIso,
+      title,
+    });
+
+    if (insertError) {
+      throw new Error(`Unable to create calendar entry: ${insertError.message}`);
+    }
   }
 
-  await supabase.from("calendar_entries").insert({
-    all_day: !params.fulfillmentWindow,
-    customer_id: params.customerId,
-    entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
-    inquiry_id: params.inquiryId,
-    is_private: false,
-    location_text: locationText,
-    notes: params.fulfillmentWindow
-      ? `Window: ${params.fulfillmentWindow}`
-      : "Scheduled from Studio Board",
-    order_id: params.orderId,
-    starts_at: startsAt,
-    title,
-  });
+  if (isGoogleCalendarConfigured()) {
+    const pushResult = await pushOrderToGoogleCalendar(params.orderId);
+    if (pushResult.ok) {
+      return { syncedToGoogle: true, warning: null };
+    }
+    return {
+      syncedToGoogle: false,
+      warning: `Saved on Studio Calendar, but Google Calendar sync failed: ${pushResult.message}`,
+    };
+  }
+
+  return { syncedToGoogle: false, warning: null };
 }
 
 async function autoBridgeInquiryToOrder(params: {
@@ -165,8 +229,10 @@ async function autoBridgeInquiryToOrder(params: {
       .order("sort_order", { ascending: true }),
     supabase
       .from("orders")
-      .select("id, customer_id, total_amount, deposit_due_amount, status, confirmed_at, quoted_at")
+      .select("id, customer_id, total_amount, deposit_due_amount, status, confirmed_at, quoted_at, order_kind")
       .eq("inquiry_id", inquiryId)
+      .eq("order_kind", "main")
+      .neq("status", "cancelled")
       .maybeSingle(),
     supabase
       .from("inquiry_quotes")
@@ -186,6 +252,7 @@ async function autoBridgeInquiryToOrder(params: {
     throw new Error("Inquiry could not be loaded for Studio order conversion.");
   }
 
+  // Never fall back to inquiry.estimated_max / estimated_min — require a real finalized quote or explicit price.
   const resolvedTotal =
     params.explicitTotalAmount !== undefined &&
     params.explicitTotalAmount !== null &&
@@ -193,7 +260,23 @@ async function autoBridgeInquiryToOrder(params: {
       ? roundMoney(params.explicitTotalAmount)
       : currentQuote && currentQuote.final_price > 0
         ? roundMoney(currentQuote.final_price)
-        : roundMoney(inquiry.estimated_max ?? inquiry.estimated_min ?? 0);
+        : existingOrder && existingOrder.total_amount > 0
+          ? roundMoney(existingOrder.total_amount)
+          : 0;
+
+  if (targetStatus === "confirmed") {
+    const blockers = getLockBakingBlockers({
+      finalizedPrice: resolvedTotal,
+      fulfillmentMethod: inquiry.fulfillment_method,
+      timeWindow: inquiry.delivery_window,
+      venueAddress: inquiry.venue_address,
+    });
+    if (blockers.length > 0) {
+      throw new Error(`Cannot lock Baking yet: ${blockers.join(", ")}.`);
+    }
+  } else if (resolvedTotal <= 0) {
+    throw new Error("Quote needed before creating an order from this inquiry.");
+  }
 
   const resolvedDeposit =
     params.explicitDepositAmount !== undefined &&
@@ -230,7 +313,11 @@ async function autoBridgeInquiryToOrder(params: {
     };
 
     if (Object.keys(patch).length > 0) {
-      await supabase.from("orders").update(patch).eq("id", existingOrder.id);
+      const { error: patchError } = await supabase
+        .from("orders")
+        .update(patch)
+        .eq("id", existingOrder.id);
+      assertSupabaseOk(patchError, "Could not update existing order");
     }
 
     if (targetStatus === "confirmed") {
@@ -322,13 +409,14 @@ async function autoBridgeInquiryToOrder(params: {
     }
     customerId = createdCustomer.id;
   } else {
-    await supabase
+    const { error: touchCustomerErr } = await supabase
       .from("customers")
       .update({
         last_inquiry_at: inquiry.submitted_at,
         last_order_at: nowIso,
       })
       .eq("id", customerId);
+    assertSupabaseOk(touchCustomerErr, "Could not update customer timestamps");
   }
 
   const metadataBase: Json = currentQuote
@@ -353,6 +441,7 @@ async function autoBridgeInquiryToOrder(params: {
     internal_summary:
       inquiry.internal_summary ?? currentQuote?.customer_scope ?? inquiry.additional_notes,
     metadata: metadataBase,
+    order_kind: "main",
     payment_status: "unpaid",
     quoted_at: nowIso,
     status: targetStatus,
@@ -402,9 +491,10 @@ async function autoBridgeInquiryToOrder(params: {
       unit_price: share && item.quantity === 1 ? share : null,
       wedding_servings: item.wedding_servings,
     }));
-    await supabase.from("order_items").insert(itemInserts);
+    const { error: itemsErr } = await supabase.from("order_items").insert(itemInserts);
+    assertSupabaseOk(itemsErr, "Could not copy inquiry items to order");
   } else {
-    await supabase.from("order_items").insert({
+    const { error: fallbackItemErr } = await supabase.from("order_items").insert({
       line_total: resolvedTotal,
       order_id: newOrder.id,
       product_label: inquiry.internal_summary || `Custom ${inquiry.event_type} Cake`,
@@ -413,20 +503,22 @@ async function autoBridgeInquiryToOrder(params: {
       sort_order: 1,
       unit_price: resolvedTotal,
     });
+    assertSupabaseOk(fallbackItemErr, "Could not create default order item");
   }
 
   const pinnedInquiryNote = (inquiryNotes ?? []).find((n) => n.is_pinned) ?? (inquiryNotes ?? [])[0];
   if (pinnedInquiryNote?.note_body) {
-    await supabase.from("order_notes").insert({
+    const { error: noteErr } = await supabase.from("order_notes").insert({
       author_profile_id: params.adminProfileId,
       is_pinned: true,
       note_body: pinnedInquiryNote.note_body,
       note_type: "internal",
       order_id: newOrder.id,
     });
+    assertSupabaseOk(noteErr, "Could not copy pinned inquiry note");
   }
 
-  await supabase
+  const { error: inqStatusErr } = await supabase
     .from("inquiries")
     .update({
       customer_id: customerId,
@@ -434,6 +526,7 @@ async function autoBridgeInquiryToOrder(params: {
       status: "approved",
     })
     .eq("id", inquiry.id);
+  assertSupabaseOk(inqStatusErr, "Could not mark inquiry approved");
 
   if (targetStatus === "confirmed") {
     await ensureOrderCalendarRow(supabase, {
@@ -473,6 +566,7 @@ export async function saveStudioTicketEditsAction(input: {
   clientId: string | null;
   clientName: string;
   clientPhone: string;
+  contactUpdateScope?: "order_only" | "customer_everywhere";
   designNotes: string;
   eventDate: string;
   eventType: string;
@@ -485,6 +579,10 @@ export async function saveStudioTicketEditsAction(input: {
   orderId: string | null;
   pinnedNoteId: string | null;
   primaryItemId: string | null;
+  rentalDepositAmount?: number | null;
+  rentalItem?: string | null;
+  rentalReturnBy?: string | null;
+  rentalReturned?: boolean;
   timeWindow: string;
   venueAddress: string;
   venueName: string;
@@ -517,21 +615,50 @@ export async function saveStudioTicketEditsAction(input: {
 
   try {
     if (input.kind === "order" && input.orderId) {
-      const { data: currentOrder } = await supabase
+      const { data: currentOrder, error: orderLoadError } = await supabase
         .from("orders")
-        .select("id, customer_id, inquiry_id, metadata, status")
+        .select("id, customer_id, inquiry_id, order_kind, metadata, status")
         .eq("id", input.orderId)
         .maybeSingle();
 
+      assertSupabaseOk(orderLoadError, "Could not load order");
       if (!currentOrder) {
         return { message: "Order could not be found.", ok: false };
       }
 
-      const nextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
+      const contactScope = input.contactUpdateScope ?? "customer_everywhere";
+      const baseNextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
         designNotes,
       });
+      const metaObj =
+        baseNextMeta && typeof baseNextMeta === "object" && !Array.isArray(baseNextMeta)
+          ? ({ ...baseNextMeta } as Record<string, Json>)
+          : {};
 
-      await supabase
+      if (contactScope === "order_only") {
+        metaObj.contactOverride = {
+          email: clientEmail ?? "",
+          name: clientName,
+          phone: clientPhone ?? "",
+        };
+      } else {
+        delete metaObj.contactOverride;
+      }
+
+      const rentalItem = normalizeText(input.rentalItem);
+      const rentalDepositAmount =
+        typeof input.rentalDepositAmount === "number" &&
+        Number.isFinite(input.rentalDepositAmount) &&
+        input.rentalDepositAmount >= 0
+          ? roundMoney(input.rentalDepositAmount)
+          : 0;
+      const rawRentalReturnBy = normalizeText(input.rentalReturnBy);
+      const rentalReturnBy =
+        rawRentalReturnBy && /^\d{4}-\d{2}-\d{2}$/.test(rawRentalReturnBy)
+          ? rawRentalReturnBy
+          : null;
+
+      const { error: orderUpdateError } = await supabase
         .from("orders")
         .update({
           delivery_address: fulfillmentMethod === "delivery" ? venueAddress : null,
@@ -540,24 +667,37 @@ export async function saveStudioTicketEditsAction(input: {
           fulfillment_method: fulfillmentMethod,
           fulfillment_window: timeWindow,
           internal_summary: itemLabel,
-          metadata: nextMeta,
+          metadata: metaObj,
           production_notes: kitchenNotes,
+          ...(input.rentalItem !== undefined
+            ? {
+                rental_deposit_amount: rentalDepositAmount,
+                rental_item: rentalItem,
+                rental_return_by: rentalReturnBy,
+                rental_returned: Boolean(input.rentalReturned),
+              }
+            : {}),
           venue_address: venueAddress,
           venue_name: venueName,
         })
         .eq("id", currentOrder.id);
+      assertSupabaseOk(orderUpdateError, "Could not save order details");
 
-      await supabase
-        .from("customers")
-        .update({
-          ...(clientEmail ? { email: clientEmail } : {}),
-          full_name: clientName,
-          phone: clientPhone,
-        })
-        .eq("id", currentOrder.customer_id);
+      if (contactScope === "customer_everywhere") {
+        const { error: customerUpdateError } = await supabase
+          .from("customers")
+          .update({
+            ...(clientEmail ? { email: clientEmail } : {}),
+            full_name: clientName,
+            phone: clientPhone,
+          })
+          .eq("id", currentOrder.customer_id);
+        assertSupabaseOk(customerUpdateError, "Could not update client contact info");
+      }
 
+      let linkedInquiryItemId: string | null = null;
       if (input.primaryItemId) {
-        await supabase
+        const { data: updatedItem, error: itemUpdateError } = await supabase
           .from("order_items")
           .update({
             design_notes: designNotes,
@@ -566,23 +706,65 @@ export async function saveStudioTicketEditsAction(input: {
             ...(itemLabel ? { product_label: itemLabel } : {}),
           })
           .eq("id", input.primaryItemId)
-          .eq("order_id", currentOrder.id);
+          .eq("order_id", currentOrder.id)
+          .select("inquiry_item_id")
+          .maybeSingle();
+        assertSupabaseOk(itemUpdateError, "Could not save order item details");
+        linkedInquiryItemId = updatedItem?.inquiry_item_id ?? null;
+      }
+
+      // Keep linked inquiry in sync when editing a main order's event/address/window/items
+      if (currentOrder.inquiry_id && (currentOrder.order_kind ?? "main") === "main") {
+        const { error: inqSyncErr } = await supabase
+          .from("inquiries")
+          .update({
+            ...(contactScope === "customer_everywhere"
+              ? {
+                  ...(clientEmail ? { customer_email: clientEmail } : {}),
+                  customer_name: clientName,
+                  ...(clientPhone ? { customer_phone: clientPhone } : {}),
+                }
+              : {}),
+            delivery_window: timeWindow,
+            event_date: eventDate,
+            event_type: eventType,
+            fulfillment_method: fulfillmentMethod,
+            internal_summary: itemLabel,
+            venue_address: venueAddress,
+            venue_name: venueName,
+          })
+          .eq("id", currentOrder.inquiry_id);
+        assertSupabaseOk(inqSyncErr, "Order saved, but linked inquiry could not sync");
+
+        if (linkedInquiryItemId) {
+          const { error: inqItemSyncErr } = await supabase
+            .from("inquiry_items")
+            .update({
+              design_notes: designNotes,
+              flavor_notes: flavorSummary,
+              ...(itemLabel ? { product_label: itemLabel } : {}),
+            })
+            .eq("id", linkedInquiryItemId);
+          assertSupabaseOk(inqItemSyncErr, "Order item saved, but linked inquiry item could not sync");
+        }
       }
 
       if (kitchenNotes) {
         if (input.pinnedNoteId) {
-          await supabase
+          const { error: noteUpdateError } = await supabase
             .from("order_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
             .eq("id", input.pinnedNoteId);
+          assertSupabaseOk(noteUpdateError, "Could not update kitchen note");
         } else {
-          await supabase.from("order_notes").insert({
+          const { error: noteInsertError } = await supabase.from("order_notes").insert({
             author_profile_id: admin.id,
             is_pinned: true,
             note_body: kitchenNotes,
             note_type: "internal",
             order_id: currentOrder.id,
           });
+          assertSupabaseOk(noteInsertError, "Could not save kitchen note");
         }
       }
 
@@ -610,7 +792,7 @@ export async function saveStudioTicketEditsAction(input: {
     }
 
     if (input.inquiryId) {
-      await supabase
+      const { error: inquiryUpdateError } = await supabase
         .from("inquiries")
         .update({
           ...(clientEmail ? { customer_email: clientEmail } : {}),
@@ -625,9 +807,10 @@ export async function saveStudioTicketEditsAction(input: {
           venue_name: venueName,
         })
         .eq("id", input.inquiryId);
+      assertSupabaseOk(inquiryUpdateError, "Could not save inquiry details");
 
       if (input.primaryItemId) {
-        await supabase
+        const { error: itemUpdateError } = await supabase
           .from("inquiry_items")
           .update({
             design_notes: designNotes,
@@ -636,22 +819,25 @@ export async function saveStudioTicketEditsAction(input: {
           })
           .eq("id", input.primaryItemId)
           .eq("inquiry_id", input.inquiryId);
+        assertSupabaseOk(itemUpdateError, "Could not save inquiry item details");
       }
 
       if (kitchenNotes) {
         if (input.pinnedNoteId) {
-          await supabase
+          const { error: noteUpdateError } = await supabase
             .from("inquiry_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
             .eq("id", input.pinnedNoteId);
+          assertSupabaseOk(noteUpdateError, "Could not update inquiry note");
         } else {
-          await supabase.from("inquiry_notes").insert({
+          const { error: noteInsertError } = await supabase.from("inquiry_notes").insert({
             author_profile_id: admin.id,
             inquiry_id: input.inquiryId,
             is_pinned: true,
             note_body: kitchenNotes,
             note_type: "internal",
           });
+          assertSupabaseOk(noteInsertError, "Could not save inquiry note");
         }
       }
 
@@ -729,46 +915,64 @@ export async function quickPriceAndPushSquareAction(input: {
         totalAmount: bridged.totalAmount,
       });
     } else if (targetOrderId) {
-      const { data: orderRow } = await supabase
+      const { data: orderRow, error: orderLoadError } = await supabase
         .from("orders")
         .select(
-          "id, status, quoted_at, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
+          "id, status, quoted_at, discount_amount, delivery_fee, tax_amount, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
         )
         .eq("id", targetOrderId)
         .maybeSingle();
 
+      assertSupabaseOk(orderLoadError, "Could not load order for pricing");
       if (!orderRow) {
         return { message: "Order could not be found.", ok: false };
       }
 
-      const paidSoFar = (orderRow.payments ?? [])
-        .filter((p) => p.status === "paid")
-        .reduce((sum, p) => sum + (p.payment_type === "refund" ? -p.amount : p.amount), 0);
+      // The Board price field holds the grand total (ticket.totalAmount):
+      // keep total = entered and derive subtotal = entered - delivery - tax + discount
+      // so saving an unchanged pre-filled price is a strict no-op and Square gets the grand total.
+      const resolvedTotals = resolveOrderTotalsFromGrandTotal({
+        deliveryFee: orderRow.delivery_fee,
+        discountAmount: orderRow.discount_amount,
+        grandTotal: totalAmount,
+        taxAmount: orderRow.tax_amount,
+      });
+      const effectiveDepositDue = Math.min(depositDueAmount, resolvedTotals.totalAmount);
 
-      await supabase
+      const paymentSnapshot = calculateOrderPaymentSnapshot(
+        {
+          deposit_due_amount: effectiveDepositDue,
+          total_amount: resolvedTotals.totalAmount,
+        },
+        orderRow.payments ?? [],
+      );
+
+      const { error: priceUpdateErr } = await supabase
         .from("orders")
         .update({
-          balance_due_amount: Math.max(roundMoney(totalAmount - paidSoFar), 0),
-          deposit_due_amount: depositDueAmount,
+          balance_due_amount: paymentSnapshot.balanceDue,
+          deposit_due_amount: effectiveDepositDue,
+          payment_status: paymentSnapshot.paymentStatus,
           ...(orderRow.status === "draft"
             ? { quoted_at: orderRow.quoted_at ?? new Date().toISOString(), status: "quoted" }
             : {}),
-          subtotal_amount: totalAmount,
-          total_amount: totalAmount,
+          subtotal_amount: resolvedTotals.subtotalAmount,
+          total_amount: resolvedTotals.totalAmount,
         })
         .eq("id", targetOrderId);
+      assertSupabaseOk(priceUpdateErr, "Could not save quote price");
 
       copySummary = buildCopyForSquareSummary({
         clientEmail: orderRow.customers?.email ?? "",
         clientName: orderRow.customers?.full_name ?? "Sweet Fork Client",
         clientPhone: orderRow.customers?.phone ?? "",
-        depositDueAmount,
+        depositDueAmount: effectiveDepositDue,
         eventDate: orderRow.event_date,
         eventType: orderRow.event_type,
         fulfillmentMethod: orderRow.fulfillment_method,
         itemSummary: orderRow.internal_summary ?? orderRow.event_type,
         timeWindow: orderRow.fulfillment_window ?? "",
-        totalAmount,
+        totalAmount: resolvedTotals.totalAmount,
       });
     } else {
       return { message: "Ticket identifier is missing.", ok: false };
@@ -820,7 +1024,15 @@ export async function quickPriceAndPushSquareAction(input: {
   }
 }
 
+export type StudioCloseReason =
+  | "customer_declined"
+  | "no_response"
+  | "melissa_declined"
+  | "scam_spam"
+  | "other";
+
 export async function advanceStudioTicketStageAction(input: {
+  forceCompleteWithBalance?: boolean;
   inquiryId: string | null;
   kind: "inquiry" | "order";
   orderId: string | null;
@@ -833,28 +1045,31 @@ export async function advanceStudioTicketStageAction(input: {
   try {
     if (input.kind === "inquiry" && input.inquiryId) {
       if (input.targetStage === "inquiries") {
-        await supabase
+        const { error: moveErr } = await supabase
           .from("inquiries")
           .update({ status: "reviewing" })
           .eq("id", input.inquiryId);
+        assertSupabaseOk(moveErr, "Could not move inquiry");
         revalidateStudioPaths(null, input.inquiryId);
         return { message: "Moved to Inquiries.", ok: true };
       }
 
       if (input.targetStage === "quoted") {
-        const { data: current } = await supabase
+        const { data: current, error: currentErr } = await supabase
           .from("inquiries")
           .select("reviewed_at")
           .eq("id", input.inquiryId)
           .maybeSingle();
+        assertSupabaseOk(currentErr, "Could not load inquiry");
 
-        await supabase
+        const { error: quoteErr } = await supabase
           .from("inquiries")
           .update({
             reviewed_at: current?.reviewed_at ?? nowIso,
             status: "quoted",
           })
           .eq("id", input.inquiryId);
+        assertSupabaseOk(quoteErr, "Could not mark inquiry quoted");
 
         revalidateStudioPaths(null, input.inquiryId);
         return { message: "Marked Quoted.", ok: true };
@@ -869,7 +1084,44 @@ export async function advanceStudioTicketStageAction(input: {
         });
 
         if (input.targetStage === "picked-up") {
-          await supabase
+          const [{ data: bridgedPayments, error: payErr }, { data: creditRows, error: credErr }] =
+            await Promise.all([
+              supabase
+                .from("payments")
+                .select("amount, payment_type, status")
+                .eq("order_id", bridged.orderId),
+              supabase
+                .from("orders")
+                .select("credit_amount")
+                .eq("credit_toward_order_id", bridged.orderId)
+                .neq("status", "cancelled"),
+            ]);
+          assertSupabaseOk(payErr, "Could not verify payment balance");
+          assertSupabaseOk(credErr, "Could not verify applied credits");
+
+          const appliedCredits = (creditRows ?? []).reduce(
+            (sum, row) => sum + Math.max(0, Number(row.credit_amount ?? 0)),
+            0,
+          );
+          const paymentSnapshot = calculateOrderPaymentSnapshot(
+            {
+              applied_credits: appliedCredits,
+              deposit_due_amount: bridged.depositDueAmount,
+              total_amount: bridged.totalAmount,
+            },
+            bridgedPayments ?? [],
+          );
+
+          if (paymentSnapshot.balanceDue > 0.01 && !input.forceCompleteWithBalance) {
+            revalidateStudioPaths(bridged.orderId, input.inquiryId);
+            return {
+              message: `Balance of $${paymentSnapshot.balanceDue} is still owed. Record the final payment or confirm completion.`,
+              ok: false,
+              orderId: bridged.orderId,
+            };
+          }
+
+          const { error: completeErr } = await supabase
             .from("orders")
             .update({
               completed_at: nowIso,
@@ -877,6 +1129,7 @@ export async function advanceStudioTicketStageAction(input: {
               status: "completed",
             })
             .eq("id", bridged.orderId);
+          assertSupabaseOk(completeErr, "Could not mark order completed");
         }
 
         revalidateStudioPaths(bridged.orderId, input.inquiryId);
@@ -884,7 +1137,9 @@ export async function advanceStudioTicketStageAction(input: {
           message:
             input.targetStage === "baking"
               ? "Auto-bridged to Baking order & added to Calendar."
-              : "Marked Picked Up.",
+              : bridged.fulfillmentMethod === "delivery"
+                ? "Marked Delivered — ready for Google Review thank-you!"
+                : "Marked Picked Up — ready for Google Review thank-you!",
           ok: true,
           orderId: bridged.orderId,
         };
@@ -892,40 +1147,56 @@ export async function advanceStudioTicketStageAction(input: {
     }
 
     if (input.orderId) {
-      const { data: order } = await supabase
+      const { data: order, error: loadOrderErr } = await supabase
         .from("orders")
         .select(
-          "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
+          "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
         )
         .eq("id", input.orderId)
         .maybeSingle();
 
+      assertSupabaseOk(loadOrderErr, "Could not load order");
       if (!order) {
         return { message: "Order could not be found.", ok: false };
       }
 
       if (input.targetStage === "quoted" || input.targetStage === "inquiries") {
-        await supabase
+        const { error: quoteOrderErr } = await supabase
           .from("orders")
           .update({
             quoted_at: order.quoted_at ?? nowIso,
             status: "quoted",
           })
           .eq("id", order.id);
+        assertSupabaseOk(quoteOrderErr, "Could not move order to Quoted");
         revalidateStudioPaths(order.id, order.inquiry_id);
         return { message: "Moved to Quoted.", ok: true, orderId: order.id };
       }
 
       if (input.targetStage === "baking") {
-        await supabase
+        const blockers = getLockBakingBlockers({
+          finalizedPrice: order.total_amount,
+          fulfillmentMethod: order.fulfillment_method,
+          timeWindow: order.fulfillment_window,
+          venueAddress: order.delivery_address ?? order.venue_address,
+        });
+        if (blockers.length > 0) {
+          return {
+            message: `Cannot lock Baking yet: ${blockers.join(", ")}.`,
+            ok: false,
+            orderId: order.id,
+          };
+        }
+        const { error: confirmOrderErr } = await supabase
           .from("orders")
           .update({
             confirmed_at: order.confirmed_at ?? nowIso,
             status: "confirmed",
           })
           .eq("id", order.id);
+        assertSupabaseOk(confirmOrderErr, "Could not lock order onto Baking");
 
-        await ensureOrderCalendarRow(supabase, {
+        const calendarOutcome = await ensureOrderCalendarRow(supabase, {
           customerId: order.customer_id,
           customerName: order.customers?.full_name ?? "Sweet Fork Client",
           eventDate: order.event_date,
@@ -940,14 +1211,55 @@ export async function advanceStudioTicketStageAction(input: {
 
         revalidateStudioPaths(order.id, order.inquiry_id);
         return {
-          message: "Locked onto Baking & scheduled on Calendar.",
+          message: calendarOutcome.warning
+            ? `Locked onto Baking. ${calendarOutcome.warning}`
+            : calendarOutcome.syncedToGoogle
+              ? "Locked onto Baking & pushed to Google Calendar / Skylight."
+              : "Locked onto Baking & scheduled on Studio Calendar.",
           ok: true,
           orderId: order.id,
         };
       }
 
       if (input.targetStage === "picked-up") {
-        await supabase
+        const [{ data: orderPayments, error: payLoadErr }, { data: creditRows, error: credErr }] =
+          await Promise.all([
+            supabase
+              .from("payments")
+              .select("amount, payment_type, status")
+              .eq("order_id", order.id),
+            supabase
+              .from("orders")
+              .select("credit_amount")
+              .eq("credit_toward_order_id", order.id)
+              .neq("status", "cancelled"),
+          ]);
+        assertSupabaseOk(payLoadErr, "Could not verify payment balance");
+        assertSupabaseOk(credErr, "Could not verify applied credits");
+
+        const appliedCredits = (creditRows ?? []).reduce(
+          (sum, row) => sum + Math.max(0, Number(row.credit_amount ?? 0)),
+          0,
+        );
+        const paymentSnapshot = calculateOrderPaymentSnapshot(
+          {
+            applied_credits: appliedCredits,
+            deposit_due_amount: 0,
+            total_amount: order.total_amount,
+          },
+          orderPayments ?? [],
+        );
+        const remainingBalance = paymentSnapshot.balanceDue;
+
+        if (remainingBalance > 0.01 && !input.forceCompleteWithBalance) {
+          return {
+            message: `Balance of $${remainingBalance} is still owed. Record the final payment or confirm completion.`,
+            ok: false,
+            orderId: order.id,
+          };
+        }
+
+        const { error: completeOrderErr } = await supabase
           .from("orders")
           .update({
             completed_at: order.completed_at ?? nowIso,
@@ -955,10 +1267,14 @@ export async function advanceStudioTicketStageAction(input: {
             status: "completed",
           })
           .eq("id", order.id);
+        assertSupabaseOk(completeOrderErr, "Could not mark order fulfilled");
 
         revalidateStudioPaths(order.id, order.inquiry_id);
         return {
-          message: "Marked Picked Up — ready for Google Review thank-you!",
+          message:
+            order.fulfillment_method === "delivery"
+              ? "Marked Delivered — ready for Google Review thank-you!"
+              : "Marked Picked Up — ready for Google Review thank-you!",
           ok: true,
           orderId: order.id,
         };
@@ -990,28 +1306,52 @@ export async function syncStudioSquareAction(): Promise<StudioActionResponse> {
 }
 
 export async function closeStudioTicketAction(input: {
+  cancelSquareInvoice?: boolean;
+  closeReason?: StudioCloseReason;
+  depositDisposition?: "keep" | "refund";
   inquiryId: string | null;
   kind: "inquiry" | "order";
   orderId: string | null;
-  reason?: "no_response" | "declined" | "cancelled";
 }): Promise<StudioActionResponse> {
   await requireAdmin();
   const supabase = createAdminClient();
   const nowIso = new Date().toISOString();
+  const closeReason: StudioCloseReason = input.closeReason ?? "no_response";
+  const inquiryStatusForReason: Enums<"inquiry_status"> =
+    closeReason === "customer_declined" || closeReason === "melissa_declined"
+      ? "declined"
+      : "archived";
 
   try {
     if (input.kind === "inquiry" && input.inquiryId) {
+      const { data: currentInq, error: inqLoadErr } = await supabase
+        .from("inquiries")
+        .select("metadata")
+        .eq("id", input.inquiryId)
+        .maybeSingle();
+      assertSupabaseOk(inqLoadErr, "Could not load inquiry");
+
+      const baseMeta =
+        currentInq?.metadata &&
+        typeof currentInq.metadata === "object" &&
+        !Array.isArray(currentInq.metadata)
+          ? ({ ...currentInq.metadata } as Record<string, Json>)
+          : {};
+
       const { error } = await supabase
         .from("inquiries")
         .update({
           archived_at: nowIso,
-          status: "declined",
+          metadata: {
+            ...baseMeta,
+            closeReason,
+            closedAt: nowIso,
+          },
+          status: inquiryStatusForReason,
         })
         .eq("id", input.inquiryId);
 
-      if (error) {
-        return { message: "Could not close this inquiry right now.", ok: false };
-      }
+      assertSupabaseOk(error, "Could not close this inquiry");
 
       revalidateStudioPaths(null, input.inquiryId);
       return {
@@ -1023,51 +1363,132 @@ export async function closeStudioTicketAction(input: {
     if (input.orderId) {
       const { data: order, error: fetchError } = await supabase
         .from("orders")
-        .select("id, inquiry_id, metadata")
+        .select(
+          "id, customer_id, inquiry_id, discount_amount, total_amount, deposit_due_amount, metadata, payments(amount, payment_type, status)",
+        )
         .eq("id", input.orderId)
         .maybeSingle();
 
-      if (fetchError || !order) {
+      assertSupabaseOk(fetchError, "Could not load order");
+      if (!order) {
         return { message: "Order could not be found.", ok: false };
+      }
+
+      const orderMeta =
+        order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+          ? ({ ...order.metadata } as Record<string, Json>)
+          : {};
+
+      const notes: string[] = [];
+
+      // Handle paid deposit disposition (Refund vs Keep) using shared payment math
+      const paymentSnapshot = calculateOrderPaymentSnapshot(order, order.payments ?? []);
+      const netPaid = paymentSnapshot.totalPaid;
+
+      let nextPaymentStatus: Enums<"payment_status"> | undefined;
+      let netOrderPatch: { balance_due_amount?: number; discount_amount?: number; total_amount?: number } =
+        {};
+      if (netPaid > 0.01 && input.depositDisposition === "refund") {
+        const refundAmount = roundMoney(netPaid);
+        const { error: refundErr } = await supabase.from("payments").insert({
+          amount: -Math.abs(refundAmount),
+          currency_code: "USD",
+          customer_id: order.customer_id,
+          method: "other",
+          notes: `Refund recorded on cancellation (${closeReason.replace("_", " ")})`,
+          order_id: order.id,
+          paid_at: nowIso,
+          payment_type: "refund",
+          status: "paid",
+        });
+        assertSupabaseOk(refundErr, "Could not record refund payment");
+        const adjustedNet = applyRefundToOrderNet(order, refundAmount);
+        netOrderPatch = {
+          balance_due_amount: 0,
+          discount_amount: adjustedNet.discount_amount,
+          total_amount: adjustedNet.total_amount,
+        };
+        nextPaymentStatus = "refunded";
+        notes.push(`Recorded $${refundAmount} refund.`);
+      } else if (netPaid > 0.01 && input.depositDisposition === "keep") {
+        notes.push(`Kept $${roundMoney(netPaid)} deposit.`);
+      }
+
+      // Optionally cancel open Square invoice
+      const squareInvoiceId =
+        typeof orderMeta.squareInvoiceId === "string" && orderMeta.squareInvoiceId.trim()
+          ? orderMeta.squareInvoiceId.trim()
+          : null;
+
+      if (input.cancelSquareInvoice && squareInvoiceId && isSquareConfigured()) {
+        const sqCancel = await cancelSquareInvoice(squareInvoiceId);
+        if (sqCancel.ok) {
+          orderMeta.squareInvoiceStatus = "CANCELED";
+          notes.push("Canceled Square invoice.");
+        } else {
+          notes.push(`Square invoice not canceled: ${sqCancel.message}`);
+        }
+      } else if (squareInvoiceId) {
+        notes.push("Remember to cancel the Square invoice in Square if it was sent.");
       }
 
       const { error: cancelError } = await supabase
         .from("orders")
         .update({
           cancelled_at: nowIso,
+          ...netOrderPatch,
+          metadata: {
+            ...orderMeta,
+            closeReason,
+            closedAt: nowIso,
+            ...(input.depositDisposition ? { depositDisposition: input.depositDisposition } : {}),
+          },
+          ...(nextPaymentStatus ? { payment_status: nextPaymentStatus } : {}),
           status: "cancelled",
         })
         .eq("id", order.id);
 
-      if (cancelError) {
-        return { message: "Could not cancel this order right now.", ok: false };
-      }
+      assertSupabaseOk(cancelError, "Could not cancel this order");
 
       if (order.inquiry_id) {
-        await supabase
+        const { data: linkedInq } = await supabase
+          .from("inquiries")
+          .select("metadata")
+          .eq("id", order.inquiry_id)
+          .maybeSingle();
+        const linkedMeta =
+          linkedInq?.metadata &&
+          typeof linkedInq.metadata === "object" &&
+          !Array.isArray(linkedInq.metadata)
+            ? ({ ...linkedInq.metadata } as Record<string, Json>)
+            : {};
+
+        const { error: inqErr } = await supabase
           .from("inquiries")
           .update({
             archived_at: nowIso,
-            status: "declined",
+            metadata: {
+              ...linkedMeta,
+              closeReason,
+              closedAt: nowIso,
+            },
+            status: inquiryStatusForReason,
           })
           .eq("id", order.inquiry_id);
+        assertSupabaseOk(inqErr, "Order cancelled, but linked inquiry could not be archived");
       }
 
-      const orderMeta =
-        order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
-          ? (order.metadata as Record<string, Json>)
-          : null;
-      const hadSquareInvoice = Boolean(
-        orderMeta &&
-          (typeof orderMeta.squareInvoiceId === "string" ||
-            typeof orderMeta.squareInvoiceNumber === "string"),
-      );
+      // Remove Studio calendar row & Google Calendar / Skylight event
+      const gcalDel = await deleteOrderGoogleCalendarEvent(order.id);
+      if (gcalDel.deletedGoogleEvent) {
+        notes.push("Removed from Google Calendar & Skylight.");
+      } else if (gcalDel.warning) {
+        notes.push(`Calendar cleanup note: ${gcalDel.warning}`);
+      }
 
       revalidateStudioPaths(order.id, order.inquiry_id);
       return {
-        message: hadSquareInvoice
-          ? "Closed & removed from Board. If you already sent the Square invoice, cancel it in Square too."
-          : "Closed & removed from Board. History stays in Orders table.",
+        message: ["Closed & removed from Board.", ...notes].join(" "),
         ok: true,
         orderId: order.id,
       };
@@ -1196,6 +1617,491 @@ export async function toggleTicketReviewedAction(input: {
         error instanceof Error && error.message
           ? error.message
           : "Could not update review status.",
+      ok: false,
+    };
+  }
+}
+
+export async function createLinkedOrderFromInquiryAction(input: {
+  eventDate: string;
+  inquiryId: string;
+  label: string;
+  orderKind: Exclude<Enums<"order_kind">, "main">;
+  totalAmount: number;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  const totalAmount = roundMoney(input.totalAmount);
+  if (!input.inquiryId || !Number.isFinite(totalAmount) || totalAmount <= 0) {
+    return { message: "Enter a valid price greater than $0.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    const { data: inquiry, error: inqError } = await supabase
+      .from("inquiries")
+      .select(
+        "id, customer_id, customer_name, customer_email, customer_phone, instagram_handle, preferred_contact, how_did_you_hear, event_type, event_date, fulfillment_method, delivery_window, venue_name, venue_address, submitted_at",
+      )
+      .eq("id", input.inquiryId)
+      .maybeSingle();
+
+    if (inqError || !inquiry) {
+      return { message: "Inquiry could not be loaded.", ok: false };
+    }
+
+    let customerId = inquiry.customer_id;
+    if (!customerId && inquiry.customer_email.trim()) {
+      const { data: matched } = await supabase
+        .from("customers")
+        .select("id")
+        .ilike("email", inquiry.customer_email.trim())
+        .limit(1)
+        .maybeSingle();
+      customerId = matched?.id ?? null;
+    }
+
+    if (!customerId) {
+      const { data: created, error: custError } = await supabase
+        .from("customers")
+        .insert({
+          email: inquiry.customer_email,
+          full_name: inquiry.customer_name,
+          instagram_handle: inquiry.instagram_handle,
+          last_inquiry_at: inquiry.submitted_at,
+          last_order_at: nowIso,
+          lead_source: inquiry.how_did_you_hear,
+          phone: inquiry.customer_phone,
+          preferred_contact: inquiry.preferred_contact,
+        })
+        .select("id")
+        .single();
+
+      if (custError || !created) {
+        return { message: "Could not create client record for linked order.", ok: false };
+      }
+      customerId = created.id;
+
+      const { error: linkCustErr } = await supabase
+        .from("inquiries")
+        .update({ customer_id: customerId })
+        .eq("id", inquiry.id);
+      if (linkCustErr) {
+        return { message: `Could not link client to inquiry: ${linkCustErr.message}`, ok: false };
+      }
+    }
+
+    const kindLabel =
+      input.orderKind === "tasting"
+        ? "Tasting"
+        : input.orderKind === "rental"
+          ? "Rental"
+          : "Add-on";
+    const summaryLabel = normalizeText(input.label) ?? `${kindLabel} · ${inquiry.event_type}`;
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(input.eventDate.trim())
+      ? input.eventDate.trim()
+      : inquiry.event_date;
+
+    const { data: createdOrder, error: orderErr } = await supabase
+      .from("orders")
+      .insert({
+        balance_due_amount: totalAmount,
+        customer_id: customerId,
+        deposit_due_amount: totalAmount,
+        event_date: targetDate,
+        event_type: `${kindLabel} (${inquiry.event_type})`,
+        fulfillment_method: "pickup",
+        fulfillment_window: inquiry.delivery_window,
+        inquiry_id: inquiry.id,
+        internal_summary: summaryLabel,
+        metadata: {},
+        order_kind: input.orderKind,
+        payment_status: "unpaid",
+        quoted_at: nowIso,
+        status: "quoted",
+        subtotal_amount: totalAmount,
+        tax_amount: 0,
+        total_amount: totalAmount,
+      })
+      .select("id")
+      .single();
+
+    if (orderErr || !createdOrder) {
+      return {
+        message: `Could not create ${kindLabel.toLowerCase()} order: ${orderErr?.message ?? "unknown error"}`,
+        ok: false,
+      };
+    }
+
+    const { error: itemErr } = await supabase.from("order_items").insert({
+      line_total: totalAmount,
+      order_id: createdOrder.id,
+      product_label: summaryLabel,
+      product_type: "custom-cake",
+      quantity: 1,
+      sort_order: 1,
+      unit_price: totalAmount,
+    });
+    if (itemErr) {
+      return {
+        message: `Order created, but line item failed: ${itemErr.message}`,
+        ok: false,
+        orderId: createdOrder.id,
+      };
+    }
+
+    revalidateStudioPaths(createdOrder.id, inquiry.id);
+    return {
+      message: `Created $${totalAmount} ${kindLabel} order — your main inquiry stays open on the Board.`,
+      ok: true,
+      orderId: createdOrder.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not create linked order.",
+      ok: false,
+    };
+  }
+}
+
+export async function applyOrderCreditAction(input: {
+  creditAmount: number;
+  sourceOrderId: string;
+  targetOrderId: string | null;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  if (!input.sourceOrderId) {
+    return { message: "Source order is required.", ok: false };
+  }
+
+  const normalizedCredit = input.targetOrderId ? roundMoney(input.creditAmount) : 0;
+  if (input.targetOrderId && (!Number.isFinite(normalizedCredit) || normalizedCredit < 0)) {
+    return { message: "Enter a valid non-negative credit amount.", ok: false };
+  }
+  if (input.targetOrderId && input.targetOrderId === input.sourceOrderId) {
+    return { message: "An order cannot credit toward itself.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("orders")
+    .update({
+      credit_amount: normalizedCredit,
+      credit_toward_order_id: input.targetOrderId,
+    })
+    .eq("id", input.sourceOrderId);
+
+  if (error) {
+    return { message: `Could not save order credit: ${error.message}`, ok: false };
+  }
+
+  revalidateStudioPaths(input.sourceOrderId, null);
+  if (input.targetOrderId) {
+    revalidateStudioPaths(input.targetOrderId, null);
+  }
+
+  return {
+    message: input.targetOrderId
+      ? `Applied $${normalizedCredit} credit toward the selected main order.`
+      : "Cleared order credit link.",
+    ok: true,
+    orderId: input.sourceOrderId,
+  };
+}
+
+async function removeUnmatchedSquareInvoiceFromCache(
+  supabase: ReturnType<typeof createAdminClient>,
+  invoiceId: string,
+): Promise<void> {
+  const { data } = await supabase
+    .from("site_settings")
+    .select("value_json")
+    .eq("setting_key", UNMATCHED_SQUARE_INVOICES_SETTING_KEY)
+    .maybeSingle();
+
+  const raw =
+    data?.value_json && typeof data.value_json === "object" && !Array.isArray(data.value_json)
+      ? (data.value_json as Record<string, Json>)
+      : null;
+  const list = Array.isArray(raw?.invoices) ? raw.invoices : [];
+  const filtered = list.filter(
+    (entry) =>
+      !(
+        entry &&
+        typeof entry === "object" &&
+        !Array.isArray(entry) &&
+        (entry as Record<string, Json>).invoiceId === invoiceId
+      ),
+  );
+
+  await supabase.from("site_settings").upsert(
+    {
+      category_key: "integrations",
+      description: "Recent Square invoices not yet linked to a Studio order.",
+      is_public: false,
+      label: "Unmatched Square Invoices",
+      setting_key: UNMATCHED_SQUARE_INVOICES_SETTING_KEY,
+      value_json: {
+        invoices: filtered as Json,
+        lastSyncedAt: new Date().toISOString(),
+      },
+    },
+    { onConflict: "setting_key" },
+  );
+}
+
+export async function createOrderFromSquareInvoiceAction(
+  invoice: UnmatchedSquareInvoice,
+  options?: { forceCreateDuplicate?: boolean },
+): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    const totalAmount = roundMoney(Math.max(invoice.amountDollars, invoice.completedDollars));
+    const eventDate =
+      invoice.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(invoice.eventDate)
+        ? invoice.eventDate
+        : nowIso.slice(0, 10);
+
+    // Check for an existing order matching the same customer + event date or amount before creating a duplicate
+    if (!options?.forceCreateDuplicate) {
+      const { data: existingOrders, error: dupCheckErr } = await supabase
+        .from("orders")
+        .select("id, event_date, total_amount, status, customers(full_name, email)")
+        .neq("status", "cancelled")
+        .order("event_date", { ascending: false })
+        .limit(300);
+      assertSupabaseOk(dupCheckErr, "Could not check for matching orders");
+
+      const invEmail = (invoice.customerEmail ?? "").trim().toLowerCase();
+      const invName = (invoice.customerName ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, "")
+        .replace(/\s+/g, " ");
+      const invFirst = invName.split(" ")[0] ?? "";
+
+      const matchingOrder = (existingOrders ?? []).find((ord) => {
+        const cust = ord.customers;
+        const custEmail = (cust?.email ?? "").trim().toLowerCase();
+        const custName = (cust?.full_name ?? "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .replace(/\s+/g, " ");
+        const custFirst = custName.split(" ")[0] ?? "";
+
+        const customerMatches =
+          (invEmail && custEmail && invEmail === custEmail) ||
+          (invName && custName && invName === custName) ||
+          (invFirst.length >= 3 && invFirst === custFirst);
+
+        if (!customerMatches) {
+          return false;
+        }
+
+        const dateDiffDays =
+          invoice.eventDate && ord.event_date
+            ? Math.abs(
+                Math.round(
+                  (Date.parse(`${invoice.eventDate}T12:00:00Z`) -
+                    Date.parse(`${ord.event_date}T12:00:00Z`)) /
+                    (24 * 60 * 60 * 1000),
+                ),
+              )
+            : null;
+        const dateMatches = dateDiffDays !== null && dateDiffDays <= 7;
+        const amountMatches = totalAmount > 0 && Math.abs(ord.total_amount - totalAmount) <= 1.01;
+
+        return dateMatches || amountMatches;
+      });
+
+      if (matchingOrder) {
+        const matchSummary = `${matchingOrder.customers?.full_name ?? "Client"} · ${matchingOrder.event_date} · $${Math.round(matchingOrder.total_amount)}`;
+        return {
+          duplicateMatchOrderId: matchingOrder.id,
+          duplicateMatchSummary: matchSummary,
+          message: `Existing order found (${matchSummary}). Link to it instead, or confirm to create a separate order.`,
+          ok: false,
+        };
+      }
+    }
+
+    let customerId: string | null = null;
+    if (invoice.customerEmail) {
+      const { data: matched, error: custLookupErr } = await supabase
+        .from("customers")
+        .select("id")
+        .ilike("email", invoice.customerEmail.trim())
+        .limit(1)
+        .maybeSingle();
+      assertSupabaseOk(custLookupErr, "Could not look up customer");
+      customerId = matched?.id ?? null;
+    }
+
+    if (!customerId) {
+      const { data: createdCustomer, error: custErr } = await supabase
+        .from("customers")
+        .insert({
+          email: invoice.customerEmail,
+          full_name: invoice.customerName || "Square Customer",
+          last_order_at: nowIso,
+          lead_source: "square-invoice",
+          phone: invoice.customerPhone,
+          preferred_contact: invoice.customerPhone ? "text" : "email",
+        })
+        .select("id")
+        .single();
+      assertSupabaseOk(custErr, "Could not create customer from Square invoice");
+      if (!createdCustomer) {
+        return { message: "Could not create customer from Square invoice.", ok: false };
+      }
+      customerId = createdCustomer.id;
+    }
+
+    const depositDueAmount = roundMoney(totalAmount * 0.5);
+
+    const { data: createdOrder, error: orderErr } = await supabase
+      .from("orders")
+      .insert({
+        balance_due_amount: Math.max(roundMoney(totalAmount - invoice.completedDollars), 0),
+        confirmed_at: invoice.completedDollars > 0 ? nowIso : null,
+        customer_id: customerId,
+        deposit_due_amount: depositDueAmount,
+        event_date: eventDate,
+        event_type: "Custom Order",
+        fulfillment_method: "pickup",
+        internal_summary: invoice.title || `Square Invoice #${invoice.invoiceNumber}`,
+        metadata: {
+          squareInvoiceId: invoice.invoiceId,
+          squareInvoiceNumber: invoice.invoiceNumber,
+          squareInvoiceStatus: invoice.status,
+          ...(invoice.publicUrl ? { squareInvoiceUrl: invoice.publicUrl } : {}),
+          ...(invoice.squareOrderId ? { squareOrderId: invoice.squareOrderId } : {}),
+        },
+        order_kind: "main",
+        payment_status: "unpaid",
+        quoted_at: nowIso,
+        status: invoice.completedDollars > 0 ? "confirmed" : "quoted",
+        subtotal_amount: totalAmount,
+        tax_amount: 0,
+        total_amount: totalAmount,
+      })
+      .select("id")
+      .single();
+
+    assertSupabaseOk(orderErr, "Could not create Studio order from Square invoice");
+    if (!createdOrder) {
+      return { message: "Could not create Studio order from Square invoice.", ok: false };
+    }
+
+    const { error: itemErr } = await supabase.from("order_items").insert({
+      line_total: totalAmount,
+      order_id: createdOrder.id,
+      product_label: invoice.title || `Square Invoice #${invoice.invoiceNumber}`,
+      product_type: "custom-cake",
+      quantity: 1,
+      sort_order: 1,
+      unit_price: totalAmount,
+    });
+    assertSupabaseOk(itemErr, "Order created, but line item could not be added");
+
+    await removeUnmatchedSquareInvoiceFromCache(supabase, invoice.invoiceId);
+    if (isSquareConfigured()) {
+      await syncRecentSquareInvoices().catch(() => {
+        // Non-fatal follow-up sync
+      });
+    }
+
+    revalidateStudioPaths(createdOrder.id, null);
+    return {
+      message: `Created Studio order from Square #${invoice.invoiceNumber} (${invoice.customerName}).`,
+      ok: true,
+      orderId: createdOrder.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not create order from Square invoice.",
+      ok: false,
+    };
+  }
+}
+
+export async function linkSquareInvoiceToOrderAction(input: {
+  invoice: UnmatchedSquareInvoice;
+  orderId: string;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  if (!input.orderId || !input.invoice.invoiceId) {
+    return { message: "Select a Studio order to link this Square invoice.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  try {
+    const { data: order, error: loadErr } = await supabase
+      .from("orders")
+      .select("id, inquiry_id, metadata")
+      .eq("id", input.orderId)
+      .maybeSingle();
+    assertSupabaseOk(loadErr, "Could not load selected Studio order");
+    if (!order) {
+      return { message: "Selected Studio order could not be found.", ok: false };
+    }
+
+    const existingMeta =
+      order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+        ? ({ ...order.metadata } as Record<string, Json>)
+        : {};
+
+    const { error: updateErr } = await supabase
+      .from("orders")
+      .update({
+        metadata: {
+          ...existingMeta,
+          squareInvoiceId: input.invoice.invoiceId,
+          squareInvoiceNumber: input.invoice.invoiceNumber,
+          squareInvoiceStatus: input.invoice.status,
+          ...(input.invoice.publicUrl ? { squareInvoiceUrl: input.invoice.publicUrl } : {}),
+          ...(input.invoice.squareOrderId
+            ? { squareOrderId: input.invoice.squareOrderId }
+            : {}),
+        },
+      })
+      .eq("id", order.id);
+    assertSupabaseOk(updateErr, "Could not link Square invoice to order");
+
+    await removeUnmatchedSquareInvoiceFromCache(supabase, input.invoice.invoiceId);
+    if (isSquareConfigured()) {
+      await syncRecentSquareInvoices().catch(() => {
+        // Non-fatal follow-up sync
+      });
+    }
+
+    revalidateStudioPaths(order.id, order.inquiry_id);
+    return {
+      message: `Linked Square #${input.invoice.invoiceNumber} and synced payments.`,
+      ok: true,
+      orderId: order.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not link Square invoice to order.",
       ok: false,
     };
   }

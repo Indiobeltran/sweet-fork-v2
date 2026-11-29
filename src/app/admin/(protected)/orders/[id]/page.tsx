@@ -427,6 +427,13 @@ export default async function AdminOrderDetailPage({
 
       <NoticeBanner notice={notice} />
 
+      {detail.migrationPending ? (
+        <div className="rounded-[1.6rem] border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
+          Database migration pending: apply the latest Supabase migrations before editing rental
+          tracking or new payment fields.
+        </div>
+      ) : null}
+
       <section className="rounded-[1.85rem] border border-charcoal/10 bg-white/92 p-4 shadow-soft sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-3">
@@ -526,6 +533,8 @@ export default async function AdminOrderDetailPage({
                   <Select id="paymentUiType" name="paymentUiType" defaultValue="deposit">
                     <option value="deposit">Deposit</option>
                     <option value="final">Final</option>
+                    <option value="tip">Tip</option>
+                    <option value="refund">Refund (stored negative)</option>
                     <option value="other">Other</option>
                   </Select>
                 </div>
@@ -537,21 +546,22 @@ export default async function AdminOrderDetailPage({
 
                 <div>
                   <Label htmlFor="paymentStatus">Status</Label>
-                  <Select id="paymentStatus" name="status" defaultValue="pending">
-                    <option value="pending">Pending</option>
+                  <Select id="paymentStatus" name="status" defaultValue="paid">
                     <option value="paid">Paid</option>
+                    <option value="pending">Pending</option>
                     <option value="failed">Failed</option>
-                    <option value="refunded">Refunded</option>
                     <option value="voided">Voided</option>
                   </Select>
                 </div>
 
                 <div>
                   <Label htmlFor="method">Method</Label>
-                  <Select id="method" name="method" defaultValue="invoice">
-                    <option value="invoice">Invoice</option>
-                    <option value="card">Card</option>
+                  <Select id="method" name="method" defaultValue="card">
+                    <option value="card">Square card</option>
                     <option value="cash">Cash</option>
+                    <option value="venmo">Venmo</option>
+                    <option value="check">Check</option>
+                    <option value="invoice">Invoice</option>
                     <option value="bank-transfer">Bank transfer</option>
                     <option value="other">Other</option>
                   </Select>
@@ -564,7 +574,12 @@ export default async function AdminOrderDetailPage({
 
                 <div>
                   <Label htmlFor="paidAt">Paid date</Label>
-                  <Input id="paidAt" name="paidAt" type="date" />
+                  <Input
+                    id="paidAt"
+                    name="paidAt"
+                    type="date"
+                    defaultValue={new Date().toISOString().slice(0, 10)}
+                  />
                 </div>
 
                 <div>
@@ -669,6 +684,8 @@ export default async function AdminOrderDetailPage({
                         <Select name="paymentUiType" defaultValue={payment.uiType}>
                           <option value="deposit">Deposit</option>
                           <option value="final">Final</option>
+                          <option value="tip">Tip</option>
+                          <option value="refund">Refund (negative)</option>
                           <option value="other">Other</option>
                         </Select>
                       </div>
@@ -680,11 +697,13 @@ export default async function AdminOrderDetailPage({
 
                       <div>
                         <Label>Status</Label>
-                        <Select name="status" defaultValue={payment.status}>
-                          <option value="pending">Pending</option>
+                        <Select
+                          name="status"
+                          defaultValue={payment.status === "refunded" ? "paid" : payment.status}
+                        >
                           <option value="paid">Paid</option>
+                          <option value="pending">Pending</option>
                           <option value="failed">Failed</option>
-                          <option value="refunded">Refunded</option>
                           <option value="voided">Voided</option>
                         </Select>
                       </div>
@@ -692,9 +711,11 @@ export default async function AdminOrderDetailPage({
                       <div>
                         <Label>Method</Label>
                         <Select name="method" defaultValue={payment.method}>
-                          <option value="invoice">Invoice</option>
-                          <option value="card">Card</option>
+                          <option value="card">Square card</option>
                           <option value="cash">Cash</option>
+                          <option value="venmo">Venmo</option>
+                          <option value="check">Check</option>
+                          <option value="invoice">Invoice</option>
                           <option value="bank-transfer">Bank transfer</option>
                           <option value="other">Other</option>
                         </Select>
@@ -1194,6 +1215,53 @@ export default async function AdminOrderDetailPage({
                     defaultValue={detail.productionNotes ?? ""}
                     placeholder="Kitchen timing, pickup packing reminders, or production-only notes."
                   />
+                </div>
+              </div>
+
+              <div className="rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/55">
+                  Rental Tracking (Cake Stands / Displays)
+                </p>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <Label htmlFor="rentalItem">Rental item</Label>
+                    <Input
+                      id="rentalItem"
+                      name="rentalItem"
+                      defaultValue={detail.rentalItem ?? ""}
+                      placeholder="Gold pedestal stand, acrylic risers..."
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="rentalDepositAmount">Rental deposit ($)</Label>
+                    <Input
+                      id="rentalDepositAmount"
+                      name="rentalDepositAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.rentalDepositAmount > 0 ? String(detail.rentalDepositAmount) : ""}
+                      placeholder="50"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="rentalReturnBy">Return-by date</Label>
+                    <Input
+                      id="rentalReturnBy"
+                      name="rentalReturnBy"
+                      type="date"
+                      defaultValue={detail.rentalReturnBy ?? ""}
+                    />
+                  </div>
+                  <div className="flex items-end pb-2">
+                    <label className="inline-flex items-center gap-2 text-sm font-medium text-charcoal">
+                      <input
+                        type="checkbox"
+                        name="rentalReturned"
+                        value="true"
+                        defaultChecked={detail.rentalReturned}
+                      />
+                      <span>Rental returned</span>
+                    </label>
+                  </div>
                 </div>
               </div>
 

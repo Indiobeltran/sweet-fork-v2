@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { BUSINESS_TIME_ZONE, addBusinessDateDays, getBusinessDateKey } from "../business-time.ts";
+import { BUSINESS_TIME_ZONE, addBusinessDateDays, buildOrderCalendarTimestamps, getBusinessDateKey } from "../business-time.ts";
 import type { Enums, Json, TablesInsert } from "@/types/supabase.generated";
 
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -1003,6 +1003,7 @@ type DbOrderWithRelations = {
 // Minimal structural Supabase client interface for clean unit testing & zero runtime coupling
 export type CalendarSyncSupabaseClient = {
   from(table: string): {
+    delete(): DbQueryBuilder;
     select(columns: string): DbQueryBuilder;
     insert(values: unknown): DbQueryBuilder;
     update(values: unknown): DbQueryBuilder;
@@ -1271,7 +1272,10 @@ export async function pushOrderToGoogleCalendar(
 
   const entryType: Enums<"calendar_entry_type"> =
     typedOrder.fulfillment_method === "delivery" ? "delivery" : "pickup";
-  const startsAtIso = buildCalendarEntryStartIso(typedOrder.event_date);
+  const calendarWindow = buildOrderCalendarTimestamps(
+    typedOrder.event_date,
+    typedOrder.fulfillment_window,
+  );
   const nextNotes = upsertGcalMarkerInNotes(linkedEntry?.notes, finalEventId);
   const locationText =
     [typedOrder.venue_name, typedOrder.venue_address || typedOrder.delivery_address]
@@ -1283,9 +1287,9 @@ export async function pushOrderToGoogleCalendar(
       .from("calendar_entries")
       .update({
         title: eventPayload.summary,
-        starts_at: startsAtIso,
-        ends_at: startsAtIso,
-        all_day: !("dateTime" in eventPayload.start),
+        starts_at: calendarWindow.startsAtIso,
+        ends_at: calendarWindow.endsAtIso,
+        all_day: calendarWindow.allDay,
         location_text: locationText,
         notes: nextNotes,
       })
@@ -1312,16 +1316,16 @@ export async function pushOrderToGoogleCalendar(
   }
 
   const insertPayload: TablesInsert<"calendar_entries"> = {
-    all_day: !("dateTime" in eventPayload.start),
+    all_day: calendarWindow.allDay,
     customer_id: typedOrder.customer_id,
-    ends_at: startsAtIso,
+    ends_at: calendarWindow.endsAtIso,
     entry_type: entryType,
     inquiry_id: typedOrder.inquiry_id,
     is_private: false,
     location_text: locationText,
     notes: nextNotes,
     order_id: typedOrder.id,
-    starts_at: startsAtIso,
+    starts_at: calendarWindow.startsAtIso,
     title: eventPayload.summary,
   };
 
@@ -1347,6 +1351,83 @@ export async function pushOrderToGoogleCalendar(
     updatedExisting,
     message: "Published order to Google Calendar & Skylight.",
   };
+}
+
+export async function deleteOrderGoogleCalendarEvent(
+  orderId: string,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetchImpl?: typeof fetch;
+    supabase?: CalendarSyncSupabaseClient;
+  } = {},
+): Promise<{ deletedGoogleEvent: boolean; ok: boolean; warning: string | null }> {
+  assertServerRuntime();
+
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const supabase = options.supabase ?? (await getDefaultAdminSupabase());
+
+  const { data: entries, error: loadError } = await supabase
+    .from("calendar_entries")
+    .select("id, notes")
+    .eq("order_id", orderId);
+
+  if (loadError) {
+    return {
+      deletedGoogleEvent: false,
+      ok: false,
+      warning: "Could not inspect calendar entries for this order.",
+    };
+  }
+
+  const rows = (entries ?? []) as Array<{ id: string; notes: string | null }>;
+  let deletedGoogleEvent = false;
+  let warning: string | null = null;
+
+  const gcalEventIds = rows
+    .map((row) => extractGcalEventIdFromNotes(row.notes))
+    .filter((id): id is string => Boolean(id));
+
+  if (gcalEventIds.length > 0 && isGoogleCalendarConfigured(env)) {
+    try {
+      const credentials = await resolveServiceAccountCredentials(env);
+      if (credentials) {
+        const accessToken = await fetchGoogleAccessToken(credentials, fetchImpl);
+        const encodedCalendarId = encodeURIComponent(credentials.calendarId);
+        for (const eventId of gcalEventIds) {
+          const delUrl = `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodedCalendarId}/events/${encodeURIComponent(eventId)}`;
+          const res = await fetchImpl(delUrl, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            method: "DELETE",
+          });
+          if (res.ok || res.status === 404 || res.status === 410) {
+            deletedGoogleEvent = true;
+          } else {
+            warning = `Google Calendar returned HTTP ${res.status} while removing event.`;
+          }
+        }
+      }
+    } catch (error) {
+      warning = sanitizeCalendarSyncError(error);
+    }
+  }
+
+  if (rows.length > 0) {
+    const { error: deleteErr } = await supabase
+      .from("calendar_entries")
+      .delete()
+      .eq("order_id", orderId);
+
+    if (deleteErr) {
+      return {
+        deletedGoogleEvent,
+        ok: false,
+        warning: warning ?? "Could not delete local calendar entry.",
+      };
+    }
+  }
+
+  return { deletedGoogleEvent, ok: true, warning };
 }
 
 export async function linkOrderToGoogleCalendarEvent(params: {

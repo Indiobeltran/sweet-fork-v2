@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, PICKED_UP_BOARD_WINDOW_DAYS, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -435,5 +435,367 @@ describe("Picked Up cleanup and manual review linking", () => {
     });
     assert.deepEqual(removed.customerIds, []);
     assert.deepEqual(removed.orderIds, []);
+  });
+
+  it("only marks Skylight synced when a Google Calendar event ID marker exists", () => {
+    const localOnly = resolveSkylightStatus({
+      calendarEntries: [
+        {
+          entry_type: "pickup",
+          id: "cal-local",
+          inquiry_id: null,
+          notes: "Window: 10:30 AM",
+          order_id: "ord-local",
+          starts_at: "2026-12-12T17:30:00.000Z",
+          title: "Pickup: Hannah Brooks",
+        },
+      ],
+      inquiryId: null,
+      orderId: "ord-local",
+    });
+    assert.equal(localOnly.status, "not_synced");
+    assert.equal(localOnly.label, "Not on Skylight");
+
+    const synced = resolveSkylightStatus({
+      calendarEntries: [
+        {
+          entry_type: "pickup",
+          id: "cal-synced",
+          inquiry_id: null,
+          notes: "Window: 10:30 AM\n[gcal:evt_abc123]",
+          order_id: "ord-synced",
+          starts_at: "2026-12-12T17:30:00.000Z",
+          title: "Pickup: Hannah Brooks",
+        },
+      ],
+      inquiryId: null,
+      orderId: "ord-synced",
+    });
+    assert.equal(synced.status, "synced");
+    assert.equal(synced.label, "On Skylight");
+  });
+
+  it("blocks Lock Baking until finalized price, time window, and delivery address are present", () => {
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 0,
+        fulfillmentMethod: "pickup",
+        timeWindow: null,
+        venueAddress: null,
+      }),
+      ["Quote needed", "Add pickup time"],
+    );
+
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 280,
+        fulfillmentMethod: "delivery",
+        timeWindow: "",
+        venueAddress: "",
+      }),
+      ["Add delivery time", "Add delivery address"],
+    );
+
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 280,
+        fulfillmentMethod: "delivery",
+        timeWindow: "2:00 PM",
+        venueAddress: "123 Center St, Centerville, UT",
+      }),
+      [],
+    );
+  });
+
+  it("keeps an inquiry visible on the Board when it only has a tasting order and applies tasting credits to main orders", () => {
+    const weddingInquiry = makeInquiry({
+      id: "inq-wedding-1",
+      status: "reviewing",
+    });
+    const tastingOrder = makeOrder({
+      credit_amount: 20,
+      credit_toward_order_id: "ord-main-wedding",
+      id: "ord-tasting-1",
+      inquiry_id: "inq-wedding-1",
+      order_kind: "tasting",
+      status: "completed",
+      total_amount: 20,
+      payments: [{ amount: 20, payment_type: "full", status: "paid" }],
+    });
+
+    // While only a tasting order exists, weddingInquiry stays on the Board
+    const ticketsBeforeMain = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [weddingInquiry],
+      orders: [tastingOrder],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticketsBeforeMain.some((t) => t.id === "inq:inq-wedding-1"), true);
+    assert.equal(ticketsBeforeMain.some((t) => t.id === "ord:ord-tasting-1" && t.orderKind === "tasting"), true);
+
+    // Once a main order exists, weddingInquiry is hidden and the $20 tasting credit reduces balance due
+    const mainWeddingOrder = makeOrder({
+      balance_due_amount: 540,
+      deposit_due_amount: 270,
+      id: "ord-main-wedding",
+      inquiry_id: "inq-wedding-1",
+      order_kind: "main",
+      payments: [{ amount: 270, payment_type: "deposit", status: "paid" }],
+      status: "confirmed",
+      total_amount: 540,
+    });
+
+    const ticketsWithMain = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [weddingInquiry],
+      orders: [tastingOrder, mainWeddingOrder],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(ticketsWithMain.some((t) => t.id === "inq:inq-wedding-1"), false);
+    const mainTicket = ticketsWithMain.find((t) => t.id === "ord:ord-main-wedding")!;
+    assert.equal(mainTicket.appliedCreditsTotal, 20);
+    assert.equal(mainTicket.balanceDueAmount, 250);
+  });
+
+  it("labels baking completion action as Delivered for delivery orders and Picked Up for pickup orders", () => {
+    const pickupOrder = makeOrder({
+      fulfillment_method: "pickup",
+      id: "ord-pickup-baking",
+      status: "confirmed",
+    });
+    const deliveryOrder = makeOrder({
+      fulfillment_method: "delivery",
+      id: "ord-delivery-baking",
+      status: "confirmed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [pickupOrder, deliveryOrder],
+      todayKey: "2026-11-28",
+    });
+
+    const pickupTicket = tickets.find((t) => t.orderId === "ord-pickup-baking")!;
+    const deliveryTicket = tickets.find((t) => t.orderId === "ord-delivery-baking")!;
+    assert.equal(pickupTicket.nextStageActionLabel, "Picked Up");
+    assert.equal(deliveryTicket.nextStageActionLabel, "Delivered");
+  });
+
+  it("flags overdue unreturned rentals and keeps them visible on the Board even after 30 days", () => {
+    const overdueRentalOrder = makeOrder({
+      event_date: "2026-10-10",
+      id: "ord-rental-overdue",
+      rental_deposit_amount: 75,
+      rental_item: "Gold Pedestal Cake Stand",
+      rental_return_by: "2026-10-15",
+      rental_returned: false,
+      status: "completed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [overdueRentalOrder],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(tickets.length, 1);
+    assert.equal(tickets[0]?.isRentalOverdue, true);
+    assert.equal(tickets[0]?.rentalItem, "Gold Pedestal Cake Stand");
+  });
+
+  it("recomputes intake-review missing flags live instead of trusting a stale stored snapshot", () => {
+    const editedInquiry = makeInquiry({
+      delivery_window: "10:30 AM",
+      fulfillment_method: "pickup",
+      id: "inq-live-recompute",
+      inquiry_items: [
+        {
+          cookie_count: null,
+          cupcake_count: null,
+          design_notes: "Ivory buttercream",
+          flavor_notes: "Lemon elderflower",
+          id: "ii-live-1",
+          kit_count: null,
+          macaron_count: null,
+          product_label: "Custom Cake",
+          product_type: "custom-cake",
+          quantity: 1,
+          servings: 24,
+          size_label: "8-inch",
+          sort_order: 1,
+          tiers: null,
+          wedding_servings: null,
+        },
+      ],
+      metadata: {
+        intakeReview: {
+          attentionNotes: [],
+          missingFlags: ["Flavor selection needed", "Pickup time window needed"],
+          reviewedBy: "instant-rules",
+          status: "needs_follow_up",
+        },
+      },
+      status: "reviewing",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [editedInquiry],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(tickets[0]?.intakeReview.missingFlags.length, 0);
+    assert.equal(tickets[0]?.intakeReview.status, "ready");
+  });
+
+  it("hides completed orders 30 days after completed_at rather than 30 days after event_date", () => {
+    // Event date was 45 days ago, but marked completed 5 days ago -> stays visible
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        completedAt: "2026-11-23T18:00:00.000Z",
+        eventDate: "2026-10-14",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      false,
+    );
+
+    // Completed 35 days ago -> hidden even if event_date was later
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        completedAt: "2026-10-20T18:00:00.000Z",
+        eventDate: "2026-11-15",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      true,
+    );
+  });
+
+  it("maps product_prices rows into quote presets and falls back when empty", () => {
+    const fallback = mapProductPricesToPresets([]);
+    assert.equal(fallback.length, STUDIO_RECIPE_PRESETS.length);
+
+    const mapped = mapProductPricesToPresets([
+      {
+        id: "pp-2",
+        is_active: true,
+        label: "2 Dozen Cupcakes",
+        maximum_amount: 110,
+        minimum_amount: 92,
+        notes: "Custom buttercream swirl",
+        products: {
+          display_order: 2,
+          is_active: true,
+          name: "Cupcakes",
+          product_type: "cupcakes",
+        },
+        unit_label: "2 dozen",
+      },
+      {
+        id: "pp-1",
+        is_active: true,
+        label: "6-Inch Signature Cake",
+        maximum_amount: null,
+        minimum_amount: 135,
+        notes: "3-layer buttercream",
+        products: {
+          display_order: 1,
+          is_active: true,
+          name: "Custom Cake",
+          product_type: "custom-cake",
+        },
+        unit_label: null,
+      },
+      {
+        id: "pp-inactive",
+        is_active: false,
+        label: "Old Price",
+        maximum_amount: null,
+        minimum_amount: 50,
+        notes: null,
+        products: {
+          display_order: 0,
+          is_active: true,
+          name: "Old",
+          product_type: "custom-cake",
+        },
+        unit_label: null,
+      },
+    ]);
+
+    assert.equal(mapped.length, 2);
+    assert.equal(mapped[0]?.id, "pp-1");
+    assert.equal(mapped[0]?.basePrice, 135);
+    assert.equal(mapped[1]?.id, "pp-2");
+    assert.equal(mapped[1]?.basePrice, 92);
+  });
+
+  it("excludes missing time windows from Needs Reply on baking and picked-up orders", () => {
+    const missingWindowOnly = {
+      attentionNotes: [],
+      missingFlags: ["Pickup time window needed"],
+      reviewedBy: "instant-rules" as const,
+      status: "needs_follow_up" as const,
+    };
+
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "inquiries" }), true);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "quoted" }), true);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "baking" }), false);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "picked-up" }), false);
+
+    // Other missing flags (e.g., flavor) still show up if genuinely missing
+    assert.equal(
+      ticketNeedsReply({
+        intakeReview: {
+          ...missingWindowOnly,
+          missingFlags: ["Pickup time window needed", "Flavor selection needed"],
+        },
+        stage: "baking",
+      }),
+      true,
+    );
+  });
+
+  it("surfaces Needs Square review flag on orders with active refund rows or squareSyncNeedsReview metadata", () => {
+    const refundedOrder = makeOrder({
+      id: "ord-tara-review",
+      payments: [
+        { amount: 265, payment_type: "deposit", status: "paid" },
+        { amount: 265, payment_type: "balance", status: "paid" },
+        { amount: -90, payment_type: "refund", status: "paid" },
+      ],
+      status: "confirmed",
+      total_amount: 440,
+    });
+    const cleanOrder = makeOrder({
+      id: "ord-clean-square",
+      payments: [{ amount: 150, payment_type: "full", status: "paid" }],
+      status: "confirmed",
+      total_amount: 150,
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [refundedOrder, cleanOrder],
+      todayKey: "2026-11-28",
+    });
+
+    const taraTicket = tickets.find((t) => t.orderId === "ord-tara-review");
+    const cleanTicket = tickets.find((t) => t.orderId === "ord-clean-square");
+    assert.equal(taraTicket?.squareSyncNeedsReview, true);
+    assert.ok(taraTicket?.squareSyncReviewReason);
+    assert.equal(cleanTicket?.squareSyncNeedsReview, false);
   });
 });

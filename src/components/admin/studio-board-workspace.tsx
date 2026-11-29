@@ -40,22 +40,30 @@ import {
 
 import {
   advanceStudioTicketStageAction,
+  applyOrderCreditAction,
   closeStudioTicketAction,
+  createLinkedOrderFromInquiryAction,
+  createOrderFromSquareInvoiceAction,
   dismissPickedUpOrderAction,
+  linkSquareInvoiceToOrderAction,
   quickPriceAndPushSquareAction,
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
   toggleTicketReviewedAction,
+  type StudioCloseReason,
 } from "@/app/admin/(protected)/board-actions";
+import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
   buildMailtoActionHref,
   buildSmsActionHref,
   STUDIO_BOARD_STAGES,
   STUDIO_RECIPE_PRESETS,
+  ticketNeedsReply,
   type StudioBoardPageData,
   type StudioBoardStage,
   type StudioBoardTicket,
+  type StudioRecipePreset,
 } from "@/lib/admin/studio-board";
 
 type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
@@ -163,6 +171,22 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   } | null>(null);
   const [advancingTicketId, setAdvancingTicketId] = useState<string | null>(null);
   const [isSyncingSquare, startSyncTransition] = useTransition();
+  const [unmatchedInvoices, setUnmatchedInvoices] = useState<UnmatchedSquareInvoice[]>(
+    initialData.unmatchedSquareInvoices ?? [],
+  );
+  const [linkTargetByInvoiceId, setLinkTargetByInvoiceId] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const inv of initialData.unmatchedSquareInvoices ?? []) {
+      if (inv.suggestedOrderId) {
+        initial[inv.invoiceId] = inv.suggestedOrderId;
+      }
+    }
+    return initial;
+  });
+  const [duplicateWarningByInvoiceId, setDuplicateWarningByInvoiceId] = useState<
+    Record<string, { orderId: string; summary: string }>
+  >({});
+  const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stageRefs = useRef<Record<StudioBoardStage, HTMLElement | null>>({
@@ -174,7 +198,8 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
   useEffect(() => {
     setTickets(initialData.tickets);
-  }, [initialData.tickets]);
+    setUnmatchedInvoices(initialData.unmatchedSquareInvoices ?? []);
+  }, [initialData.tickets, initialData.unmatchedSquareInvoices]);
 
   useEffect(() => {
     if (typeof HTMLElement !== "undefined") {
@@ -193,7 +218,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const filteredTickets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return tickets.filter((ticket) => {
-      if (quickFilter === "needs-reply" && ticket.intakeReview.missingFlags.length === 0) {
+      if (quickFilter === "needs-reply" && !ticketNeedsReply(ticket)) {
         return false;
       }
       if (quickFilter === "vip" && !ticket.vip.isReturningVip) {
@@ -283,6 +308,18 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     }
 
     const targetStage = ticket.nextStage;
+
+    // Warn and require confirmation when completing an order that still has an unpaid balance
+    if (targetStage === "picked-up" && ticket.balanceDueAmount > 0.01) {
+      setActiveTab("square");
+      setSelectedTicketId(ticket.id);
+      setToastBanner({
+        message: `${ticket.clientName} still owes ${formatMoney(ticket.balanceDueAmount)}. Record final payment or confirm completion in the sheet.`,
+        tone: "warning",
+      });
+      return;
+    }
+
     const previousTickets = tickets;
     setAdvancingTicketId(ticket.id);
 
@@ -353,6 +390,61 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
         router.refresh();
       }
     });
+  }
+
+  async function handleCreateOrderFromSquareInvoice(
+    invoice: UnmatchedSquareInvoice,
+    forceCreateDuplicate = false,
+  ) {
+    setBusyInvoiceId(invoice.invoiceId);
+    const res = await createOrderFromSquareInvoiceAction(invoice, { forceCreateDuplicate });
+    setBusyInvoiceId(null);
+    if (res.ok) {
+      setDuplicateWarningByInvoiceId((prev) => {
+        const next = { ...prev };
+        delete next[invoice.invoiceId];
+        return next;
+      });
+      setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
+      router.refresh();
+    } else if (res.duplicateMatchOrderId && res.duplicateMatchSummary) {
+      setDuplicateWarningByInvoiceId((prev) => ({
+        ...prev,
+        [invoice.invoiceId]: {
+          orderId: res.duplicateMatchOrderId!,
+          summary: res.duplicateMatchSummary!,
+        },
+      }));
+      setLinkTargetByInvoiceId((prev) => ({
+        ...prev,
+        [invoice.invoiceId]: res.duplicateMatchOrderId!,
+      }));
+    }
+    setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
+  }
+
+  async function handleLinkSquareInvoice(
+    invoice: UnmatchedSquareInvoice,
+    overrideOrderId?: string,
+  ) {
+    const orderId = overrideOrderId ?? linkTargetByInvoiceId[invoice.invoiceId];
+    if (!orderId) {
+      setToastBanner({ message: "Choose an existing Studio order to link first.", tone: "warning" });
+      return;
+    }
+    setBusyInvoiceId(invoice.invoiceId);
+    const res = await linkSquareInvoiceToOrderAction({ invoice, orderId });
+    setBusyInvoiceId(null);
+    if (res.ok) {
+      setDuplicateWarningByInvoiceId((prev) => {
+        const next = { ...prev };
+        delete next[invoice.invoiceId];
+        return next;
+      });
+      setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
+      router.refresh();
+    }
+    setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
   }
 
   function openInspector(ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) {
@@ -661,6 +753,176 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
         </div>
       ) : null}
 
+      {initialData.loadError ? (
+        <div
+          className="flex items-start gap-2.5 rounded-2xl px-4 py-3 text-sm font-medium"
+          role="alert"
+          style={{
+            background: "var(--brand-rose-soft)",
+            border: "1px solid var(--hairline)",
+            color: "var(--ink-primary)",
+          }}
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <span>{initialData.loadError}</span>
+        </div>
+      ) : null}
+
+      {/* Unmatched Square Invoices ("Needs an order") */}
+      {unmatchedInvoices.length > 0 ? (
+        <details
+          className="well-tray space-y-2.5 !p-3.5"
+          open
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-gold-deep)" }}
+              />
+              <span className="studio-h3">
+                Square Invoices — Needs an Order ({unmatchedInvoices.length})
+              </span>
+            </div>
+            <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+              Link to existing order first
+            </span>
+          </summary>
+
+          <div className="grid gap-2.5 md:grid-cols-2">
+            {unmatchedInvoices.map((inv) => {
+              const isBusy = busyInvoiceId === inv.invoiceId;
+              const orderTickets = tickets.filter((t) => t.kind === "order" && t.orderId);
+              const dupWarning = duplicateWarningByInvoiceId[inv.invoiceId] ?? null;
+              const selectedTarget =
+                linkTargetByInvoiceId[inv.invoiceId] ?? inv.suggestedOrderId ?? "";
+              return (
+                <div
+                  className="pass-card space-y-2.5 !p-3.5"
+                  key={inv.invoiceId}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="studio-h3 truncate">{inv.customerName}</span>
+                        <span
+                          className="mono-num rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            background: "var(--bg-inset)",
+                            color: "var(--ink-secondary)",
+                          }}
+                        >
+                          #{inv.invoiceNumber}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
+                        {inv.title}
+                        {inv.eventDate ? ` · ${inv.eventDate}` : ""}
+                      </p>
+                      {inv.suggestedOrderSummary ? (
+                        <p
+                          className="mt-1 text-[11px] font-medium"
+                          style={{ color: "var(--brand-gold-deep)" }}
+                        >
+                          Possible existing order: {inv.suggestedOrderSummary}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="mono-num text-sm font-semibold">
+                        {formatMoney(inv.amountDollars)}
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                        {inv.completedDollars > 0
+                          ? `${formatMoney(inv.completedDollars)} paid`
+                          : inv.status}
+                      </div>
+                    </div>
+                  </div>
+
+                  {dupWarning ? (
+                    <div
+                      className="space-y-2 rounded-xl p-2.5 text-xs"
+                      style={{
+                        background: "var(--brand-rose-soft)",
+                        border: "1px solid var(--hairline)",
+                      }}
+                    >
+                      <p className="font-medium">
+                        Matching order found: <strong>{dupWarning.summary}</strong>. Link instead of
+                        creating a duplicate?
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs font-semibold"
+                          disabled={isBusy}
+                          onClick={() => handleLinkSquareInvoice(inv, dupWarning.orderId)}
+                          type="button"
+                        >
+                          Link to Match
+                        </button>
+                        <button
+                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                          disabled={isBusy}
+                          onClick={() => handleCreateOrderFromSquareInvoice(inv, true)}
+                          type="button"
+                        >
+                          Create Separate Order Anyway
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {orderTickets.length > 0 ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <select
+                          aria-label={`Link Square invoice #${inv.invoiceNumber} to an existing order`}
+                          className="field-input !min-h-8 !py-1 text-xs"
+                          onChange={(e) =>
+                            setLinkTargetByInvoiceId((prev) => ({
+                              ...prev,
+                              [inv.invoiceId]: e.target.value,
+                            }))
+                          }
+                          value={selectedTarget}
+                        >
+                          <option value="">Link to existing order…</option>
+                          {orderTickets.map((ord) => (
+                            <option key={ord.orderId} value={ord.orderId ?? ""}>
+                              {ord.clientName} · {ord.eventDate} ({formatMoney(ord.totalAmount)})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs font-semibold"
+                          disabled={isBusy || !selectedTarget}
+                          onClick={() => handleLinkSquareInvoice(inv, selectedTarget)}
+                          type="button"
+                        >
+                          Link
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <button
+                      className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                      disabled={isBusy}
+                      onClick={() => handleCreateOrderFromSquareInvoice(inv, false)}
+                      type="button"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{isBusy ? "Creating…" : "Create New Order"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      ) : null}
+
       {/* Mobile Synced Stage Pills (<768px) */}
       <nav
         aria-label="Board stages"
@@ -794,6 +1056,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       {/* Native <dialog closedby="any"> Ticket Inspector Sheet */}
       <TicketInspectorDialog
         activeTab={activeTab}
+        allOrderTickets={tickets.filter((item) => item.kind === "order" && item.orderId)}
         key={selectedTicket?.id ?? "closed-inspector"}
         onChangeTab={(tab) => runViewTransition(() => setActiveTab(tab))}
         onClose={() => setSelectedTicketId(null)}
@@ -813,6 +1076,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             ),
           );
         }}
+        recipePresets={initialData.recipePresets ?? STUDIO_RECIPE_PRESETS}
         squareConfigured={initialData.squareConfigured}
         ticket={selectedTicket}
       />
@@ -978,6 +1242,23 @@ function OrderPassCard({
           </span>
         ) : null}
 
+        {ticket.squareSyncNeedsReview ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: "var(--brand-rose-soft)",
+              color: "var(--brand-rose-deep)",
+            }}
+            title={
+              ticket.squareSyncReviewReason ??
+              "Automatic Square sync paused on refunded order — verify payments manually."
+            }
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>Needs Square review</span>
+          </span>
+        ) : null}
+
         {showMissingAlert ? (
           <span
             className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
@@ -1033,6 +1314,51 @@ function OrderPassCard({
             Sq #{ticket.squareInvoiceNumber}
           </span>
         ) : null}
+
+        {ticket.kind === "order" && ticket.orderKind !== "main" ? (
+          <span
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize"
+            style={{
+              background: "var(--brand-gold-soft)",
+              color: "var(--brand-gold-deep)",
+            }}
+          >
+            {ticket.orderKind}
+          </span>
+        ) : null}
+
+        {ticket.appliedCreditsTotal > 0 ? (
+          <span
+            className="mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+            style={{
+              background: "var(--brand-sage-soft)",
+              color: "var(--brand-sage)",
+            }}
+          >
+            −{formatMoney(ticket.appliedCreditsTotal)} credit
+          </span>
+        ) : null}
+
+        {ticket.rentalItem && !ticket.rentalReturned ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: ticket.isRentalOverdue
+                ? "var(--brand-rose-soft)"
+                : "var(--brand-gold-soft)",
+              color: ticket.isRentalOverdue
+                ? "var(--brand-rose-deep)"
+                : "var(--brand-gold-deep)",
+            }}
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>
+              {ticket.isRentalOverdue
+                ? `Rental overdue (${ticket.rentalReturnBy})`
+                : `Rental out${ticket.rentalReturnBy ? ` · due ${ticket.rentalReturnBy}` : ""}`}
+            </span>
+          </span>
+        ) : null}
       </div>
 
       {/* Bottom Pass Footer: Relative Date / Review Prompt + 1-Tap Stage Advance */}
@@ -1049,26 +1375,49 @@ function OrderPassCard({
         </span>
 
         {ticket.nextStage && ticket.nextStageActionLabel ? (
-          <button
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
-            disabled={isAdvancing}
-            onClick={(event) => onAdvance(event, ticket)}
-            style={{
-              background:
-                ticket.nextStage === "baking"
-                  ? "var(--brand-gold-soft)"
-                  : "var(--bg-inset)",
-              border: "1px solid var(--hairline)",
-              color:
-                ticket.nextStage === "baking"
-                  ? "var(--brand-gold-deep)"
-                  : "var(--ink-primary)",
-            }}
-            type="button"
-          >
-            <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
+          ticket.nextStage === "baking" && ticket.lockBakingBlockers.length > 0 ? (
+            <button
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen(
+                  ticket,
+                  ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
+                );
+              }}
+              style={{
+                background: "var(--brand-rose-soft)",
+                border: "1px solid var(--hairline)",
+                color: "var(--brand-rose-deep)",
+              }}
+              title={`Fix before locking Baking: ${ticket.lockBakingBlockers.join(", ")}`}
+              type="button"
+            >
+              <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{ticket.lockBakingBlockers[0]}</span>
+            </button>
+          ) : (
+            <button
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              disabled={isAdvancing}
+              onClick={(event) => onAdvance(event, ticket)}
+              style={{
+                background:
+                  ticket.nextStage === "baking"
+                    ? "var(--brand-gold-soft)"
+                    : "var(--bg-inset)",
+                border: "1px solid var(--hairline)",
+                color:
+                  ticket.nextStage === "baking"
+                    ? "var(--brand-gold-deep)"
+                    : "var(--ink-primary)",
+              }}
+              type="button"
+            >
+              <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )
         ) : ticket.stage === "picked-up" ? (
           <div className="flex items-center gap-1.5">
             {!ticket.hasLeftReview && ticket.reviewSmsHref ? (
@@ -1120,20 +1469,24 @@ function OrderPassCard({
 
 function TicketInspectorDialog({
   activeTab,
+  allOrderTickets,
   onChangeTab,
   onClose,
   onNotify,
   onRemoveTicket,
   onToggleReviewedLocal,
+  recipePresets,
   squareConfigured,
   ticket,
 }: {
   activeTab: InspectorTabKey;
+  allOrderTickets: StudioBoardTicket[];
   onChangeTab: (tab: InspectorTabKey) => void;
   onClose: () => void;
   onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
   onRemoveTicket: (ticketId: string) => void;
   onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
+  recipePresets: ReadonlyArray<StudioRecipePreset>;
   squareConfigured: boolean;
   ticket: StudioBoardTicket | null;
 }) {
@@ -1145,6 +1498,9 @@ function TicketInspectorDialog({
   const [clientName, setClientName] = useState(ticket?.clientName ?? "");
   const [clientPhone, setClientPhone] = useState(ticket?.clientPhone ?? "");
   const [clientEmail, setClientEmail] = useState(ticket?.clientEmail ?? "");
+  const [contactUpdateScope, setContactUpdateScope] = useState<
+    "order_only" | "customer_everywhere"
+  >("customer_everywhere");
   const [eventDate, setEventDate] = useState(ticket?.eventDate ?? "");
   const [eventType, setEventType] = useState(ticket?.eventType ?? "");
   const [fulfillmentMethod, setFulfillmentMethod] = useState<"pickup" | "delivery">(
@@ -1159,6 +1515,12 @@ function TicketInspectorDialog({
   const [flavorSummary, setFlavorSummary] = useState(ticket?.flavorSummary ?? "");
   const [designNotes, setDesignNotes] = useState(ticket?.designNotes ?? "");
   const [kitchenNotes, setKitchenNotes] = useState(ticket?.kitchenNotes ?? "");
+  const [rentalItem, setRentalItem] = useState(ticket?.rentalItem ?? "");
+  const [rentalDepositInput, setRentalDepositInput] = useState(
+    ticket && ticket.rentalDepositAmount > 0 ? String(ticket.rentalDepositAmount) : "",
+  );
+  const [rentalReturnBy, setRentalReturnBy] = useState(ticket?.rentalReturnBy ?? "");
+  const [rentalReturned, setRentalReturned] = useState(Boolean(ticket?.rentalReturned));
 
   // Square & Quick Price fields
   const [totalInput, setTotalInput] = useState(
@@ -1176,6 +1538,26 @@ function TicketInspectorDialog({
   const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
   const [copiedReply, setCopiedReply] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closeReason, setCloseReason] = useState<StudioCloseReason>("no_response");
+  const [depositDisposition, setDepositDisposition] = useState<"keep" | "refund">("keep");
+  const [cancelSquareOnClose, setCancelSquareOnClose] = useState(
+    Boolean(squareConfigured && ticket?.squareInvoiceNumber),
+  );
+  const [confirmingCompleteBalance, setConfirmingCompleteBalance] = useState(false);
+
+  // Linked Tasting / Rental order creation & tasting credit fields
+  const [linkedOrderKind, setLinkedOrderKind] = useState<"tasting" | "rental" | "other">("tasting");
+  const [linkedOrderLabel, setLinkedOrderLabel] = useState("Cake Tasting Box");
+  const [linkedOrderAmount, setLinkedOrderAmount] = useState("20");
+  const [linkedOrderDate, setLinkedOrderDate] = useState(ticket?.eventDate ?? "");
+  const [creditTargetId, setCreditTargetId] = useState(ticket?.creditTowardOrderId ?? "");
+  const [creditAmountInput, setCreditAmountInput] = useState(
+    ticket && ticket.creditAmount > 0
+      ? String(ticket.creditAmount)
+      : ticket && (ticket.totalPaidAmount > 0 || ticket.totalAmount > 0)
+        ? String(ticket.totalPaidAmount || ticket.totalAmount)
+        : "",
+  );
 
   const [isPending, startTransition] = useTransition();
 
@@ -1260,6 +1642,7 @@ function TicketInspectorDialog({
         clientId: ticket.clientId,
         clientName,
         clientPhone,
+        contactUpdateScope: ticket.kind === "order" ? contactUpdateScope : "customer_everywhere",
         designNotes,
         eventDate,
         eventType,
@@ -1272,6 +1655,10 @@ function TicketInspectorDialog({
         orderId: ticket.orderId,
         pinnedNoteId: ticket.pinnedNoteId,
         primaryItemId: ticket.primaryItemId,
+        rentalDepositAmount: Number(rentalDepositInput) || 0,
+        rentalItem,
+        rentalReturnBy,
+        rentalReturned,
         timeWindow,
         venueAddress,
         venueName,
@@ -1333,12 +1720,32 @@ function TicketInspectorDialog({
     }
   }
 
-  function handleStageJump(targetStage: StudioBoardStage) {
+  function handleStageJump(targetStage: StudioBoardStage, forceCompleteWithBalance = false) {
     if (!ticket || targetStage === ticket.stage) {
       return;
     }
+    if (targetStage === "baking" && ticket.lockBakingBlockers.length > 0) {
+      onNotify(
+        `Cannot lock Baking yet: ${ticket.lockBakingBlockers.join(", ")}.`,
+        "warning",
+      );
+      onChangeTab(
+        ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
+      );
+      return;
+    }
+    if (
+      targetStage === "picked-up" &&
+      ticket.balanceDueAmount > 0.01 &&
+      !forceCompleteWithBalance
+    ) {
+      setConfirmingCompleteBalance(true);
+      return;
+    }
+    setConfirmingCompleteBalance(false);
     startTransition(async () => {
       const res = await advanceStudioTicketStageAction({
+        forceCompleteWithBalance,
         inquiryId: ticket.inquiryId,
         kind: ticket.kind,
         orderId: ticket.orderId,
@@ -1357,10 +1764,12 @@ function TicketInspectorDialog({
     }
     startTransition(async () => {
       const res = await closeStudioTicketAction({
+        cancelSquareInvoice: cancelSquareOnClose,
+        closeReason,
+        depositDisposition: ticket.totalPaidAmount > 0 ? depositDisposition : undefined,
         inquiryId: ticket.inquiryId,
         kind: ticket.kind,
         orderId: ticket.orderId,
-        reason: ticket.stage === "baking" ? "cancelled" : "no_response",
       });
       if (res.ok) {
         onRemoveTicket(ticket.id);
@@ -1399,6 +1808,42 @@ function TicketInspectorDialog({
       if (res.ok) {
         onToggleReviewedLocal(ticket.id, reviewed);
       }
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handleCreateLinkedOrder() {
+    if (!ticket?.inquiryId) {
+      return;
+    }
+    const amount = Number(linkedOrderAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onNotify("Enter a valid dollar amount for the linked order.", "warning");
+      return;
+    }
+    startTransition(async () => {
+      const res = await createLinkedOrderFromInquiryAction({
+        eventDate: linkedOrderDate || ticket.eventDate,
+        inquiryId: ticket.inquiryId as string,
+        label: linkedOrderLabel,
+        orderKind: linkedOrderKind,
+        totalAmount: amount,
+      });
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handleApplyOrderCredit() {
+    if (!ticket?.orderId) {
+      return;
+    }
+    const parsedCredit = Number(creditAmountInput) || 0;
+    startTransition(async () => {
+      const res = await applyOrderCreditAction({
+        creditAmount: parsedCredit,
+        sourceOrderId: ticket.orderId as string,
+        targetOrderId: creditTargetId || null,
+      });
       onNotify(res.message, res.ok ? "positive" : "warning");
     });
   }
@@ -1497,6 +1942,10 @@ function TicketInspectorDialog({
           <div className="mt-3 grid grid-cols-4 gap-1.5">
             {STUDIO_BOARD_STAGES.map((st) => {
               const current = ticket.stage === st.key;
+              const stageButtonLabel =
+                st.key === "picked-up" && ticket.fulfillmentMethod === "delivery"
+                  ? "Delivered"
+                  : st.shortLabel;
               return (
                 <button
                   aria-pressed={current}
@@ -1510,11 +1959,72 @@ function TicketInspectorDialog({
                   }}
                   type="button"
                 >
-                  {st.shortLabel}
+                  {stageButtonLabel}
                 </button>
               );
             })}
           </div>
+          {confirmingCompleteBalance ? (
+            <div
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3"
+              style={{
+                background: "var(--brand-gold-soft)",
+                border: "1px solid var(--hairline)",
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
+                  Balance still owed: {formatMoney(ticket.balanceDueAmount)}
+                </p>
+                <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                  Record the final payment first, or confirm marking this order{" "}
+                  {ticket.fulfillmentMethod === "delivery" ? "Delivered" : "Picked Up"} anyway.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ticket.orderId ? (
+                  <Link
+                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    href={`/admin/orders/${ticket.orderId}#payments`}
+                  >
+                    Record Payment
+                  </Link>
+                ) : null}
+                <button
+                  className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                  disabled={isPending}
+                  onClick={() => setConfirmingCompleteBalance(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-xs font-semibold"
+                  disabled={isPending}
+                  onClick={() => handleStageJump("picked-up", true)}
+                  style={{
+                    background: "var(--ink-primary)",
+                    color: "var(--bg-canvas)",
+                  }}
+                  type="button"
+                >
+                  Complete Anyway
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {(ticket.stage === "inquiries" || ticket.stage === "quoted") &&
+          ticket.lockBakingBlockers.length > 0 ? (
+            <p
+              className="mt-2 flex items-center gap-1.5 text-xs font-medium"
+              style={{ color: "var(--brand-rose-deep)" }}
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>
+                Needed before Lock Baking: {ticket.lockBakingBlockers.join(" · ")}
+              </span>
+            </p>
+          ) : null}
 
           {/* 3 Segmented Inspector Tabs */}
           <div
@@ -1771,7 +2281,118 @@ function TicketInspectorDialog({
                     />
                   </div>
                 </div>
+                {ticket.kind === "order" &&
+                (clientName.trim() !== ticket.clientName.trim() ||
+                  clientPhone.trim() !== ticket.clientPhone.trim() ||
+                  clientEmail.trim() !== ticket.clientEmail.trim()) ? (
+                  <div
+                    className="field-row"
+                    style={{
+                      background: "var(--brand-gold-soft)",
+                      borderTop: "1px solid var(--hairline)",
+                    }}
+                  >
+                    <span className="field-label">
+                      Contact info changed — where should this update apply?
+                    </span>
+                    <div className="mt-1 flex flex-wrap gap-3 text-xs font-medium">
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          checked={contactUpdateScope === "order_only"}
+                          name="contactUpdateScope"
+                          onChange={() => setContactUpdateScope("order_only")}
+                          type="radio"
+                          value="order_only"
+                        />
+                        <span>This order only</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          checked={contactUpdateScope === "customer_everywhere"}
+                          name="contactUpdateScope"
+                          onChange={() => setContactUpdateScope("customer_everywhere")}
+                          type="radio"
+                          value="customer_everywhere"
+                        />
+                        <span>Customer everywhere (Client Book)</span>
+                      </label>
+                    </div>
+                  </div>
+                ) : null}
               </div>
+
+              {ticket.kind === "order" ? (
+                <details
+                  className="rounded-2xl p-3.5"
+                  open={Boolean(rentalItem)}
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+                    <span>Rental Stand / Display Return</span>
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                      {rentalItem
+                        ? rentalReturned
+                          ? "Returned"
+                          : ticket.isRentalOverdue
+                            ? "Overdue!"
+                            : "Out"
+                        : "Optional"}
+                    </span>
+                  </summary>
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-item">
+                        Rental Item
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-rental-item"
+                        onChange={(e) => setRentalItem(e.target.value)}
+                        placeholder="e.g. Gold 14in cake stand"
+                        type="text"
+                        value={rentalItem}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-deposit">
+                        Rental Deposit ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-edit-rental-deposit"
+                        inputMode="decimal"
+                        onChange={(e) => setRentalDepositInput(e.target.value)}
+                        placeholder="50"
+                        type="text"
+                        value={rentalDepositInput}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-return">
+                        Return-by Date
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-rental-return"
+                        onChange={(e) => setRentalReturnBy(e.target.value)}
+                        type="date"
+                        value={rentalReturnBy}
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 self-end pb-2 text-xs font-semibold">
+                      <input
+                        checked={rentalReturned}
+                        onChange={(e) => setRentalReturned(e.target.checked)}
+                        type="checkbox"
+                      />
+                      <span>Rental returned</span>
+                    </label>
+                  </div>
+                </details>
+              ) : null}
 
               <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                 <button
@@ -1791,6 +2412,25 @@ function TicketInspectorDialog({
 
           {activeTab === "square" ? (
             <div className="space-y-4">
+              {ticket.squareSyncNeedsReview ? (
+                <div
+                  className="flex items-start gap-2.5 rounded-2xl px-4 py-3 text-xs font-medium"
+                  role="alert"
+                  style={{
+                    background: "var(--brand-rose-soft)",
+                    border: "1px solid var(--hairline)",
+                    color: "var(--brand-rose-deep)",
+                  }}
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    <strong>Needs Square review:</strong>{" "}
+                    {ticket.squareSyncReviewReason ??
+                      "This order has a refund row, so automatic Square payment sync is paused. Check Square manually if a later payment arrives."}
+                  </span>
+                </div>
+              ) : null}
+
               {/* Square Invoice Status Card */}
               <div
                 className="flex items-center justify-between gap-3 rounded-2xl p-4"
@@ -1923,7 +2563,7 @@ function TicketInspectorDialog({
                 </summary>
 
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {STUDIO_RECIPE_PRESETS.map((preset) => (
+                  {recipePresets.map((preset) => (
                     <button
                       className="flex items-center justify-between rounded-xl p-2.5 text-left transition-transform active:scale-98"
                       key={preset.id}
@@ -1978,6 +2618,159 @@ function TicketInspectorDialog({
                   </div>
                 ) : null}
               </details>
+
+              {/* Multi-Order Support: Add Tasting / Rental Order from an Inquiry without hiding it */}
+              {ticket.kind === "inquiry" && ticket.inquiryId ? (
+                <details
+                  className="rounded-2xl p-3.5"
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+                    <span>+ Add Tasting, Rental, or Add-On Order</span>
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                      Keeps inquiry open
+                    </span>
+                  </summary>
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-kind">
+                        Order Kind
+                      </label>
+                      <select
+                        className="field-input"
+                        id="studio-linked-kind"
+                        onChange={(e) => {
+                          const next = e.target.value as "tasting" | "rental" | "other";
+                          setLinkedOrderKind(next);
+                          if (next === "tasting") {
+                            setLinkedOrderLabel("Cake Tasting Box");
+                            setLinkedOrderAmount("20");
+                          } else if (next === "rental") {
+                            setLinkedOrderLabel("Cake Stand Rental");
+                          }
+                        }}
+                        value={linkedOrderKind}
+                      >
+                        <option value="tasting">Tasting</option>
+                        <option value="rental">Rental</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-price">
+                        Price ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-linked-price"
+                        inputMode="decimal"
+                        onChange={(e) => setLinkedOrderAmount(e.target.value)}
+                        value={linkedOrderAmount}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-label">
+                        Item Description
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-linked-label"
+                        onChange={(e) => setLinkedOrderLabel(e.target.value)}
+                        value={linkedOrderLabel}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-date">
+                        Pickup Date
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-linked-date"
+                        onChange={(e) => setLinkedOrderDate(e.target.value)}
+                        type="date"
+                        value={linkedOrderDate}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      className="btn-soft !px-3.5 !py-1.5 text-xs"
+                      disabled={isPending}
+                      onClick={handleCreateLinkedOrder}
+                      type="button"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Create Linked Order</span>
+                    </button>
+                  </div>
+                </details>
+              ) : null}
+
+              {/* Credit Toward Main Order (for Tasting / Rental / Other orders) */}
+              {ticket.kind === "order" && ticket.orderId && ticket.orderKind !== "main" ? (
+                <div
+                  className="space-y-2.5 rounded-2xl p-3.5"
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <div className="studio-h3">Credit Toward Main Order</div>
+                  <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                    Apply this {ticket.orderKind} payment (e.g. $20 tasting) toward a main order&apos;s balance.
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-[1fr_7rem_auto] sm:items-end">
+                    <div>
+                      <label className="field-label" htmlFor="studio-credit-target">
+                        Target Main Order
+                      </label>
+                      <select
+                        className="field-input"
+                        id="studio-credit-target"
+                        onChange={(e) => setCreditTargetId(e.target.value)}
+                        value={creditTargetId}
+                      >
+                        <option value="">No credit applied</option>
+                        {allOrderTickets
+                          .filter(
+                            (candidate) =>
+                              candidate.orderId &&
+                              candidate.orderId !== ticket.orderId &&
+                              candidate.orderKind === "main",
+                          )
+                          .map((candidate) => (
+                            <option key={candidate.orderId} value={candidate.orderId ?? ""}>
+                              {candidate.clientName} · {candidate.eventType} ({candidate.eventDate})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-credit-amount">
+                        Credit ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-credit-amount"
+                        inputMode="decimal"
+                        onChange={(e) => setCreditAmountInput(e.target.value)}
+                        value={creditAmountInput}
+                      />
+                    </div>
+                    <button
+                      className="btn-soft !px-3.5 !py-2 text-xs"
+                      disabled={isPending}
+                      onClick={handleApplyOrderCredit}
+                      type="button"
+                    >
+                      Save Credit
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {/* Primary Square Draft & Fallback Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
@@ -2288,26 +3081,98 @@ function TicketInspectorDialog({
           >
             {confirmingClose ? (
               <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5"
+                className="space-y-3 rounded-2xl p-3.5"
                 style={{
                   background: "var(--brand-rose-soft)",
                   border: "1px solid var(--hairline)",
                 }}
               >
-                <div className="min-w-0 flex-1">
+                <div>
                   <p className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
                     {ticket.stage === "baking"
-                      ? "Cancel this order & remove from Board?"
-                      : "Close as No Response / Declined?"}
+                      ? "Cancel this order & remove from Board & Calendar?"
+                      : "Close & remove from Board?"}
                   </p>
                   <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
-                    History stays saved in your tables &amp; Client Book.
-                    {ticket.squareInvoiceNumber
-                      ? ` Remember to cancel Square #${ticket.squareInvoiceNumber} if already sent.`
-                      : ""}
+                    History stays saved in your tables &amp; Client Book. Any linked Studio Calendar &amp; Skylight event will be removed.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="field-label" htmlFor="studio-close-reason">
+                      Close Reason
+                    </label>
+                    <select
+                      className="field-input"
+                      id="studio-close-reason"
+                      onChange={(e) => setCloseReason(e.target.value as StudioCloseReason)}
+                      value={closeReason}
+                    >
+                      <option value="no_response">No response</option>
+                      <option value="customer_declined">Customer declined</option>
+                      <option value="melissa_declined">Melissa declined</option>
+                      <option value="scam_spam">Scam / spam</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+
+                  {ticket.kind === "order" && ticket.totalPaidAmount > 0 ? (
+                    <div>
+                      <span className="field-label block">
+                        Paid Deposit ({formatMoney(ticket.totalPaidAmount)})
+                      </span>
+                      <div className="mt-1 grid grid-cols-2 gap-1.5">
+                        <button
+                          aria-pressed={depositDisposition === "keep"}
+                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          onClick={() => setDepositDisposition("keep")}
+                          style={{
+                            background:
+                              depositDisposition === "keep" ? "var(--ink-primary)" : "var(--bg-card)",
+                            color:
+                              depositDisposition === "keep" ? "var(--bg-canvas)" : "var(--ink-primary)",
+                          }}
+                          type="button"
+                        >
+                          Keep Deposit
+                        </button>
+                        <button
+                          aria-pressed={depositDisposition === "refund"}
+                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          onClick={() => setDepositDisposition("refund")}
+                          style={{
+                            background:
+                              depositDisposition === "refund"
+                                ? "var(--brand-rose-deep)"
+                                : "var(--bg-card)",
+                            color:
+                              depositDisposition === "refund" ? "#FFFFFF" : "var(--ink-primary)",
+                          }}
+                          type="button"
+                        >
+                          Record Refund
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {ticket.squareInvoiceNumber ? (
+                  <label className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--ink-primary)" }}>
+                    <input
+                      checked={cancelSquareOnClose}
+                      onChange={(e) => setCancelSquareOnClose(e.target.checked)}
+                      type="checkbox"
+                    />
+                    <span>
+                      Also cancel open Square invoice #{ticket.squareInvoiceNumber}
+                      {!squareConfigured ? " (Square API not configured)" : ""}
+                    </span>
+                  </label>
+                ) : null}
+
+                <div className="flex items-center justify-end gap-2">
                   <button
                     className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
                     disabled={isPending}

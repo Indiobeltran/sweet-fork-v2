@@ -23,6 +23,16 @@ describe("calendar capacity load distribution", () => {
     assert.deepEqual(distribution, [
       { dateKey: "2026-07-18", points: 2, isDue: true }
     ]);
+
+    const inProductionDist = getOrderLoadDistribution({
+      eventDate: "2026-07-18",
+      id: "order-in-prod",
+      items: [{ capacityPointsOverride: null, productId: "custom-cake", productType: "custom-cake", quantity: 1 }],
+      status: "in-production",
+    }, lookup);
+    assert.deepEqual(inProductionDist, [
+      { dateKey: "2026-07-18", points: 2, isDue: true }
+    ]);
   });
 
   it("8 pts / 2 prep days -> 2/3/3", () => {
