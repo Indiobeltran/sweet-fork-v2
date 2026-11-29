@@ -40,7 +40,9 @@ import {
 
 import {
   advanceStudioTicketStageAction,
+  applyOrderCreditAction,
   closeStudioTicketAction,
+  createLinkedOrderFromInquiryAction,
   dismissPickedUpOrderAction,
   quickPriceAndPushSquareAction,
   saveStudioTicketEditsAction,
@@ -794,6 +796,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       {/* Native <dialog closedby="any"> Ticket Inspector Sheet */}
       <TicketInspectorDialog
         activeTab={activeTab}
+        allOrderTickets={tickets.filter((item) => item.kind === "order" && item.orderId)}
         key={selectedTicket?.id ?? "closed-inspector"}
         onChangeTab={(tab) => runViewTransition(() => setActiveTab(tab))}
         onClose={() => setSelectedTicketId(null)}
@@ -1033,6 +1036,30 @@ function OrderPassCard({
             Sq #{ticket.squareInvoiceNumber}
           </span>
         ) : null}
+
+        {ticket.kind === "order" && ticket.orderKind !== "main" ? (
+          <span
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize"
+            style={{
+              background: "var(--brand-gold-soft)",
+              color: "var(--brand-gold-deep)",
+            }}
+          >
+            {ticket.orderKind}
+          </span>
+        ) : null}
+
+        {ticket.appliedCreditsTotal > 0 ? (
+          <span
+            className="mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+            style={{
+              background: "var(--brand-sage-soft)",
+              color: "var(--brand-sage)",
+            }}
+          >
+            −{formatMoney(ticket.appliedCreditsTotal)} credit
+          </span>
+        ) : null}
       </div>
 
       {/* Bottom Pass Footer: Relative Date / Review Prompt + 1-Tap Stage Advance */}
@@ -1143,6 +1170,7 @@ function OrderPassCard({
 
 function TicketInspectorDialog({
   activeTab,
+  allOrderTickets,
   onChangeTab,
   onClose,
   onNotify,
@@ -1152,6 +1180,7 @@ function TicketInspectorDialog({
   ticket,
 }: {
   activeTab: InspectorTabKey;
+  allOrderTickets: StudioBoardTicket[];
   onChangeTab: (tab: InspectorTabKey) => void;
   onClose: () => void;
   onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
@@ -1199,6 +1228,20 @@ function TicketInspectorDialog({
   const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
   const [copiedReply, setCopiedReply] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
+
+  // Linked Tasting / Rental order creation & tasting credit fields
+  const [linkedOrderKind, setLinkedOrderKind] = useState<"tasting" | "rental" | "other">("tasting");
+  const [linkedOrderLabel, setLinkedOrderLabel] = useState("Cake Tasting Box");
+  const [linkedOrderAmount, setLinkedOrderAmount] = useState("20");
+  const [linkedOrderDate, setLinkedOrderDate] = useState(ticket?.eventDate ?? "");
+  const [creditTargetId, setCreditTargetId] = useState(ticket?.creditTowardOrderId ?? "");
+  const [creditAmountInput, setCreditAmountInput] = useState(
+    ticket && ticket.creditAmount > 0
+      ? String(ticket.creditAmount)
+      : ticket && (ticket.totalPaidAmount > 0 || ticket.totalAmount > 0)
+        ? String(ticket.totalPaidAmount || ticket.totalAmount)
+        : "",
+  );
 
   const [isPending, startTransition] = useTransition();
 
@@ -1432,6 +1475,42 @@ function TicketInspectorDialog({
       if (res.ok) {
         onToggleReviewedLocal(ticket.id, reviewed);
       }
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handleCreateLinkedOrder() {
+    if (!ticket?.inquiryId) {
+      return;
+    }
+    const amount = Number(linkedOrderAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onNotify("Enter a valid dollar amount for the linked order.", "warning");
+      return;
+    }
+    startTransition(async () => {
+      const res = await createLinkedOrderFromInquiryAction({
+        eventDate: linkedOrderDate || ticket.eventDate,
+        inquiryId: ticket.inquiryId as string,
+        label: linkedOrderLabel,
+        orderKind: linkedOrderKind,
+        totalAmount: amount,
+      });
+      onNotify(res.message, res.ok ? "positive" : "warning");
+    });
+  }
+
+  function handleApplyOrderCredit() {
+    if (!ticket?.orderId) {
+      return;
+    }
+    const parsedCredit = Number(creditAmountInput) || 0;
+    startTransition(async () => {
+      const res = await applyOrderCreditAction({
+        creditAmount: parsedCredit,
+        sourceOrderId: ticket.orderId as string,
+        targetOrderId: creditTargetId || null,
+      });
       onNotify(res.message, res.ok ? "positive" : "warning");
     });
   }
@@ -2023,6 +2102,159 @@ function TicketInspectorDialog({
                   </div>
                 ) : null}
               </details>
+
+              {/* Multi-Order Support: Add Tasting / Rental Order from an Inquiry without hiding it */}
+              {ticket.kind === "inquiry" && ticket.inquiryId ? (
+                <details
+                  className="rounded-2xl p-3.5"
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+                    <span>+ Add Tasting, Rental, or Add-On Order</span>
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                      Keeps inquiry open
+                    </span>
+                  </summary>
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-kind">
+                        Order Kind
+                      </label>
+                      <select
+                        className="field-input"
+                        id="studio-linked-kind"
+                        onChange={(e) => {
+                          const next = e.target.value as "tasting" | "rental" | "other";
+                          setLinkedOrderKind(next);
+                          if (next === "tasting") {
+                            setLinkedOrderLabel("Cake Tasting Box");
+                            setLinkedOrderAmount("20");
+                          } else if (next === "rental") {
+                            setLinkedOrderLabel("Cake Stand Rental");
+                          }
+                        }}
+                        value={linkedOrderKind}
+                      >
+                        <option value="tasting">Tasting</option>
+                        <option value="rental">Rental</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-price">
+                        Price ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-linked-price"
+                        inputMode="decimal"
+                        onChange={(e) => setLinkedOrderAmount(e.target.value)}
+                        value={linkedOrderAmount}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-label">
+                        Item Description
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-linked-label"
+                        onChange={(e) => setLinkedOrderLabel(e.target.value)}
+                        value={linkedOrderLabel}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-linked-date">
+                        Pickup Date
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-linked-date"
+                        onChange={(e) => setLinkedOrderDate(e.target.value)}
+                        type="date"
+                        value={linkedOrderDate}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      className="btn-soft !px-3.5 !py-1.5 text-xs"
+                      disabled={isPending}
+                      onClick={handleCreateLinkedOrder}
+                      type="button"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Create Linked Order</span>
+                    </button>
+                  </div>
+                </details>
+              ) : null}
+
+              {/* Credit Toward Main Order (for Tasting / Rental / Other orders) */}
+              {ticket.kind === "order" && ticket.orderId && ticket.orderKind !== "main" ? (
+                <div
+                  className="space-y-2.5 rounded-2xl p-3.5"
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <div className="studio-h3">Credit Toward Main Order</div>
+                  <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                    Apply this {ticket.orderKind} payment (e.g. $20 tasting) toward a main order&apos;s balance.
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-[1fr_7rem_auto] sm:items-end">
+                    <div>
+                      <label className="field-label" htmlFor="studio-credit-target">
+                        Target Main Order
+                      </label>
+                      <select
+                        className="field-input"
+                        id="studio-credit-target"
+                        onChange={(e) => setCreditTargetId(e.target.value)}
+                        value={creditTargetId}
+                      >
+                        <option value="">No credit applied</option>
+                        {allOrderTickets
+                          .filter(
+                            (candidate) =>
+                              candidate.orderId &&
+                              candidate.orderId !== ticket.orderId &&
+                              candidate.orderKind === "main",
+                          )
+                          .map((candidate) => (
+                            <option key={candidate.orderId} value={candidate.orderId ?? ""}>
+                              {candidate.clientName} · {candidate.eventType} ({candidate.eventDate})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-credit-amount">
+                        Credit ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-credit-amount"
+                        inputMode="decimal"
+                        onChange={(e) => setCreditAmountInput(e.target.value)}
+                        value={creditAmountInput}
+                      />
+                    </div>
+                    <button
+                      className="btn-soft !px-3.5 !py-2 text-xs"
+                      disabled={isPending}
+                      onClick={handleApplyOrderCredit}
+                      type="button"
+                    >
+                      Save Credit
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {/* Primary Square Draft & Fallback Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">

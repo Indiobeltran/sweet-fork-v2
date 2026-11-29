@@ -506,4 +506,57 @@ describe("Picked Up cleanup and manual review linking", () => {
       [],
     );
   });
+
+  it("keeps an inquiry visible on the Board when it only has a tasting order and applies tasting credits to main orders", () => {
+    const weddingInquiry = makeInquiry({
+      id: "inq-wedding-1",
+      status: "reviewing",
+    });
+    const tastingOrder = makeOrder({
+      credit_amount: 20,
+      credit_toward_order_id: "ord-main-wedding",
+      id: "ord-tasting-1",
+      inquiry_id: "inq-wedding-1",
+      order_kind: "tasting",
+      status: "completed",
+      total_amount: 20,
+      payments: [{ amount: 20, payment_type: "full", status: "paid" }],
+    });
+
+    // While only a tasting order exists, weddingInquiry stays on the Board
+    const ticketsBeforeMain = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [weddingInquiry],
+      orders: [tastingOrder],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticketsBeforeMain.some((t) => t.id === "inq:inq-wedding-1"), true);
+    assert.equal(ticketsBeforeMain.some((t) => t.id === "ord:ord-tasting-1" && t.orderKind === "tasting"), true);
+
+    // Once a main order exists, weddingInquiry is hidden and the $20 tasting credit reduces balance due
+    const mainWeddingOrder = makeOrder({
+      balance_due_amount: 540,
+      deposit_due_amount: 270,
+      id: "ord-main-wedding",
+      inquiry_id: "inq-wedding-1",
+      order_kind: "main",
+      payments: [{ amount: 270, payment_type: "deposit", status: "paid" }],
+      status: "confirmed",
+      total_amount: 540,
+    });
+
+    const ticketsWithMain = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [weddingInquiry],
+      orders: [tastingOrder, mainWeddingOrder],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(ticketsWithMain.some((t) => t.id === "inq:inq-wedding-1"), false);
+    const mainTicket = ticketsWithMain.find((t) => t.id === "ord:ord-main-wedding")!;
+    assert.equal(mainTicket.appliedCreditsTotal, 20);
+    assert.equal(mainTicket.balanceDueAmount, 250);
+  });
 });

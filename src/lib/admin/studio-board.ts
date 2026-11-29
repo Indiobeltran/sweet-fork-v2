@@ -96,11 +96,14 @@ export type StudioTicketVipInfo = {
 };
 
 export type StudioBoardTicket = {
+  appliedCreditsTotal: number;
   balanceDueAmount: number;
   clientEmail: string;
   clientId: string | null;
   clientName: string;
   clientPhone: string;
+  creditAmount: number;
+  creditTowardOrderId: string | null;
   dateBadgeDay: string;
   dateBadgeMonth: string;
   depositDueAmount: number;
@@ -123,6 +126,7 @@ export type StudioBoardTicket = {
   nextStage: StudioBoardStage | null;
   nextStageActionLabel: string | null;
   orderId: string | null;
+  orderKind: Enums<"order_kind">;
   paymentStatus: Enums<"payment_status">;
   pinnedNoteId: string | null;
   preferredContact: Enums<"contact_preference">;
@@ -311,6 +315,9 @@ export type StudioBoardOrderSource = Pick<
   | "venue_address"
   | "venue_name"
 > & {
+  credit_amount?: number | null;
+  credit_toward_order_id?: string | null;
+  order_kind?: Enums<"order_kind"> | null;
   customers: Pick<
     CustomerRow,
     "email" | "full_name" | "id" | "notes" | "phone" | "preferred_contact"
@@ -1016,11 +1023,34 @@ export function buildStudioBoardTickets(params: {
   const reviewedNamesLower = params.reviewedNamesLower ?? new Set<string>();
   const reviewedOrderIds = params.reviewedOrderIds ?? new Set<string>();
 
+  // Only hide an inquiry from the Board once it has an active MAIN order (tasting/rental/other orders keep the inquiry visible)
   const convertedInquiryIds = new Set(
     params.orders
-      .filter((order) => order.status !== "cancelled" && Boolean(order.inquiry_id))
+      .filter(
+        (order) =>
+          order.status !== "cancelled" &&
+          Boolean(order.inquiry_id) &&
+          (order.order_kind ?? "main") === "main",
+      )
       .map((order) => order.inquiry_id as string),
   );
+
+  // Sum applied tasting/auxiliary credits pointing to each target order
+  const appliedCreditsByOrderId = new Map<string, number>();
+  for (const order of params.orders) {
+    if (
+      order.status !== "cancelled" &&
+      order.credit_toward_order_id &&
+      typeof order.credit_amount === "number" &&
+      order.credit_amount > 0
+    ) {
+      const prev = appliedCreditsByOrderId.get(order.credit_toward_order_id) ?? 0;
+      appliedCreditsByOrderId.set(
+        order.credit_toward_order_id,
+        roundMoney(prev + order.credit_amount),
+      );
+    }
+  }
 
   const tickets: StudioBoardTicket[] = [];
 
@@ -1123,11 +1153,14 @@ export function buildStudioBoardTickets(params: {
     const reviewSmsDraft = `Hi ${firstName}! Thank you again for letting The Sweet Fork bake for your ${inquiry.event_type.toLowerCase()}! If you loved your treats, a quick Google review means the world to my small studio: ${googleReviewUrl}`;
 
     tickets.push({
+      appliedCreditsTotal: 0,
       balanceDueAmount: totalAmount,
       clientEmail: inquiry.customer_email,
       clientId: matchedCustomerId,
       clientName: inquiry.customer_name,
       clientPhone: inquiry.customer_phone,
+      creditAmount: 0,
+      creditTowardOrderId: null,
       dateBadgeDay,
       dateBadgeMonth,
       depositDueAmount,
@@ -1167,6 +1200,7 @@ export function buildStudioBoardTickets(params: {
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: null,
+      orderKind: "main",
       paymentStatus: "unpaid",
       pinnedNoteId: pinnedNote?.id ?? null,
       preferredContact: inquiry.preferred_contact,
@@ -1302,12 +1336,22 @@ export function buildStudioBoardTickets(params: {
     const firstName = clientName.trim().split(/\s+/)[0] || "there";
     const reviewSmsDraft = `Hi ${firstName}! Thank you so much for trusting The Sweet Fork with your ${order.event_type.toLowerCase()}! If you have 30 seconds, a Google review helps my Centerville bakery so much: ${googleReviewUrl}`;
 
+    const orderKind: Enums<"order_kind"> = order.order_kind ?? "main";
+    const appliedCreditsTotal = appliedCreditsByOrderId.get(order.id) ?? 0;
+    const effectiveBalanceDue = Math.max(
+      roundMoney(paymentMetrics.balanceDue - appliedCreditsTotal),
+      0,
+    );
+
     tickets.push({
-      balanceDueAmount: paymentMetrics.balanceDue,
+      appliedCreditsTotal,
+      balanceDueAmount: effectiveBalanceDue,
       clientEmail,
       clientId: matchedCustomerId,
       clientName,
       clientPhone,
+      creditAmount: roundMoney(order.credit_amount ?? 0),
+      creditTowardOrderId: order.credit_toward_order_id ?? null,
       dateBadgeDay,
       dateBadgeMonth,
       depositDueAmount: effectiveDeposit,
@@ -1353,6 +1397,7 @@ export function buildStudioBoardTickets(params: {
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: order.id,
+      orderKind,
       paymentStatus: paymentMetrics.paymentStatus,
       pinnedNoteId: pinnedNote?.id ?? null,
       preferredContact,
@@ -1639,7 +1684,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     supabase
       .from("orders")
       .select(
-        "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
+        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
       )
       .neq("status", "cancelled")
       .order("event_date", { ascending: true })

@@ -200,8 +200,10 @@ async function autoBridgeInquiryToOrder(params: {
       .order("sort_order", { ascending: true }),
     supabase
       .from("orders")
-      .select("id, customer_id, total_amount, deposit_due_amount, status, confirmed_at, quoted_at")
+      .select("id, customer_id, total_amount, deposit_due_amount, status, confirmed_at, quoted_at, order_kind")
       .eq("inquiry_id", inquiryId)
+      .eq("order_kind", "main")
+      .neq("status", "cancelled")
       .maybeSingle(),
     supabase
       .from("inquiry_quotes")
@@ -405,6 +407,7 @@ async function autoBridgeInquiryToOrder(params: {
     internal_summary:
       inquiry.internal_summary ?? currentQuote?.customer_scope ?? inquiry.additional_notes,
     metadata: metadataBase,
+    order_kind: "main",
     payment_status: "unpaid",
     quoted_at: nowIso,
     status: targetStatus,
@@ -1268,4 +1271,197 @@ export async function toggleTicketReviewedAction(input: {
       ok: false,
     };
   }
+}
+
+export async function createLinkedOrderFromInquiryAction(input: {
+  eventDate: string;
+  inquiryId: string;
+  label: string;
+  orderKind: Exclude<Enums<"order_kind">, "main">;
+  totalAmount: number;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  const totalAmount = roundMoney(input.totalAmount);
+  if (!input.inquiryId || !Number.isFinite(totalAmount) || totalAmount <= 0) {
+    return { message: "Enter a valid price greater than $0.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    const { data: inquiry, error: inqError } = await supabase
+      .from("inquiries")
+      .select(
+        "id, customer_id, customer_name, customer_email, customer_phone, instagram_handle, preferred_contact, how_did_you_hear, event_type, event_date, fulfillment_method, delivery_window, venue_name, venue_address, submitted_at",
+      )
+      .eq("id", input.inquiryId)
+      .maybeSingle();
+
+    if (inqError || !inquiry) {
+      return { message: "Inquiry could not be loaded.", ok: false };
+    }
+
+    let customerId = inquiry.customer_id;
+    if (!customerId && inquiry.customer_email.trim()) {
+      const { data: matched } = await supabase
+        .from("customers")
+        .select("id")
+        .ilike("email", inquiry.customer_email.trim())
+        .limit(1)
+        .maybeSingle();
+      customerId = matched?.id ?? null;
+    }
+
+    if (!customerId) {
+      const { data: created, error: custError } = await supabase
+        .from("customers")
+        .insert({
+          email: inquiry.customer_email,
+          full_name: inquiry.customer_name,
+          instagram_handle: inquiry.instagram_handle,
+          last_inquiry_at: inquiry.submitted_at,
+          last_order_at: nowIso,
+          lead_source: inquiry.how_did_you_hear,
+          phone: inquiry.customer_phone,
+          preferred_contact: inquiry.preferred_contact,
+        })
+        .select("id")
+        .single();
+
+      if (custError || !created) {
+        return { message: "Could not create client record for linked order.", ok: false };
+      }
+      customerId = created.id;
+
+      const { error: linkCustErr } = await supabase
+        .from("inquiries")
+        .update({ customer_id: customerId })
+        .eq("id", inquiry.id);
+      if (linkCustErr) {
+        return { message: `Could not link client to inquiry: ${linkCustErr.message}`, ok: false };
+      }
+    }
+
+    const kindLabel =
+      input.orderKind === "tasting"
+        ? "Tasting"
+        : input.orderKind === "rental"
+          ? "Rental"
+          : "Add-on";
+    const summaryLabel = normalizeText(input.label) ?? `${kindLabel} · ${inquiry.event_type}`;
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(input.eventDate.trim())
+      ? input.eventDate.trim()
+      : inquiry.event_date;
+
+    const { data: createdOrder, error: orderErr } = await supabase
+      .from("orders")
+      .insert({
+        balance_due_amount: totalAmount,
+        customer_id: customerId,
+        deposit_due_amount: totalAmount,
+        event_date: targetDate,
+        event_type: `${kindLabel} (${inquiry.event_type})`,
+        fulfillment_method: "pickup",
+        fulfillment_window: inquiry.delivery_window,
+        inquiry_id: inquiry.id,
+        internal_summary: summaryLabel,
+        metadata: {},
+        order_kind: input.orderKind,
+        payment_status: "unpaid",
+        quoted_at: nowIso,
+        status: "quoted",
+        subtotal_amount: totalAmount,
+        tax_amount: 0,
+        total_amount: totalAmount,
+      })
+      .select("id")
+      .single();
+
+    if (orderErr || !createdOrder) {
+      return {
+        message: `Could not create ${kindLabel.toLowerCase()} order: ${orderErr?.message ?? "unknown error"}`,
+        ok: false,
+      };
+    }
+
+    const { error: itemErr } = await supabase.from("order_items").insert({
+      line_total: totalAmount,
+      order_id: createdOrder.id,
+      product_label: summaryLabel,
+      product_type: "custom-cake",
+      quantity: 1,
+      sort_order: 1,
+      unit_price: totalAmount,
+    });
+    if (itemErr) {
+      return {
+        message: `Order created, but line item failed: ${itemErr.message}`,
+        ok: false,
+        orderId: createdOrder.id,
+      };
+    }
+
+    revalidateStudioPaths(createdOrder.id, inquiry.id);
+    return {
+      message: `Created $${totalAmount} ${kindLabel} order — your main inquiry stays open on the Board.`,
+      ok: true,
+      orderId: createdOrder.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not create linked order.",
+      ok: false,
+    };
+  }
+}
+
+export async function applyOrderCreditAction(input: {
+  creditAmount: number;
+  sourceOrderId: string;
+  targetOrderId: string | null;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  if (!input.sourceOrderId) {
+    return { message: "Source order is required.", ok: false };
+  }
+
+  const normalizedCredit = input.targetOrderId ? roundMoney(input.creditAmount) : 0;
+  if (input.targetOrderId && (!Number.isFinite(normalizedCredit) || normalizedCredit < 0)) {
+    return { message: "Enter a valid non-negative credit amount.", ok: false };
+  }
+  if (input.targetOrderId && input.targetOrderId === input.sourceOrderId) {
+    return { message: "An order cannot credit toward itself.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("orders")
+    .update({
+      credit_amount: normalizedCredit,
+      credit_toward_order_id: input.targetOrderId,
+    })
+    .eq("id", input.sourceOrderId);
+
+  if (error) {
+    return { message: `Could not save order credit: ${error.message}`, ok: false };
+  }
+
+  revalidateStudioPaths(input.sourceOrderId, null);
+  if (input.targetOrderId) {
+    revalidateStudioPaths(input.targetOrderId, null);
+  }
+
+  return {
+    message: input.targetOrderId
+      ? `Applied $${normalizedCredit} credit toward the selected main order.`
+      : "Cleared order credit link.",
+    ok: true,
+    orderId: input.sourceOrderId,
+  };
 }
