@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { applyRefundToOrderNet, calculateOrderPaymentSnapshot, computeOrderNetTotal, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
+import { applyRefundToOrderNet, calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, resolveOrderTotalsFromGrandTotal, validateManualOrderPaymentAmounts } from "./order-payments.ts";
 
 describe("calculateOrderPaymentSnapshot", () => {
   it("reports unpaid when no payments exist", () => {
@@ -210,29 +210,43 @@ describe("calculateOrderPaymentSnapshot", () => {
     assert.equal(snapshot.paymentStatus, "paid");
   });
 
-  it("recomputes total = subtotal + delivery + tax - discount in one place so quote saves never drift on refunded orders", () => {
-    const recomputed = computeOrderNetTotal({
-      deliveryFee: 25,
-      discountAmount: 90,
-      subtotalAmount: 530,
+  it("treats Board quote input as grand total so saving unchanged Janiel Green and Tara totals is a no-op", () => {
+    // Janiel Green shape: subtotal 150, delivery 10, total 160 -> saving unchanged 160 stays 150 / 160
+    const janiel = resolveOrderTotalsFromGrandTotal({
+      deliveryFee: 10,
+      discountAmount: 0,
+      grandTotal: 160,
       taxAmount: 0,
     });
-    assert.equal(recomputed.subtotalAmount, 530);
-    assert.equal(recomputed.discountAmount, 90);
-    assert.equal(recomputed.totalAmount, 465);
+    assert.equal(janiel.totalAmount, 160);
+    assert.equal(janiel.subtotalAmount, 150);
+    assert.equal(janiel.deliveryFee, 10);
+    assert.equal(janiel.discountAmount, 0);
 
-    const afterSecondRefund = applyRefundToOrderNet(
+    // Tara after repair shape: subtotal 530, discount 90, total 440 -> saving unchanged 440 stays 530 / 440
+    const tara = resolveOrderTotalsFromGrandTotal({
+      deliveryFee: 0,
+      discountAmount: 90,
+      grandTotal: 440,
+      taxAmount: 0,
+    });
+    assert.equal(tara.totalAmount, 440);
+    assert.equal(tara.subtotalAmount, 530);
+    assert.equal(tara.discountAmount, 90);
+  });
+
+  it("applies refunds as current total minus refund delta without recomputing from subtotal/delivery parts (Bethany shape)", () => {
+    // Bethany shape: subtotal 200, delivery 40, total 280 (does not follow subtotal+delivery=total)
+    // A $30 refund must yield total = 250 and discount = 30 (NOT 200 + 40 - 30 = 210)
+    const bethanyAfterRefund = applyRefundToOrderNet(
       {
-        delivery_fee: 25,
-        discount_amount: 90,
-        subtotal_amount: 530,
-        tax_amount: 0,
-        total_amount: 465,
+        discount_amount: 0,
+        total_amount: 280,
       },
-      15,
+      30,
     );
-    assert.equal(afterSecondRefund.discount_amount, 105);
-    assert.equal(afterSecondRefund.total_amount, 450);
+    assert.equal(bethanyAfterRefund.discount_amount, 30);
+    assert.equal(bethanyAfterRefund.total_amount, 250);
   });
 
   it("counts adjustment payments toward the total", () => {

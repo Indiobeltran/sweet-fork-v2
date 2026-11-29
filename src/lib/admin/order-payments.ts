@@ -23,10 +23,17 @@ function roundMoney(amount: number): number {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
-export function computeOrderNetTotal(params: {
+/**
+ * Derive subtotal from an entered grand total so saving a pre-filled grand total
+ * on an order with delivery_fee, tax_amount, or discount_amount never double-counts.
+ *
+ * total    = enteredGrandTotal
+ * subtotal = max(enteredGrandTotal - delivery_fee - tax_amount + discount_amount, 0)
+ */
+export function resolveOrderTotalsFromGrandTotal(params: {
   deliveryFee?: number | null;
   discountAmount?: number | null;
-  subtotalAmount: number;
+  grandTotal: number;
   taxAmount?: number | null;
 }): {
   deliveryFee: number;
@@ -35,12 +42,12 @@ export function computeOrderNetTotal(params: {
   taxAmount: number;
   totalAmount: number;
 } {
-  const subtotalAmount = Math.max(roundMoney(params.subtotalAmount), 0);
+  const totalAmount = Math.max(roundMoney(params.grandTotal), 0);
   const discountAmount = Math.max(roundMoney(Number(params.discountAmount ?? 0)), 0);
   const deliveryFee = Math.max(roundMoney(Number(params.deliveryFee ?? 0)), 0);
   const taxAmount = Math.max(roundMoney(Number(params.taxAmount ?? 0)), 0);
-  const totalAmount = Math.max(
-    roundMoney(subtotalAmount + deliveryFee + taxAmount - discountAmount),
+  const subtotalAmount = Math.max(
+    roundMoney(totalAmount - deliveryFee - taxAmount + discountAmount),
     0,
   );
   return {
@@ -52,12 +59,14 @@ export function computeOrderNetTotal(params: {
   };
 }
 
+/**
+ * Apply a refund delta directly against the order's current total_amount and discount_amount
+ * (never recomputing total from subtotal + delivery + tax - discount, which would shift
+ * legacy orders whose stored total does not follow that formula).
+ */
 export function applyRefundToOrderNet(
   order: {
-    delivery_fee?: number | null;
     discount_amount?: number | null;
-    subtotal_amount?: number | null;
-    tax_amount?: number | null;
     total_amount: number;
   },
   refundDelta: number,
@@ -68,20 +77,6 @@ export function applyRefundToOrderNet(
   const delta = roundMoney(refundDelta);
   const currentDiscount = Number.isFinite(order.discount_amount) ? Number(order.discount_amount) : 0;
   const nextDiscount = Math.max(roundMoney(currentDiscount + delta), 0);
-
-  if (typeof order.subtotal_amount === "number" && Number.isFinite(order.subtotal_amount)) {
-    const computed = computeOrderNetTotal({
-      deliveryFee: order.delivery_fee,
-      discountAmount: nextDiscount,
-      subtotalAmount: order.subtotal_amount,
-      taxAmount: order.tax_amount,
-    });
-    return {
-      discount_amount: computed.discountAmount,
-      total_amount: computed.totalAmount,
-    };
-  }
-
   const nextTotal = Math.max(roundMoney(order.total_amount - delta), 0);
   return {
     discount_amount: nextDiscount,

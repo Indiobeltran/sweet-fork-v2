@@ -18,7 +18,7 @@ import {
 import {
   applyRefundToOrderNet,
   calculateOrderPaymentSnapshot,
-  computeOrderNetTotal,
+  resolveOrderTotalsFromGrandTotal,
 } from "@/lib/admin/order-payments";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
@@ -928,19 +928,21 @@ export async function quickPriceAndPushSquareAction(input: {
         return { message: "Order could not be found.", ok: false };
       }
 
-      // Recompute total = subtotal + delivery + tax - discount in one place so existing refund discounts never drift
-      const computedTotals = computeOrderNetTotal({
+      // The Board price field holds the grand total (ticket.totalAmount):
+      // keep total = entered and derive subtotal = entered - delivery - tax + discount
+      // so saving an unchanged pre-filled price is a strict no-op and Square gets the grand total.
+      const resolvedTotals = resolveOrderTotalsFromGrandTotal({
         deliveryFee: orderRow.delivery_fee,
         discountAmount: orderRow.discount_amount,
-        subtotalAmount: totalAmount,
+        grandTotal: totalAmount,
         taxAmount: orderRow.tax_amount,
       });
-      const effectiveDepositDue = Math.min(depositDueAmount, computedTotals.totalAmount);
+      const effectiveDepositDue = Math.min(depositDueAmount, resolvedTotals.totalAmount);
 
       const paymentSnapshot = calculateOrderPaymentSnapshot(
         {
           deposit_due_amount: effectiveDepositDue,
-          total_amount: computedTotals.totalAmount,
+          total_amount: resolvedTotals.totalAmount,
         },
         orderRow.payments ?? [],
       );
@@ -954,8 +956,8 @@ export async function quickPriceAndPushSquareAction(input: {
           ...(orderRow.status === "draft"
             ? { quoted_at: orderRow.quoted_at ?? new Date().toISOString(), status: "quoted" }
             : {}),
-          subtotal_amount: computedTotals.subtotalAmount,
-          total_amount: computedTotals.totalAmount,
+          subtotal_amount: resolvedTotals.subtotalAmount,
+          total_amount: resolvedTotals.totalAmount,
         })
         .eq("id", targetOrderId);
       assertSupabaseOk(priceUpdateErr, "Could not save quote price");
@@ -970,7 +972,7 @@ export async function quickPriceAndPushSquareAction(input: {
         fulfillmentMethod: orderRow.fulfillment_method,
         itemSummary: orderRow.internal_summary ?? orderRow.event_type,
         timeWindow: orderRow.fulfillment_window ?? "",
-        totalAmount: computedTotals.totalAmount,
+        totalAmount: resolvedTotals.totalAmount,
       });
     } else {
       return { message: "Ticket identifier is missing.", ok: false };

@@ -29,7 +29,7 @@
      `node scripts/studio/repair-square-payments.mjs --dry-run`
   3. **Run the repair script with `--apply`** (Square-API verified, voids duplicates without deleting, idempotent):
      `node scripts/studio/repair-square-payments.mjs --apply`
-  4. **Run ONE test Square sync from the Netlify deploy preview or a local checkout of `antigravity/studio-admin-hardening-suite` — NEVER from prod `/admin`** (prod still runs old code until Step 6!). Confirm **0 new duplicate payment rows** are inserted, Tara shows `\$440` net / `\$0` balance with a `"Needs Square review"` badge, and Melanie shows `\$0` balance / `\$20` tip.
+  4. **Run ONE test Square sync from the Netlify deploy preview or a local checkout of `antigravity/studio-admin-hardening-suite` — NEVER from prod `/admin`** (prod still runs old code until Step 6!). Note that a preview/local sync **writes directly to PROD** and therefore needs **prod Supabase + Square credentials**. Confirm **0 new principal payment rows; any new tip rows must match a tip visible in Square**, Tara shows `\$440` net / `\$0` balance with a `"Needs Square review"` badge, and Melanie shows `\$0` balance / `\$20` tip.
   5. **Set `CRON_SECRET` in Netlify environment variables** (for `netlify/functions/daily-square-sync.mts` → `POST /api/cron/square-sync`).
   6. **Merge PR #18 into `main`** immediately so Netlify auto-deploys the new code (and re-enable the Square webhook if paused).
   7. **Turn on Leaked-Password Protection** in **Supabase Dashboard → Authentication → Attack Protection**.
