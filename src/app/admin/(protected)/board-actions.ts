@@ -3,6 +3,11 @@
 import { revalidatePath } from "next/cache";
 
 import { requireAdmin } from "@/lib/auth";
+import { buildOrderCalendarTimestamps } from "@/lib/business-time";
+import {
+  isGoogleCalendarConfigured,
+  pushOrderToGoogleCalendar,
+} from "@/lib/admin/google-calendar-sync";
 import {
   applyManualReviewedToggle,
   MANUAL_REVIEWED_CLIENTS_SETTING_KEY,
@@ -77,15 +82,22 @@ async function ensureOrderCalendarRow(
     venueAddress: string | null;
     venueName: string | null;
   },
-) {
-  const { data: existing } = await supabase
+): Promise<{ syncedToGoogle: boolean; warning: string | null }> {
+  const { data: existing, error: lookupError } = await supabase
     .from("calendar_entries")
     .select("id")
     .eq("order_id", params.orderId)
     .limit(1)
     .maybeSingle();
 
-  const startsAt = `${params.eventDate.slice(0, 10)}T17:00:00.000Z`;
+  if (lookupError) {
+    throw new Error(`Unable to check calendar entry: ${lookupError.message}`);
+  }
+
+  const { allDay, endsAtIso, startsAtIso } = buildOrderCalendarTimestamps(
+    params.eventDate,
+    params.fulfillmentWindow,
+  );
   const locationText =
     params.fulfillmentMethod === "delivery"
       ? params.venueName ?? params.venueAddress ?? "Northern Utah delivery"
@@ -93,33 +105,55 @@ async function ensureOrderCalendarRow(
   const title = `${params.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${params.customerName} · ${params.eventType}`;
 
   if (existing?.id) {
-    await supabase
+    const { error: updateError } = await supabase
       .from("calendar_entries")
       .update({
-        all_day: !params.fulfillmentWindow,
+        all_day: allDay,
+        ends_at: endsAtIso,
         entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
         location_text: locationText,
-        starts_at: startsAt,
+        starts_at: startsAtIso,
         title,
       })
       .eq("id", existing.id);
-    return;
+
+    if (updateError) {
+      throw new Error(`Unable to update calendar entry: ${updateError.message}`);
+    }
+  } else {
+    const { error: insertError } = await supabase.from("calendar_entries").insert({
+      all_day: allDay,
+      customer_id: params.customerId,
+      ends_at: endsAtIso,
+      entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+      inquiry_id: params.inquiryId,
+      is_private: false,
+      location_text: locationText,
+      notes: params.fulfillmentWindow
+        ? `Window: ${params.fulfillmentWindow}`
+        : "Scheduled from Studio Board",
+      order_id: params.orderId,
+      starts_at: startsAtIso,
+      title,
+    });
+
+    if (insertError) {
+      throw new Error(`Unable to create calendar entry: ${insertError.message}`);
+    }
   }
 
-  await supabase.from("calendar_entries").insert({
-    all_day: !params.fulfillmentWindow,
-    customer_id: params.customerId,
-    entry_type: params.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
-    inquiry_id: params.inquiryId,
-    is_private: false,
-    location_text: locationText,
-    notes: params.fulfillmentWindow
-      ? `Window: ${params.fulfillmentWindow}`
-      : "Scheduled from Studio Board",
-    order_id: params.orderId,
-    starts_at: startsAt,
-    title,
-  });
+  if (isGoogleCalendarConfigured()) {
+    const pushResult = await pushOrderToGoogleCalendar(params.orderId);
+    if (pushResult.ok) {
+      return { syncedToGoogle: true, warning: null };
+    }
+    return {
+      syncedToGoogle: false,
+      warning: `Saved on Studio Calendar, but Google Calendar sync failed: ${pushResult.message}`,
+    };
+  }
+
+  return { syncedToGoogle: false, warning: null };
 }
 
 async function autoBridgeInquiryToOrder(params: {
@@ -925,7 +959,7 @@ export async function advanceStudioTicketStageAction(input: {
           })
           .eq("id", order.id);
 
-        await ensureOrderCalendarRow(supabase, {
+        const calendarOutcome = await ensureOrderCalendarRow(supabase, {
           customerId: order.customer_id,
           customerName: order.customers?.full_name ?? "Sweet Fork Client",
           eventDate: order.event_date,
@@ -940,7 +974,11 @@ export async function advanceStudioTicketStageAction(input: {
 
         revalidateStudioPaths(order.id, order.inquiry_id);
         return {
-          message: "Locked onto Baking & scheduled on Calendar.",
+          message: calendarOutcome.warning
+            ? `Locked onto Baking. ${calendarOutcome.warning}`
+            : calendarOutcome.syncedToGoogle
+              ? "Locked onto Baking & pushed to Google Calendar / Skylight."
+              : "Locked onto Baking & scheduled on Studio Calendar.",
           ok: true,
           orderId: order.id,
         };

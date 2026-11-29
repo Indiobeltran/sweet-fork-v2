@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { BUSINESS_TIME_ZONE, addBusinessDateDays, getBusinessDateKey } from "../business-time.ts";
+import { BUSINESS_TIME_ZONE, addBusinessDateDays, buildOrderCalendarTimestamps, getBusinessDateKey } from "../business-time.ts";
 import type { Enums, Json, TablesInsert } from "@/types/supabase.generated";
 
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -1271,7 +1271,10 @@ export async function pushOrderToGoogleCalendar(
 
   const entryType: Enums<"calendar_entry_type"> =
     typedOrder.fulfillment_method === "delivery" ? "delivery" : "pickup";
-  const startsAtIso = buildCalendarEntryStartIso(typedOrder.event_date);
+  const calendarWindow = buildOrderCalendarTimestamps(
+    typedOrder.event_date,
+    typedOrder.fulfillment_window,
+  );
   const nextNotes = upsertGcalMarkerInNotes(linkedEntry?.notes, finalEventId);
   const locationText =
     [typedOrder.venue_name, typedOrder.venue_address || typedOrder.delivery_address]
@@ -1283,9 +1286,9 @@ export async function pushOrderToGoogleCalendar(
       .from("calendar_entries")
       .update({
         title: eventPayload.summary,
-        starts_at: startsAtIso,
-        ends_at: startsAtIso,
-        all_day: !("dateTime" in eventPayload.start),
+        starts_at: calendarWindow.startsAtIso,
+        ends_at: calendarWindow.endsAtIso,
+        all_day: calendarWindow.allDay,
         location_text: locationText,
         notes: nextNotes,
       })
@@ -1312,16 +1315,16 @@ export async function pushOrderToGoogleCalendar(
   }
 
   const insertPayload: TablesInsert<"calendar_entries"> = {
-    all_day: !("dateTime" in eventPayload.start),
+    all_day: calendarWindow.allDay,
     customer_id: typedOrder.customer_id,
-    ends_at: startsAtIso,
+    ends_at: calendarWindow.endsAtIso,
     entry_type: entryType,
     inquiry_id: typedOrder.inquiry_id,
     is_private: false,
     location_text: locationText,
     notes: nextNotes,
     order_id: typedOrder.id,
-    starts_at: startsAtIso,
+    starts_at: calendarWindow.startsAtIso,
     title: eventPayload.summary,
   };
 

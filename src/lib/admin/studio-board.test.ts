@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, PICKED_UP_BOARD_WINDOW_DAYS, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -435,5 +435,43 @@ describe("Picked Up cleanup and manual review linking", () => {
     });
     assert.deepEqual(removed.customerIds, []);
     assert.deepEqual(removed.orderIds, []);
+  });
+
+  it("only marks Skylight synced when a Google Calendar event ID marker exists", () => {
+    const localOnly = resolveSkylightStatus({
+      calendarEntries: [
+        {
+          entry_type: "pickup",
+          id: "cal-local",
+          inquiry_id: null,
+          notes: "Window: 10:30 AM",
+          order_id: "ord-local",
+          starts_at: "2026-12-12T17:30:00.000Z",
+          title: "Pickup: Hannah Brooks",
+        },
+      ],
+      inquiryId: null,
+      orderId: "ord-local",
+    });
+    assert.equal(localOnly.status, "not_synced");
+    assert.equal(localOnly.label, "Not on Skylight");
+
+    const synced = resolveSkylightStatus({
+      calendarEntries: [
+        {
+          entry_type: "pickup",
+          id: "cal-synced",
+          inquiry_id: null,
+          notes: "Window: 10:30 AM\n[gcal:evt_abc123]",
+          order_id: "ord-synced",
+          starts_at: "2026-12-12T17:30:00.000Z",
+          title: "Pickup: Hannah Brooks",
+        },
+      ],
+      inquiryId: null,
+      orderId: "ord-synced",
+    });
+    assert.equal(synced.status, "synced");
+    assert.equal(synced.label, "On Skylight");
   });
 });

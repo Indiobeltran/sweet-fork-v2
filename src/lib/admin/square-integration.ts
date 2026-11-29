@@ -1,6 +1,10 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { buildOrderCalendarTimestamps } from "../business-time.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { isGoogleCalendarConfigured, pushOrderToGoogleCalendar } from "./google-calendar-sync.ts";
 import type { Database, Enums, Json, Tables, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
 
 type OrderRow = Tables<"orders">;
@@ -339,37 +343,68 @@ function createDefaultSupabasePersistenceAdapter(): SquarePersistenceAdapter {
 
   return {
     async ensureOrderCalendarEntry(input) {
-      const { data: existing } = await supabase
+      const { allDay, endsAtIso, startsAtIso } = buildOrderCalendarTimestamps(
+        input.eventDate,
+        input.fulfillmentWindow,
+      );
+      const locationText =
+        input.fulfillmentMethod === "delivery"
+          ? input.venueName ?? input.venueAddress ?? "Northern Utah delivery"
+          : "Centerville studio pickup";
+      const title = `${input.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${input.customerName} · ${input.eventType}`;
+
+      const { data: existing, error: existingError } = await supabase
         .from("calendar_entries")
         .select("id")
         .eq("order_id", input.orderId)
         .limit(1)
         .maybeSingle();
 
-      if (existing?.id) {
-        return;
+      if (existingError) {
+        throw existingError;
       }
 
-      const startsAt = `${input.eventDate.slice(0, 10)}T17:00:00.000Z`;
-      const locationText =
-        input.fulfillmentMethod === "delivery"
-          ? input.venueName ?? input.venueAddress ?? "Northern Utah delivery"
-          : "Centerville studio pickup";
+      if (existing?.id) {
+        const { error: updateError } = await supabase
+          .from("calendar_entries")
+          .update({
+            all_day: allDay,
+            ends_at: endsAtIso,
+            entry_type: input.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+            location_text: locationText,
+            starts_at: startsAtIso,
+            title,
+          })
+          .eq("id", existing.id);
+        if (updateError) {
+          throw updateError;
+        }
+      } else {
+        const { error: insertError } = await supabase.from("calendar_entries").insert({
+          all_day: allDay,
+          customer_id: input.customerId,
+          ends_at: endsAtIso,
+          entry_type: input.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
+          inquiry_id: input.inquiryId,
+          is_private: false,
+          location_text: locationText,
+          notes: input.fulfillmentWindow
+            ? `Window: ${input.fulfillmentWindow}`
+            : "Auto-scheduled when Square deposit locked Baking.",
+          order_id: input.orderId,
+          starts_at: startsAtIso,
+          title,
+        });
+        if (insertError) {
+          throw insertError;
+        }
+      }
 
-      await supabase.from("calendar_entries").insert({
-        all_day: !input.fulfillmentWindow,
-        customer_id: input.customerId,
-        entry_type: input.fulfillmentMethod === "delivery" ? "delivery" : "pickup",
-        inquiry_id: input.inquiryId,
-        is_private: false,
-        location_text: locationText,
-        notes: input.fulfillmentWindow
-          ? `Window: ${input.fulfillmentWindow}`
-          : "Auto-scheduled when Square deposit locked Baking.",
-        order_id: input.orderId,
-        starts_at: startsAt,
-        title: `${input.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}: ${input.customerName} · ${input.eventType}`,
-      });
+      if (isGoogleCalendarConfigured()) {
+        await pushOrderToGoogleCalendar(input.orderId).catch(() => {
+          // Non-fatal: local calendar entry is saved; manual Reconcile/Push can retry.
+        });
+      }
     },
 
     async findOrderForSquareInvoice(lookup) {

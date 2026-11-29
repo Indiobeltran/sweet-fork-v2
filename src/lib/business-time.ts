@@ -140,6 +140,88 @@ export function getBusinessDayUtcRange(dateKey: string) {
   };
 }
 
+function parseClockMentions(
+  windowText: string | null | undefined,
+): Array<{ hours: number; minutes: number }> {
+  if (!windowText) {
+    return [];
+  }
+
+  const results: Array<{ hours: number; minutes: number }> = [];
+  const amPmPattern = /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = amPmPattern.exec(windowText)) !== null) {
+    const rawHour = Number(match[1]);
+    const minutes = match[2] ? Number(match[2]) : 0;
+    const meridiem = match[3].toUpperCase();
+    const hours =
+      meridiem === "PM"
+        ? rawHour === 12
+          ? 12
+          : rawHour + 12
+        : rawHour === 12
+          ? 0
+          : rawHour;
+    results.push({ hours, minutes });
+  }
+
+  if (results.length > 0) {
+    return results;
+  }
+
+  const twentyFourHourPattern = /\b([01]?\d|2[0-3]):([0-5]\d)\b/g;
+  while ((match = twentyFourHourPattern.exec(windowText)) !== null) {
+    results.push({
+      hours: Number(match[1]),
+      minutes: Number(match[2]),
+    });
+  }
+
+  return results;
+}
+
+export function buildOrderCalendarTimestamps(
+  eventDate: string,
+  fulfillmentWindow?: string | null,
+): {
+  allDay: boolean;
+  endsAtIso: string;
+  startsAtIso: string;
+} {
+  const dateKey = eventDate.slice(0, 10);
+  const times = parseClockMentions(fulfillmentWindow);
+
+  if (times.length === 0) {
+    const noonDenver = businessWallTimeToUtc(dateKey, 12, 0, 0, 0);
+    return {
+      allDay: true,
+      endsAtIso: noonDenver.toISOString(),
+      startsAtIso: noonDenver.toISOString(),
+    };
+  }
+
+  const startTime = times[0]!;
+  const startDate = businessWallTimeToUtc(dateKey, startTime.hours, startTime.minutes, 0, 0);
+
+  let endDate: Date;
+  if (times.length >= 2) {
+    const second = times[1]!;
+    const candidateEnd = businessWallTimeToUtc(dateKey, second.hours, second.minutes, 0, 0);
+    endDate =
+      candidateEnd.getTime() > startDate.getTime()
+        ? candidateEnd
+        : new Date(startDate.getTime() + 60 * 60 * 1000);
+  } else {
+    endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
+  }
+
+  return {
+    allDay: false,
+    endsAtIso: endDate.toISOString(),
+    startsAtIso: startDate.toISOString(),
+  };
+}
+
 export function formatBusinessDate(
   value: string | Date,
   options: Intl.DateTimeFormatOptions = {

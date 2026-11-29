@@ -829,7 +829,10 @@ export function buildFallbackIntakeReview(params: {
   };
 }
 
-function resolveSkylightStatus(params: {
+const STUDIO_GCAL_SYNCED_MARKER_REGEX = /\[gcal:([^\s[\]]+)\]/i;
+const STUDIO_GCAL_FUZZY_MARKER_REGEX = /\[gcal-match:([^\s[\]|]+)(?:\|([^\]]*))?\]/i;
+
+export function resolveSkylightStatus(params: {
   calendarEntries: StudioBoardCalendarEntryRow[];
   inquiryId: string | null;
   orderId: string | null;
@@ -844,16 +847,31 @@ function resolveSkylightStatus(params: {
     return { label: "Not on Skylight", status: "not_synced" };
   }
 
+  // Only show "On Skylight" when an actual Google Calendar event ID marker is stored
+  const hasSyncedGcalEvent = matching.some((entry) =>
+    STUDIO_GCAL_SYNCED_MARKER_REGEX.test(entry.notes ?? ""),
+  );
+
+  if (hasSyncedGcalEvent) {
+    return { label: "On Skylight", status: "synced" };
+  }
+
   const hasFuzzy = matching.some((entry) => {
-    const notes = (entry.notes ?? "").toLowerCase();
-    return notes.includes("gcal-fuzzy") || notes.includes("fuzzy_match") || notes.includes("fuzzy match");
+    const notes = entry.notes ?? "";
+    const lower = notes.toLowerCase();
+    return (
+      STUDIO_GCAL_FUZZY_MARKER_REGEX.test(notes) ||
+      lower.includes("gcal-fuzzy") ||
+      lower.includes("fuzzy_match") ||
+      lower.includes("fuzzy match")
+    );
   });
 
   if (hasFuzzy) {
     return { label: "GCal Match", status: "fuzzy_match" };
   }
 
-  return { label: "On Skylight", status: "synced" };
+  return { label: "Not on Skylight", status: "not_synced" };
 }
 
 function resolveVipHistory(params: {
