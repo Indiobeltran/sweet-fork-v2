@@ -119,6 +119,7 @@ export type StudioBoardTicket = {
   items: StudioTicketItemSummary[];
   kind: "inquiry" | "order";
   kitchenNotes: string;
+  lockBakingBlockers: string[];
   nextStage: StudioBoardStage | null;
   nextStageActionLabel: string | null;
   orderId: string | null;
@@ -951,6 +952,38 @@ function resolveVipHistory(params: {
   };
 }
 
+export function getLockBakingBlockers(input: {
+  finalizedPrice: number | null | undefined;
+  fulfillmentMethod: Enums<"fulfillment_method">;
+  timeWindow: string | null | undefined;
+  venueAddress: string | null | undefined;
+}): string[] {
+  const blockers: string[] = [];
+
+  if (
+    typeof input.finalizedPrice !== "number" ||
+    !Number.isFinite(input.finalizedPrice) ||
+    input.finalizedPrice <= 0
+  ) {
+    blockers.push("Quote needed");
+  }
+
+  if (!input.timeWindow || input.timeWindow.trim().length === 0) {
+    blockers.push(
+      input.fulfillmentMethod === "delivery" ? "Add delivery time" : "Add pickup time",
+    );
+  }
+
+  if (
+    input.fulfillmentMethod === "delivery" &&
+    (!input.venueAddress || input.venueAddress.trim().length === 0)
+  ) {
+    blockers.push("Add delivery address");
+  }
+
+  return blockers;
+}
+
 export function shouldHidePickedUpOrderFromBoard(params: {
   eventDate: string;
   metadata: Json | null | undefined;
@@ -1125,6 +1158,12 @@ export function buildStudioBoardTickets(params: {
       items: mappedItems,
       kind: "inquiry",
       kitchenNotes: pinnedNote?.note_body ?? inquiry.internal_summary ?? "",
+      lockBakingBlockers: getLockBakingBlockers({
+        finalizedPrice: currentQuote?.final_price ?? 0,
+        fulfillmentMethod: inquiry.fulfillment_method,
+        timeWindow,
+        venueAddress: inquiry.venue_address,
+      }),
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: null,
@@ -1305,6 +1344,12 @@ export function buildStudioBoardTickets(params: {
         sortedItems[0]?.kitchen_notes ??
         order.internal_summary ??
         "",
+      lockBakingBlockers: getLockBakingBlockers({
+        finalizedPrice: order.total_amount,
+        fulfillmentMethod: order.fulfillment_method,
+        timeWindow,
+        venueAddress: order.delivery_address ?? order.venue_address,
+      }),
       nextStage: nextStageInfo.nextStage,
       nextStageActionLabel: nextStageInfo.actionLabel,
       orderId: order.id,

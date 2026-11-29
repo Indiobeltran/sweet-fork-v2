@@ -1049,26 +1049,49 @@ function OrderPassCard({
         </span>
 
         {ticket.nextStage && ticket.nextStageActionLabel ? (
-          <button
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
-            disabled={isAdvancing}
-            onClick={(event) => onAdvance(event, ticket)}
-            style={{
-              background:
-                ticket.nextStage === "baking"
-                  ? "var(--brand-gold-soft)"
-                  : "var(--bg-inset)",
-              border: "1px solid var(--hairline)",
-              color:
-                ticket.nextStage === "baking"
-                  ? "var(--brand-gold-deep)"
-                  : "var(--ink-primary)",
-            }}
-            type="button"
-          >
-            <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
+          ticket.nextStage === "baking" && ticket.lockBakingBlockers.length > 0 ? (
+            <button
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen(
+                  ticket,
+                  ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
+                );
+              }}
+              style={{
+                background: "var(--brand-rose-soft)",
+                border: "1px solid var(--hairline)",
+                color: "var(--brand-rose-deep)",
+              }}
+              title={`Fix before locking Baking: ${ticket.lockBakingBlockers.join(", ")}`}
+              type="button"
+            >
+              <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{ticket.lockBakingBlockers[0]}</span>
+            </button>
+          ) : (
+            <button
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              disabled={isAdvancing}
+              onClick={(event) => onAdvance(event, ticket)}
+              style={{
+                background:
+                  ticket.nextStage === "baking"
+                    ? "var(--brand-gold-soft)"
+                    : "var(--bg-inset)",
+                border: "1px solid var(--hairline)",
+                color:
+                  ticket.nextStage === "baking"
+                    ? "var(--brand-gold-deep)"
+                    : "var(--ink-primary)",
+              }}
+              type="button"
+            >
+              <span>{isAdvancing ? "Moving…" : ticket.nextStageActionLabel}</span>
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )
         ) : ticket.stage === "picked-up" ? (
           <div className="flex items-center gap-1.5">
             {!ticket.hasLeftReview && ticket.reviewSmsHref ? (
@@ -1337,6 +1360,16 @@ function TicketInspectorDialog({
     if (!ticket || targetStage === ticket.stage) {
       return;
     }
+    if (targetStage === "baking" && ticket.lockBakingBlockers.length > 0) {
+      onNotify(
+        `Cannot lock Baking yet: ${ticket.lockBakingBlockers.join(", ")}.`,
+        "warning",
+      );
+      onChangeTab(
+        ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
+      );
+      return;
+    }
     startTransition(async () => {
       const res = await advanceStudioTicketStageAction({
         inquiryId: ticket.inquiryId,
@@ -1515,6 +1548,18 @@ function TicketInspectorDialog({
               );
             })}
           </div>
+          {(ticket.stage === "inquiries" || ticket.stage === "quoted") &&
+          ticket.lockBakingBlockers.length > 0 ? (
+            <p
+              className="mt-2 flex items-center gap-1.5 text-xs font-medium"
+              style={{ color: "var(--brand-rose-deep)" }}
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>
+                Needed before Lock Baking: {ticket.lockBakingBlockers.join(" · ")}
+              </span>
+            </p>
+          ) : null}
 
           {/* 3 Segmented Inspector Tabs */}
           <div

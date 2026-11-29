@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, getLockBakingBlockers, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -473,5 +473,37 @@ describe("Picked Up cleanup and manual review linking", () => {
     });
     assert.equal(synced.status, "synced");
     assert.equal(synced.label, "On Skylight");
+  });
+
+  it("blocks Lock Baking until finalized price, time window, and delivery address are present", () => {
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 0,
+        fulfillmentMethod: "pickup",
+        timeWindow: null,
+        venueAddress: null,
+      }),
+      ["Quote needed", "Add pickup time"],
+    );
+
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 280,
+        fulfillmentMethod: "delivery",
+        timeWindow: "",
+        venueAddress: "",
+      }),
+      ["Add delivery time", "Add delivery address"],
+    );
+
+    assert.deepEqual(
+      getLockBakingBlockers({
+        finalizedPrice: 280,
+        fulfillmentMethod: "delivery",
+        timeWindow: "2:00 PM",
+        venueAddress: "123 Center St, Centerville, UT",
+      }),
+      [],
+    );
   });
 });

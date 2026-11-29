@@ -22,6 +22,7 @@ import {
 } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
+  getLockBakingBlockers,
   type StudioBoardStage,
 } from "@/lib/admin/studio-board";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -220,6 +221,7 @@ async function autoBridgeInquiryToOrder(params: {
     throw new Error("Inquiry could not be loaded for Studio order conversion.");
   }
 
+  // Never fall back to inquiry.estimated_max / estimated_min — require a real finalized quote or explicit price.
   const resolvedTotal =
     params.explicitTotalAmount !== undefined &&
     params.explicitTotalAmount !== null &&
@@ -227,7 +229,23 @@ async function autoBridgeInquiryToOrder(params: {
       ? roundMoney(params.explicitTotalAmount)
       : currentQuote && currentQuote.final_price > 0
         ? roundMoney(currentQuote.final_price)
-        : roundMoney(inquiry.estimated_max ?? inquiry.estimated_min ?? 0);
+        : existingOrder && existingOrder.total_amount > 0
+          ? roundMoney(existingOrder.total_amount)
+          : 0;
+
+  if (targetStatus === "confirmed") {
+    const blockers = getLockBakingBlockers({
+      finalizedPrice: resolvedTotal,
+      fulfillmentMethod: inquiry.fulfillment_method,
+      timeWindow: inquiry.delivery_window,
+      venueAddress: inquiry.venue_address,
+    });
+    if (blockers.length > 0) {
+      throw new Error(`Cannot lock Baking yet: ${blockers.join(", ")}.`);
+    }
+  } else if (resolvedTotal <= 0) {
+    throw new Error("Quote needed before creating an order from this inquiry.");
+  }
 
   const resolvedDeposit =
     params.explicitDepositAmount !== undefined &&
@@ -929,7 +947,7 @@ export async function advanceStudioTicketStageAction(input: {
       const { data: order } = await supabase
         .from("orders")
         .select(
-          "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
+          "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
         )
         .eq("id", input.orderId)
         .maybeSingle();
@@ -951,6 +969,19 @@ export async function advanceStudioTicketStageAction(input: {
       }
 
       if (input.targetStage === "baking") {
+        const blockers = getLockBakingBlockers({
+          finalizedPrice: order.total_amount,
+          fulfillmentMethod: order.fulfillment_method,
+          timeWindow: order.fulfillment_window,
+          venueAddress: order.delivery_address ?? order.venue_address,
+        });
+        if (blockers.length > 0) {
+          return {
+            message: `Cannot lock Baking yet: ${blockers.join(", ")}.`,
+            ok: false,
+            orderId: order.id,
+          };
+        }
         await supabase
           .from("orders")
           .update({
