@@ -609,4 +609,51 @@ describe("Picked Up cleanup and manual review linking", () => {
     assert.equal(tickets[0]?.isRentalOverdue, true);
     assert.equal(tickets[0]?.rentalItem, "Gold Pedestal Cake Stand");
   });
+
+  it("recomputes intake-review missing flags live instead of trusting a stale stored snapshot", () => {
+    const editedInquiry = makeInquiry({
+      delivery_window: "10:30 AM",
+      fulfillment_method: "pickup",
+      id: "inq-live-recompute",
+      inquiry_items: [
+        {
+          cookie_count: null,
+          cupcake_count: null,
+          design_notes: "Ivory buttercream",
+          flavor_notes: "Lemon elderflower",
+          id: "ii-live-1",
+          kit_count: null,
+          macaron_count: null,
+          product_label: "Custom Cake",
+          product_type: "custom-cake",
+          quantity: 1,
+          servings: 24,
+          size_label: "8-inch",
+          sort_order: 1,
+          tiers: null,
+          wedding_servings: null,
+        },
+      ],
+      metadata: {
+        intakeReview: {
+          attentionNotes: [],
+          missingFlags: ["Flavor selection needed", "Pickup time window needed"],
+          reviewedBy: "instant-rules",
+          status: "needs_follow_up",
+        },
+      },
+      status: "reviewing",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [editedInquiry],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(tickets[0]?.intakeReview.missingFlags.length, 0);
+    assert.equal(tickets[0]?.intakeReview.status, "ready");
+  });
 });

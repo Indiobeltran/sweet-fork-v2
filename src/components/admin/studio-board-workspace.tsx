@@ -1378,6 +1378,9 @@ function TicketInspectorDialog({
   const [clientName, setClientName] = useState(ticket?.clientName ?? "");
   const [clientPhone, setClientPhone] = useState(ticket?.clientPhone ?? "");
   const [clientEmail, setClientEmail] = useState(ticket?.clientEmail ?? "");
+  const [contactUpdateScope, setContactUpdateScope] = useState<
+    "order_only" | "customer_everywhere"
+  >("customer_everywhere");
   const [eventDate, setEventDate] = useState(ticket?.eventDate ?? "");
   const [eventType, setEventType] = useState(ticket?.eventType ?? "");
   const [fulfillmentMethod, setFulfillmentMethod] = useState<"pickup" | "delivery">(
@@ -1519,6 +1522,7 @@ function TicketInspectorDialog({
         clientId: ticket.clientId,
         clientName,
         clientPhone,
+        contactUpdateScope: ticket.kind === "order" ? contactUpdateScope : "customer_everywhere",
         designNotes,
         eventDate,
         eventType,
@@ -2157,6 +2161,44 @@ function TicketInspectorDialog({
                     />
                   </div>
                 </div>
+                {ticket.kind === "order" &&
+                (clientName.trim() !== ticket.clientName.trim() ||
+                  clientPhone.trim() !== ticket.clientPhone.trim() ||
+                  clientEmail.trim() !== ticket.clientEmail.trim()) ? (
+                  <div
+                    className="field-row"
+                    style={{
+                      background: "var(--brand-gold-soft)",
+                      borderTop: "1px solid var(--hairline)",
+                    }}
+                  >
+                    <span className="field-label">
+                      Contact info changed — where should this update apply?
+                    </span>
+                    <div className="mt-1 flex flex-wrap gap-3 text-xs font-medium">
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          checked={contactUpdateScope === "order_only"}
+                          name="contactUpdateScope"
+                          onChange={() => setContactUpdateScope("order_only")}
+                          type="radio"
+                          value="order_only"
+                        />
+                        <span>This order only</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          checked={contactUpdateScope === "customer_everywhere"}
+                          name="contactUpdateScope"
+                          onChange={() => setContactUpdateScope("customer_everywhere")}
+                          type="radio"
+                          value="customer_everywhere"
+                        />
+                        <span>Customer everywhere (Client Book)</span>
+                      </label>
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               {ticket.kind === "order" ? (

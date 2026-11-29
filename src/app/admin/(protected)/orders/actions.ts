@@ -1077,7 +1077,7 @@ export async function updateOrderDetails(formData: FormData) {
   const { data: currentOrder, error: currentOrderError } = await supabase
     .from("orders")
     .select(
-      "id, customer_id, inquiry_id, metadata, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at",
+      "id, customer_id, inquiry_id, order_kind, metadata, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -1129,6 +1129,22 @@ export async function updateOrderDetails(formData: FormData) {
 
   if (updateError) {
     redirectWithNotice(redirectTarget, "order-error");
+  }
+
+  // Keep linked inquiry synchronized for main orders when editing event date, time window, or address
+  if (currentOrder.inquiry_id && (currentOrder.order_kind ?? "main") === "main") {
+    await supabase
+      .from("inquiries")
+      .update({
+        delivery_window: fulfillmentWindow,
+        event_date: eventDate,
+        event_type: eventType,
+        fulfillment_method: fulfillmentMethod as Enums<"fulfillment_method">,
+        internal_summary: internalSummary,
+        venue_address: deliveryAddress ?? venueAddress,
+        venue_name: venueName,
+      })
+      .eq("id", currentOrder.inquiry_id);
   }
 
   await syncOrderPaymentState(orderId);

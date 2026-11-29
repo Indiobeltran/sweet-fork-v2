@@ -735,39 +735,7 @@ export function buildFallbackIntakeReview(params: {
   const rootMeta = isJsonRecord(params.storedMetadata) ? params.storedMetadata : null;
   const storedIntake = rootMeta && isRecord(rootMeta.intakeReview) ? rootMeta.intakeReview : null;
 
-  if (storedIntake) {
-    const missingFlags = readStringArray(storedIntake.missingFlags);
-    const attentionNotes = readStringArray(storedIntake.attentionNotes);
-    const firstName = params.clientName.trim().split(/\s+/)[0] || "there";
-    const smsDraft =
-      readTrimmedString(storedIntake.smsDraft) ??
-      `Hi ${firstName}! This is Melissa at The Sweet Fork. Thank you so much for your ${params.eventType.toLowerCase()} inquiry for ${params.eventDate}!`;
-    const emailSubject =
-      readTrimmedString(storedIntake.emailSubject) ??
-      `Your ${params.eventType} inquiry with The Sweet Fork (${params.eventDate})`;
-    const emailBody =
-      readTrimmedString(storedIntake.emailBody) ?? smsDraft;
-    const reviewedBy =
-      storedIntake.reviewedBy === "hydrogen" ? "hydrogen" : "instant-rules";
-    const status =
-      storedIntake.status === "needs_follow_up" || missingFlags.length > 0
-        ? "needs_follow_up"
-        : "ready";
-
-    return {
-      attentionNotes,
-      emailBody,
-      emailSubject,
-      generatedAt: readTrimmedString(storedIntake.generatedAt) ?? new Date().toISOString(),
-      mailtoHref: buildMailtoActionHref(params.clientEmail, emailSubject, emailBody),
-      missingFlags,
-      reviewedBy,
-      smsDraft,
-      smsHref: buildSmsActionHref(params.clientPhone, smsDraft),
-      status,
-    };
-  }
-
+  // Always recompute missingFlags & attentionNotes live from current fields (never trust stale snapshot flags)
   const missingFlags: string[] = [];
   const attentionNotes: string[] = [];
 
@@ -826,29 +794,46 @@ export function buildFallbackIntakeReview(params: {
           .join(", ")}?`
       : " Everything looks clear on my end—I'll put your custom quote together shortly!";
 
-  const smsDraft = `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${params.eventDate}!${askQuestions}`;
-  const emailSubject = `The Sweet Fork · ${params.eventType} on ${params.eventDate}`;
-  const emailBody = [
-    `Hi ${firstName},`,
-    "",
-    `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${params.eventDate}!`,
-    missingFlags.length > 0
-      ? `Before I send over your Square quote, could you confirm:\n${missingFlags.map((flag) => `- ${flag}`).join("\n")}`
-      : "I have all the details I need to prepare your custom quote and Square deposit invoice.",
-    "",
-    "Warmly,",
-    "Melissa",
-    "The Sweet Fork · Centerville, UT",
-  ].join("\n");
+  const storedFlags = storedIntake ? readStringArray(storedIntake.missingFlags) : [];
+  const storedFlagsMatchLive =
+    storedIntake !== null &&
+    storedFlags.length === missingFlags.length &&
+    storedFlags.every((flag, idx) => flag === missingFlags[idx]);
+
+  const smsDraft =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.smsDraft) : null) ??
+    `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${params.eventDate}!${askQuestions}`;
+  const emailSubject =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailSubject) : null) ??
+    `The Sweet Fork · ${params.eventType} on ${params.eventDate}`;
+  const emailBody =
+    (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailBody) : null) ??
+    [
+      `Hi ${firstName},`,
+      "",
+      `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${params.eventDate}!`,
+      missingFlags.length > 0
+        ? `Before I send over your Square quote, could you confirm:\n${missingFlags.map((flag) => `- ${flag}`).join("\n")}`
+        : "I have all the details I need to prepare your custom quote and Square deposit invoice.",
+      "",
+      "Warmly,",
+      "Melissa",
+      "The Sweet Fork · Centerville, UT",
+    ].join("\n");
+
+  const reviewedBy =
+    storedFlagsMatchLive && storedIntake?.reviewedBy === "hydrogen" ? "hydrogen" : "instant-rules";
 
   return {
     attentionNotes,
     emailBody,
     emailSubject,
-    generatedAt: new Date().toISOString(),
+    generatedAt:
+      (storedFlagsMatchLive ? readTrimmedString(storedIntake?.generatedAt) : null) ??
+      new Date().toISOString(),
     mailtoHref: buildMailtoActionHref(params.clientEmail, emailSubject, emailBody),
     missingFlags,
-    reviewedBy: "instant-rules",
+    reviewedBy,
     smsDraft,
     smsHref: buildSmsActionHref(params.clientPhone, smsDraft),
     status: missingFlags.length > 0 ? "needs_follow_up" : "ready",
@@ -1305,9 +1290,20 @@ export function buildStudioBoardTickets(params: {
     const squareStatus = orderMeta ? readTrimmedString(orderMeta.squareInvoiceStatus) : null;
     const workflowDesignNotes = orderMeta ? readTrimmedString(orderMeta.designNotes) : null;
 
-    const clientName = order.customers?.full_name ?? "Sweet Fork Client";
-    const clientEmail = order.customers?.email ?? "";
-    const clientPhone = order.customers?.phone ?? "";
+    const contactOverride =
+      orderMeta && isRecord(orderMeta.contactOverride) ? orderMeta.contactOverride : null;
+    const clientName =
+      (contactOverride && readTrimmedString(contactOverride.name)) ??
+      order.customers?.full_name ??
+      "Sweet Fork Client";
+    const clientEmail =
+      (contactOverride && readTrimmedString(contactOverride.email)) ??
+      order.customers?.email ??
+      "";
+    const clientPhone =
+      (contactOverride && readTrimmedString(contactOverride.phone)) ??
+      order.customers?.phone ??
+      "";
     const preferredContact = order.customers?.preferred_contact ?? "text";
 
     const pinnedNote =

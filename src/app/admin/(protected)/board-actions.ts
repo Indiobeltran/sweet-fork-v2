@@ -550,6 +550,7 @@ export async function saveStudioTicketEditsAction(input: {
   clientId: string | null;
   clientName: string;
   clientPhone: string;
+  contactUpdateScope?: "order_only" | "customer_everywhere";
   designNotes: string;
   eventDate: string;
   eventType: string;
@@ -600,7 +601,7 @@ export async function saveStudioTicketEditsAction(input: {
     if (input.kind === "order" && input.orderId) {
       const { data: currentOrder, error: orderLoadError } = await supabase
         .from("orders")
-        .select("id, customer_id, inquiry_id, metadata, status")
+        .select("id, customer_id, inquiry_id, order_kind, metadata, status")
         .eq("id", input.orderId)
         .maybeSingle();
 
@@ -609,9 +610,24 @@ export async function saveStudioTicketEditsAction(input: {
         return { message: "Order could not be found.", ok: false };
       }
 
-      const nextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
+      const contactScope = input.contactUpdateScope ?? "customer_everywhere";
+      const baseNextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
         designNotes,
       });
+      const metaObj =
+        baseNextMeta && typeof baseNextMeta === "object" && !Array.isArray(baseNextMeta)
+          ? ({ ...baseNextMeta } as Record<string, Json>)
+          : {};
+
+      if (contactScope === "order_only") {
+        metaObj.contactOverride = {
+          email: clientEmail ?? "",
+          name: clientName,
+          phone: clientPhone ?? "",
+        };
+      } else {
+        delete metaObj.contactOverride;
+      }
 
       const rentalItem = normalizeText(input.rentalItem);
       const rentalDepositAmount =
@@ -635,7 +651,7 @@ export async function saveStudioTicketEditsAction(input: {
           fulfillment_method: fulfillmentMethod,
           fulfillment_window: timeWindow,
           internal_summary: itemLabel,
-          metadata: nextMeta,
+          metadata: metaObj,
           production_notes: kitchenNotes,
           ...(input.rentalItem !== undefined
             ? {
@@ -651,18 +667,21 @@ export async function saveStudioTicketEditsAction(input: {
         .eq("id", currentOrder.id);
       assertSupabaseOk(orderUpdateError, "Could not save order details");
 
-      const { error: customerUpdateError } = await supabase
-        .from("customers")
-        .update({
-          ...(clientEmail ? { email: clientEmail } : {}),
-          full_name: clientName,
-          phone: clientPhone,
-        })
-        .eq("id", currentOrder.customer_id);
-      assertSupabaseOk(customerUpdateError, "Could not update client contact info");
+      if (contactScope === "customer_everywhere") {
+        const { error: customerUpdateError } = await supabase
+          .from("customers")
+          .update({
+            ...(clientEmail ? { email: clientEmail } : {}),
+            full_name: clientName,
+            phone: clientPhone,
+          })
+          .eq("id", currentOrder.customer_id);
+        assertSupabaseOk(customerUpdateError, "Could not update client contact info");
+      }
 
+      let linkedInquiryItemId: string | null = null;
       if (input.primaryItemId) {
-        const { error: itemUpdateError } = await supabase
+        const { data: updatedItem, error: itemUpdateError } = await supabase
           .from("order_items")
           .update({
             design_notes: designNotes,
@@ -671,8 +690,47 @@ export async function saveStudioTicketEditsAction(input: {
             ...(itemLabel ? { product_label: itemLabel } : {}),
           })
           .eq("id", input.primaryItemId)
-          .eq("order_id", currentOrder.id);
+          .eq("order_id", currentOrder.id)
+          .select("inquiry_item_id")
+          .maybeSingle();
         assertSupabaseOk(itemUpdateError, "Could not save order item details");
+        linkedInquiryItemId = updatedItem?.inquiry_item_id ?? null;
+      }
+
+      // Keep linked inquiry in sync when editing a main order's event/address/window/items
+      if (currentOrder.inquiry_id && (currentOrder.order_kind ?? "main") === "main") {
+        const { error: inqSyncErr } = await supabase
+          .from("inquiries")
+          .update({
+            ...(contactScope === "customer_everywhere"
+              ? {
+                  ...(clientEmail ? { customer_email: clientEmail } : {}),
+                  customer_name: clientName,
+                  ...(clientPhone ? { customer_phone: clientPhone } : {}),
+                }
+              : {}),
+            delivery_window: timeWindow,
+            event_date: eventDate,
+            event_type: eventType,
+            fulfillment_method: fulfillmentMethod,
+            internal_summary: itemLabel,
+            venue_address: venueAddress,
+            venue_name: venueName,
+          })
+          .eq("id", currentOrder.inquiry_id);
+        assertSupabaseOk(inqSyncErr, "Order saved, but linked inquiry could not sync");
+
+        if (linkedInquiryItemId) {
+          const { error: inqItemSyncErr } = await supabase
+            .from("inquiry_items")
+            .update({
+              design_notes: designNotes,
+              flavor_notes: flavorSummary,
+              ...(itemLabel ? { product_label: itemLabel } : {}),
+            })
+            .eq("id", linkedInquiryItemId);
+          assertSupabaseOk(inqItemSyncErr, "Order item saved, but linked inquiry item could not sync");
+        }
       }
 
       if (kitchenNotes) {
