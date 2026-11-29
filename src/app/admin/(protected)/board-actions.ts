@@ -21,6 +21,8 @@ import {
   isSquareConfigured,
   pushOrderDraftToSquare,
   syncRecentSquareInvoices,
+  UNMATCHED_SQUARE_INVOICES_SETTING_KEY,
+  type UnmatchedSquareInvoice,
 } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
@@ -1669,4 +1671,229 @@ export async function applyOrderCreditAction(input: {
     ok: true,
     orderId: input.sourceOrderId,
   };
+}
+
+async function removeUnmatchedSquareInvoiceFromCache(
+  supabase: ReturnType<typeof createAdminClient>,
+  invoiceId: string,
+): Promise<void> {
+  const { data } = await supabase
+    .from("site_settings")
+    .select("value_json")
+    .eq("setting_key", UNMATCHED_SQUARE_INVOICES_SETTING_KEY)
+    .maybeSingle();
+
+  const raw =
+    data?.value_json && typeof data.value_json === "object" && !Array.isArray(data.value_json)
+      ? (data.value_json as Record<string, Json>)
+      : null;
+  const list = Array.isArray(raw?.invoices) ? raw.invoices : [];
+  const filtered = list.filter(
+    (entry) =>
+      !(
+        entry &&
+        typeof entry === "object" &&
+        !Array.isArray(entry) &&
+        (entry as Record<string, Json>).invoiceId === invoiceId
+      ),
+  );
+
+  await supabase.from("site_settings").upsert(
+    {
+      category_key: "integrations",
+      description: "Recent Square invoices not yet linked to a Studio order.",
+      is_public: false,
+      label: "Unmatched Square Invoices",
+      setting_key: UNMATCHED_SQUARE_INVOICES_SETTING_KEY,
+      value_json: {
+        invoices: filtered as Json,
+        lastSyncedAt: new Date().toISOString(),
+      },
+    },
+    { onConflict: "setting_key" },
+  );
+}
+
+export async function createOrderFromSquareInvoiceAction(
+  invoice: UnmatchedSquareInvoice,
+): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  const supabase = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  try {
+    let customerId: string | null = null;
+    if (invoice.customerEmail) {
+      const { data: matched } = await supabase
+        .from("customers")
+        .select("id")
+        .ilike("email", invoice.customerEmail.trim())
+        .limit(1)
+        .maybeSingle();
+      customerId = matched?.id ?? null;
+    }
+
+    if (!customerId) {
+      const { data: createdCustomer, error: custErr } = await supabase
+        .from("customers")
+        .insert({
+          email: invoice.customerEmail,
+          full_name: invoice.customerName || "Square Customer",
+          last_order_at: nowIso,
+          lead_source: "square-invoice",
+          phone: invoice.customerPhone,
+          preferred_contact: invoice.customerPhone ? "text" : "email",
+        })
+        .select("id")
+        .single();
+      assertSupabaseOk(custErr, "Could not create customer from Square invoice");
+      if (!createdCustomer) {
+        return { message: "Could not create customer from Square invoice.", ok: false };
+      }
+      customerId = createdCustomer.id;
+    }
+
+    const totalAmount = roundMoney(Math.max(invoice.amountDollars, invoice.completedDollars));
+    const depositDueAmount = roundMoney(totalAmount * 0.5);
+    const eventDate =
+      invoice.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(invoice.eventDate)
+        ? invoice.eventDate
+        : nowIso.slice(0, 10);
+
+    const { data: createdOrder, error: orderErr } = await supabase
+      .from("orders")
+      .insert({
+        balance_due_amount: Math.max(roundMoney(totalAmount - invoice.completedDollars), 0),
+        confirmed_at: invoice.completedDollars > 0 ? nowIso : null,
+        customer_id: customerId,
+        deposit_due_amount: depositDueAmount,
+        event_date: eventDate,
+        event_type: "Custom Order",
+        fulfillment_method: "pickup",
+        internal_summary: invoice.title || `Square Invoice #${invoice.invoiceNumber}`,
+        metadata: {
+          squareInvoiceId: invoice.invoiceId,
+          squareInvoiceNumber: invoice.invoiceNumber,
+          squareInvoiceStatus: invoice.status,
+          ...(invoice.publicUrl ? { squareInvoiceUrl: invoice.publicUrl } : {}),
+          ...(invoice.squareOrderId ? { squareOrderId: invoice.squareOrderId } : {}),
+        },
+        order_kind: "main",
+        payment_status: "unpaid",
+        quoted_at: nowIso,
+        status: invoice.completedDollars > 0 ? "confirmed" : "quoted",
+        subtotal_amount: totalAmount,
+        tax_amount: 0,
+        total_amount: totalAmount,
+      })
+      .select("id")
+      .single();
+
+    assertSupabaseOk(orderErr, "Could not create Studio order from Square invoice");
+    if (!createdOrder) {
+      return { message: "Could not create Studio order from Square invoice.", ok: false };
+    }
+
+    const { error: itemErr } = await supabase.from("order_items").insert({
+      line_total: totalAmount,
+      order_id: createdOrder.id,
+      product_label: invoice.title || `Square Invoice #${invoice.invoiceNumber}`,
+      product_type: "custom-cake",
+      quantity: 1,
+      sort_order: 1,
+      unit_price: totalAmount,
+    });
+    assertSupabaseOk(itemErr, "Order created, but line item could not be added");
+
+    await removeUnmatchedSquareInvoiceFromCache(supabase, invoice.invoiceId);
+    if (isSquareConfigured()) {
+      await syncRecentSquareInvoices().catch(() => {
+        // Non-fatal follow-up sync
+      });
+    }
+
+    revalidateStudioPaths(createdOrder.id, null);
+    return {
+      message: `Created Studio order from Square #${invoice.invoiceNumber} (${invoice.customerName}).`,
+      ok: true,
+      orderId: createdOrder.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not create order from Square invoice.",
+      ok: false,
+    };
+  }
+}
+
+export async function linkSquareInvoiceToOrderAction(input: {
+  invoice: UnmatchedSquareInvoice;
+  orderId: string;
+}): Promise<StudioActionResponse> {
+  await requireAdmin();
+
+  if (!input.orderId || !input.invoice.invoiceId) {
+    return { message: "Select a Studio order to link this Square invoice.", ok: false };
+  }
+
+  const supabase = createAdminClient();
+  try {
+    const { data: order, error: loadErr } = await supabase
+      .from("orders")
+      .select("id, inquiry_id, metadata")
+      .eq("id", input.orderId)
+      .maybeSingle();
+    assertSupabaseOk(loadErr, "Could not load selected Studio order");
+    if (!order) {
+      return { message: "Selected Studio order could not be found.", ok: false };
+    }
+
+    const existingMeta =
+      order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+        ? ({ ...order.metadata } as Record<string, Json>)
+        : {};
+
+    const { error: updateErr } = await supabase
+      .from("orders")
+      .update({
+        metadata: {
+          ...existingMeta,
+          squareInvoiceId: input.invoice.invoiceId,
+          squareInvoiceNumber: input.invoice.invoiceNumber,
+          squareInvoiceStatus: input.invoice.status,
+          ...(input.invoice.publicUrl ? { squareInvoiceUrl: input.invoice.publicUrl } : {}),
+          ...(input.invoice.squareOrderId
+            ? { squareOrderId: input.invoice.squareOrderId }
+            : {}),
+        },
+      })
+      .eq("id", order.id);
+    assertSupabaseOk(updateErr, "Could not link Square invoice to order");
+
+    await removeUnmatchedSquareInvoiceFromCache(supabase, input.invoice.invoiceId);
+    if (isSquareConfigured()) {
+      await syncRecentSquareInvoices().catch(() => {
+        // Non-fatal follow-up sync
+      });
+    }
+
+    revalidateStudioPaths(order.id, order.inquiry_id);
+    return {
+      message: `Linked Square #${input.invoice.invoiceNumber} and synced payments.`,
+      ok: true,
+      orderId: order.id,
+    };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not link Square invoice to order.",
+      ok: false,
+    };
+  }
 }

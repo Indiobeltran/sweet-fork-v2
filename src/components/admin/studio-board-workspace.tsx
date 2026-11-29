@@ -43,13 +43,16 @@ import {
   applyOrderCreditAction,
   closeStudioTicketAction,
   createLinkedOrderFromInquiryAction,
+  createOrderFromSquareInvoiceAction,
   dismissPickedUpOrderAction,
+  linkSquareInvoiceToOrderAction,
   quickPriceAndPushSquareAction,
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
   toggleTicketReviewedAction,
   type StudioCloseReason,
 } from "@/app/admin/(protected)/board-actions";
+import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
   buildMailtoActionHref,
@@ -166,6 +169,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   } | null>(null);
   const [advancingTicketId, setAdvancingTicketId] = useState<string | null>(null);
   const [isSyncingSquare, startSyncTransition] = useTransition();
+  const [unmatchedInvoices, setUnmatchedInvoices] = useState<UnmatchedSquareInvoice[]>(
+    initialData.unmatchedSquareInvoices ?? [],
+  );
+  const [linkTargetByInvoiceId, setLinkTargetByInvoiceId] = useState<Record<string, string>>({});
+  const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stageRefs = useRef<Record<StudioBoardStage, HTMLElement | null>>({
@@ -177,7 +185,8 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
   useEffect(() => {
     setTickets(initialData.tickets);
-  }, [initialData.tickets]);
+    setUnmatchedInvoices(initialData.unmatchedSquareInvoices ?? []);
+  }, [initialData.tickets, initialData.unmatchedSquareInvoices]);
 
   useEffect(() => {
     if (typeof HTMLElement !== "undefined") {
@@ -368,6 +377,33 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
         router.refresh();
       }
     });
+  }
+
+  async function handleCreateOrderFromSquareInvoice(invoice: UnmatchedSquareInvoice) {
+    setBusyInvoiceId(invoice.invoiceId);
+    const res = await createOrderFromSquareInvoiceAction(invoice);
+    setBusyInvoiceId(null);
+    if (res.ok) {
+      setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
+      router.refresh();
+    }
+    setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
+  }
+
+  async function handleLinkSquareInvoice(invoice: UnmatchedSquareInvoice) {
+    const orderId = linkTargetByInvoiceId[invoice.invoiceId];
+    if (!orderId) {
+      setToastBanner({ message: "Choose an existing Studio order to link first.", tone: "warning" });
+      return;
+    }
+    setBusyInvoiceId(invoice.invoiceId);
+    const res = await linkSquareInvoiceToOrderAction({ invoice, orderId });
+    setBusyInvoiceId(null);
+    if (res.ok) {
+      setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
+      router.refresh();
+    }
+    setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
   }
 
   function openInspector(ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) {
@@ -674,6 +710,117 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
+      ) : null}
+
+      {/* Unmatched Square Invoices ("Needs an order") */}
+      {unmatchedInvoices.length > 0 ? (
+        <details
+          className="well-tray space-y-2.5 !p-3.5"
+          open
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.75}
+                style={{ color: "var(--brand-gold-deep)" }}
+              />
+              <span className="studio-h3">
+                Square Invoices — Needs an Order ({unmatchedInvoices.length})
+              </span>
+            </div>
+            <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+              Created directly in Square
+            </span>
+          </summary>
+
+          <div className="grid gap-2.5 md:grid-cols-2">
+            {unmatchedInvoices.map((inv) => {
+              const isBusy = busyInvoiceId === inv.invoiceId;
+              const orderTickets = tickets.filter((t) => t.kind === "order" && t.orderId);
+              return (
+                <div
+                  className="pass-card space-y-2.5 !p-3.5"
+                  key={inv.invoiceId}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="studio-h3 truncate">{inv.customerName}</span>
+                        <span
+                          className="mono-num rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            background: "var(--bg-inset)",
+                            color: "var(--ink-secondary)",
+                          }}
+                        >
+                          #{inv.invoiceNumber}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
+                        {inv.title}
+                        {inv.eventDate ? ` · ${inv.eventDate}` : ""}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="mono-num text-sm font-semibold">
+                        {formatMoney(inv.amountDollars)}
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                        {inv.completedDollars > 0
+                          ? `${formatMoney(inv.completedDollars)} paid`
+                          : inv.status}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                      disabled={isBusy}
+                      onClick={() => handleCreateOrderFromSquareInvoice(inv)}
+                      type="button"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{isBusy ? "Creating…" : "Create Order"}</span>
+                    </button>
+
+                    {orderTickets.length > 0 ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <select
+                          aria-label={`Link Square invoice #${inv.invoiceNumber} to an existing order`}
+                          className="field-input !min-h-8 !py-1 text-xs"
+                          onChange={(e) =>
+                            setLinkTargetByInvoiceId((prev) => ({
+                              ...prev,
+                              [inv.invoiceId]: e.target.value,
+                            }))
+                          }
+                          value={linkTargetByInvoiceId[inv.invoiceId] ?? ""}
+                        >
+                          <option value="">Link to existing order…</option>
+                          {orderTickets.map((ord) => (
+                            <option key={ord.orderId} value={ord.orderId ?? ""}>
+                              {ord.clientName} · {ord.eventDate} ({formatMoney(ord.totalAmount)})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs"
+                          disabled={isBusy || !linkTargetByInvoiceId[inv.invoiceId]}
+                          onClick={() => handleLinkSquareInvoice(inv)}
+                          type="button"
+                        >
+                          Link
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
       ) : null}
 
       {/* Mobile Synced Stage Pills (<768px) */}

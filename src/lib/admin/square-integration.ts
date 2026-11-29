@@ -51,12 +51,31 @@ export type ProcessSquareWebhookResult = {
   squareStatus: string | null;
 };
 
+export const UNMATCHED_SQUARE_INVOICES_SETTING_KEY = "square.unmatched-invoices";
+
+export type UnmatchedSquareInvoice = {
+  amountDollars: number;
+  completedDollars: number;
+  createdAt: string | null;
+  customerEmail: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  eventDate: string | null;
+  invoiceId: string;
+  invoiceNumber: string;
+  publicUrl: string | null;
+  squareOrderId: string | null;
+  status: string;
+  title: string;
+};
+
 export type SyncSquareInvoicesResult =
   | {
       flaggedOrderIds?: string[];
       message: string;
       ok: true;
       syncedCount: number;
+      unmatchedInvoices?: UnmatchedSquareInvoice[];
       updatedOrderIds: string[];
     }
   | {
@@ -65,6 +84,7 @@ export type SyncSquareInvoicesResult =
       ok: false;
       reason: "api_error" | "not_configured";
       syncedCount: number;
+      unmatchedInvoices?: UnmatchedSquareInvoice[];
       updatedOrderIds: string[];
     };
 
@@ -145,6 +165,7 @@ export interface SquarePersistenceAdapter {
   insertPayment(payment: TablesInsert<"payments">): Promise<void>;
   listCandidateOrdersForSync(): Promise<SquareOrderBundle[]>;
   loadOrderById(orderId: string): Promise<SquareOrderBundle | null>;
+  saveUnmatchedInvoices?(invoices: UnmatchedSquareInvoice[], syncedAtIso: string): Promise<void>;
   touchCustomerLastOrderAt(customerId: string, isoTimestamp: string): Promise<void>;
   updateOrder(orderId: string, patch: TablesUpdate<"orders">): Promise<void>;
 }
@@ -488,6 +509,23 @@ function createDefaultSupabasePersistenceAdapter(): SquarePersistenceAdapter {
       }
 
       return data as unknown as SquareOrderBundle;
+    },
+
+    async saveUnmatchedInvoices(invoices, syncedAtIso) {
+      await supabase.from("site_settings").upsert(
+        {
+          category_key: "integrations",
+          description: "Recent Square invoices not yet linked to a Studio order.",
+          is_public: false,
+          label: "Unmatched Square Invoices",
+          setting_key: UNMATCHED_SQUARE_INVOICES_SETTING_KEY,
+          value_json: {
+            invoices: invoices as unknown as Json,
+            lastSyncedAt: syncedAtIso,
+          },
+        },
+        { onConflict: "setting_key" },
+      );
     },
 
     async touchCustomerLastOrderAt(customerId, isoTimestamp) {
@@ -1143,8 +1181,38 @@ async function fetchSquareOrderTenders(params: {
   return parseSquareTendersFromArray(res.data.order.tenders);
 }
 
+export function parseEventDateFromSquareInvoice(
+  saleOrServiceDate: string | null,
+  invoiceNumber: string | null,
+): string | null {
+  if (saleOrServiceDate && /^\d{4}-\d{2}-\d{2}/.test(saleOrServiceDate)) {
+    return saleOrServiceDate.slice(0, 10);
+  }
+  if (invoiceNumber) {
+    const slashMatch = /\b(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\/(20\d{2})\b/.exec(
+      invoiceNumber,
+    );
+    if (slashMatch) {
+      const month = slashMatch[1].padStart(2, "0");
+      const day = slashMatch[2].padStart(2, "0");
+      const year = slashMatch[3];
+      return `${year}-${month}-${day}`;
+    }
+    const isoMatch = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/.exec(invoiceNumber);
+    if (isoMatch) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+  }
+  return null;
+}
+
 function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
   completedCents: number;
+  createdAt: string | null;
+  customerEmail: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  eventDate: string | null;
   invoiceId: string | null;
   invoiceNumber: string | null;
   orderReferenceId: string | null;
@@ -1154,9 +1222,11 @@ function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
     uid: string;
   }>;
   publicUrl: string | null;
+  requestedCents: number;
   squareOrderId: string | null;
   status: string;
   tenders: SquareTenderRecord[];
+  title: string;
   updatedAt: string | null;
 } {
   const invoiceId = readTrimmedString(invoice.id);
@@ -1164,7 +1234,23 @@ function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
   const status = (readTrimmedString(invoice.status) ?? "UNKNOWN").toUpperCase();
   const publicUrl = readTrimmedString(invoice.public_url);
   const squareOrderId = readTrimmedString(invoice.order_id);
-  const updatedAt = readTrimmedString(invoice.updated_at) ?? readTrimmedString(invoice.created_at);
+  const createdAt = readTrimmedString(invoice.created_at);
+  const updatedAt = readTrimmedString(invoice.updated_at) ?? createdAt;
+  const title = readTrimmedString(invoice.title) ?? `Square Invoice ${invoiceNumber ?? ""}`.trim();
+  const saleDate = readTrimmedString(invoice.sale_or_service_date);
+  const eventDate = parseEventDateFromSquareInvoice(saleDate, invoiceNumber);
+
+  const recipient = isRecord(invoice.primary_recipient) ? invoice.primary_recipient : null;
+  const givenName = recipient ? readTrimmedString(recipient.given_name) : null;
+  const familyName = recipient ? readTrimmedString(recipient.family_name) : null;
+  const companyName = recipient ? readTrimmedString(recipient.company_name) : null;
+  const customerName =
+    [givenName, familyName].filter(Boolean).join(" ").trim() ||
+    companyName ||
+    "Square Customer";
+  const customerEmail = recipient ? readTrimmedString(recipient.email_address) : null;
+  const customerPhone = recipient ? readTrimmedString(recipient.phone_number) : null;
+
   let orderReferenceId = readTrimmedString(invoice.order_reference);
 
   if (!orderReferenceId && Array.isArray(invoice.custom_fields)) {
@@ -1176,6 +1262,7 @@ function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
   }
 
   let completedCents = 0;
+  let requestedCents = 0;
   const paymentRequests: Array<{
     completedCents: number;
     requestType: string;
@@ -1196,6 +1283,20 @@ function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
           : 0;
       completedCents += cents;
 
+      const reqAmount =
+        isRecord(req.computed_amount_money) &&
+        typeof req.computed_amount_money.amount === "number" &&
+        Number.isFinite(req.computed_amount_money.amount) &&
+        req.computed_amount_money.amount > 0
+          ? Math.round(req.computed_amount_money.amount)
+          : isRecord(req.fixed_amount_requested_money) &&
+              typeof req.fixed_amount_requested_money.amount === "number" &&
+              Number.isFinite(req.fixed_amount_requested_money.amount) &&
+              req.fixed_amount_requested_money.amount > 0
+            ? Math.round(req.fixed_amount_requested_money.amount)
+            : 0;
+      requestedCents += reqAmount;
+
       const uid = readTrimmedString(req.uid);
       if (uid) {
         paymentRequests.push({
@@ -1211,14 +1312,21 @@ function parseSquareInvoiceObject(invoice: Record<string, unknown>): {
 
   return {
     completedCents,
+    createdAt,
+    customerEmail,
+    customerName,
+    customerPhone,
+    eventDate,
     invoiceId,
     invoiceNumber,
     orderReferenceId,
     paymentRequests,
     publicUrl,
+    requestedCents: Math.max(requestedCents, completedCents),
     squareOrderId,
     status,
     tenders,
+    title,
     updatedAt,
   };
 }
@@ -1718,6 +1826,7 @@ export async function syncRecentSquareInvoices(
     const candidateOrders = await adapter.listCandidateOrdersForSync();
     const updatedOrderIds: string[] = [];
     const flaggedOrderIds: string[] = [];
+    const unmatchedInvoices: UnmatchedSquareInvoice[] = [];
 
     for (const rawInv of invoices) {
       if (!isRecord(rawInv)) {
@@ -1742,6 +1851,27 @@ export async function syncRecentSquareInvoices(
       });
 
       if (!matched) {
+        const isCanceledOrDraft =
+          parsed.status === "CANCELED" || parsed.status === "CANCELLED";
+        if (!isCanceledOrDraft && parsed.invoiceId) {
+          unmatchedInvoices.push({
+            amountDollars: roundMoney(parsed.requestedCents / 100),
+            completedDollars: roundMoney(parsed.completedCents / 100),
+            createdAt: parsed.createdAt,
+            customerEmail: parsed.customerEmail,
+            customerName: parsed.customerName,
+            customerPhone: parsed.customerPhone,
+            eventDate: parsed.eventDate,
+            invoiceId: parsed.invoiceId,
+            invoiceNumber: parsed.invoiceNumber ?? parsed.invoiceId.slice(0, 8),
+            publicUrl:
+              parsed.publicUrl ??
+              getSquareDashboardInvoiceUrl(parsed.invoiceId, config.environment),
+            squareOrderId: parsed.squareOrderId,
+            status: parsed.status,
+            title: parsed.title,
+          });
+        }
         continue;
       }
 
@@ -1777,10 +1907,19 @@ export async function syncRecentSquareInvoices(
       }
     }
 
+    if (adapter.saveUnmatchedInvoices) {
+      await adapter.saveUnmatchedInvoices(unmatchedInvoices, now.toISOString());
+    }
+
     const summaryParts: string[] = [];
     if (updatedOrderIds.length > 0) {
       summaryParts.push(
-        `Synced ${updatedOrderIds.length} Square invoice${updatedOrderIds.length === 1 ? "" : "s"} with Studio.`,
+        `Synced ${updatedOrderIds.length} Square invoice${updatedOrderIds.length === 1 ? "" : "s"}.`,
+      );
+    }
+    if (unmatchedInvoices.length > 0) {
+      summaryParts.push(
+        `${unmatchedInvoices.length} unmatched Square invoice${unmatchedInvoices.length === 1 ? "" : "s"} need${unmatchedInvoices.length === 1 ? "s" : ""} an order.`,
       );
     }
     if (flaggedOrderIds.length > 0) {
@@ -1797,6 +1936,7 @@ export async function syncRecentSquareInvoices(
           : "Square sync complete — all Studio orders are up to date.",
       ok: true,
       syncedCount: invoices.length,
+      unmatchedInvoices,
       updatedOrderIds,
     };
   } catch (error) {

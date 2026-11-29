@@ -1,8 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 
+import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import type { Database, Enums, Json, Tables } from "@/types/supabase.generated";
 
 const MANUAL_REVIEWED_CLIENTS_KEY = "studio.manual-reviewed-clients";
+const UNMATCHED_SQUARE_INVOICES_KEY = "square.unmatched-invoices";
 
 type CustomerRow = Tables<"customers">;
 type InquiryRow = Tables<"inquiries">;
@@ -382,6 +384,7 @@ export type StudioBoardPageData = {
   squareConfigured: boolean;
   tickets: StudioBoardTicket[];
   todayKey: string;
+  unmatchedSquareInvoices?: UnmatchedSquareInvoice[];
   weekendTally: WeekendBakeSheetTally;
 };
 
@@ -1743,12 +1746,14 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         "gbp.synced-reviews",
         "studio.google-review-url",
         MANUAL_REVIEWED_CLIENTS_KEY,
+        UNMATCHED_SQUARE_INVOICES_KEY,
       ]),
   ]);
 
   const reviewedCustomerIds = new Set<string>();
   const reviewedNamesLower = new Set<string>();
   const reviewedOrderIds = new Set<string>();
+  const unmatchedSquareInvoices: UnmatchedSquareInvoice[] = [];
 
   for (const row of (testimonialsRes.data ?? []) as Array<
     Pick<TestimonialRow, "attribution_name" | "customer_id" | "id">
@@ -1831,6 +1836,37 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         }
       }
     }
+
+    if (setting.setting_key === UNMATCHED_SQUARE_INVOICES_KEY && isJsonRecord(setting.value_json)) {
+      const rawInvoices = Array.isArray(setting.value_json.invoices)
+        ? setting.value_json.invoices
+        : [];
+      for (const item of rawInvoices) {
+        if (!isRecord(item)) {
+          continue;
+        }
+        const invoiceId = readTrimmedString(item.invoiceId);
+        const invoiceNumber = readTrimmedString(item.invoiceNumber);
+        if (!invoiceId || !invoiceNumber) {
+          continue;
+        }
+        unmatchedSquareInvoices.push({
+          amountDollars: typeof item.amountDollars === "number" ? item.amountDollars : 0,
+          completedDollars: typeof item.completedDollars === "number" ? item.completedDollars : 0,
+          createdAt: readTrimmedString(item.createdAt),
+          customerEmail: readTrimmedString(item.customerEmail),
+          customerName: readTrimmedString(item.customerName) ?? "Square Customer",
+          customerPhone: readTrimmedString(item.customerPhone),
+          eventDate: readTrimmedString(item.eventDate),
+          invoiceId,
+          invoiceNumber,
+          publicUrl: readTrimmedString(item.publicUrl),
+          squareOrderId: readTrimmedString(item.squareOrderId),
+          status: readTrimmedString(item.status) ?? "UNPAID",
+          title: readTrimmedString(item.title) ?? `Square Invoice #${invoiceNumber}`,
+        });
+      }
+    }
   }
 
   const tickets = buildStudioBoardTickets({
@@ -1863,6 +1899,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     squareConfigured,
     tickets,
     todayKey,
+    unmatchedSquareInvoices,
     weekendTally,
   };
 }

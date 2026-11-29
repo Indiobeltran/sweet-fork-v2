@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildSquarePaymentRequests, isSquareConfigured, processSquareWebhookPayload, pushOrderDraftToSquare, syncRecentSquareInvoices, verifySquareWebhookSignature, type SquareOrderBundle, type SquarePersistenceAdapter } from "./square-integration.ts";
+import { buildSquarePaymentRequests, isSquareConfigured, parseEventDateFromSquareInvoice, processSquareWebhookPayload, pushOrderDraftToSquare, syncRecentSquareInvoices, verifySquareWebhookSignature, type SquareOrderBundle, type SquarePersistenceAdapter } from "./square-integration.ts";
 
 function createInMemorySquareAdapter(initialOrders: SquareOrderBundle[]): {
   adapter: SquarePersistenceAdapter;
@@ -618,5 +618,69 @@ describe("processSquareWebhookPayload transitions", () => {
     });
     assert.equal(orders.get(activeOrder.id)!.payments?.length, 1);
     assert.equal(insertedPayments.length, 1);
+  });
+
+  it("collects unmatched manual Square invoices (e.g. #12/01/2026) and reports them accurately in sync summary", async () => {
+    assert.equal(parseEventDateFromSquareInvoice(null, "#12/01/2026"), "2026-12-01");
+    assert.equal(parseEventDateFromSquareInvoice("2026-12-20", "#12/01/2026"), "2026-12-20");
+
+    const { adapter } = createInMemorySquareAdapter([]);
+    const savedUnmatched: unknown[] = [];
+    adapter.saveUnmatchedInvoices = async (invoices) => {
+      savedUnmatched.push(...invoices);
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v2/invoices/search") {
+        return new Response(
+          JSON.stringify({
+            invoices: [
+              {
+                id: "sq-inv-manual-1",
+                invoice_number: "#12/01/2026",
+                order_id: "sq-ord-manual-1",
+                payment_requests: [
+                  {
+                    computed_amount_money: { amount: 18500, currency: "USD" },
+                    request_type: "BALANCE",
+                    total_completed_amount_money: { amount: 18500, currency: "USD" },
+                  },
+                ],
+                primary_recipient: {
+                  email_address: "melissa-client@example.com",
+                  family_name: "Jones",
+                  given_name: "Emily",
+                },
+                status: "PAID",
+                title: "Custom Birthday Cake",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    };
+
+    const res = await syncRecentSquareInvoices({
+      adapter,
+      env: {
+        NODE_ENV: "test",
+        SQUARE_ACCESS_TOKEN: "sq0atp-test",
+        SQUARE_ENVIRONMENT: "sandbox",
+        SQUARE_LOCATION_ID: "loc-centerville",
+      },
+      fetchImpl: mockFetch,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.unmatchedInvoices?.length, 1);
+    assert.equal(res.unmatchedInvoices?.[0]?.invoiceNumber, "#12/01/2026");
+    assert.equal(res.unmatchedInvoices?.[0]?.eventDate, "2026-12-01");
+    assert.equal(res.unmatchedInvoices?.[0]?.customerName, "Emily Jones");
+    assert.equal(savedUnmatched.length, 1);
+    assert.match(res.message, /1 unmatched Square invoice needs an order/i);
+    assert.doesNotMatch(res.message, /all Studio orders are up to date/i);
   });
 });
