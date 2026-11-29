@@ -3,7 +3,7 @@ import type { Enums, Tables } from "@/types/supabase.generated";
 type OrderRow = Tables<"orders">;
 type PaymentRow = Tables<"payments">;
 
-export type PaymentUiType = "deposit" | "final" | "other";
+export type PaymentUiType = "deposit" | "final" | "tip" | "refund" | "other";
 
 export type OrderPaymentSnapshot = {
   balanceDue: number;
@@ -13,6 +13,7 @@ export type OrderPaymentSnapshot = {
   otherPaid: number;
   paymentStatus: Enums<"payment_status">;
   refundTotal: number;
+  tipTotal: number;
   totalPaid: number;
 };
 
@@ -82,9 +83,11 @@ export function getPaymentUiType(value: Enums<"payment_type">): PaymentUiType {
     case "balance":
     case "full":
       return "final";
-    case "adjustment":
+    case "tip":
+      return "tip";
     case "refund":
-      return "other";
+      return "refund";
+    case "adjustment":
     default:
       return "other";
   }
@@ -96,6 +99,10 @@ export function getPaymentUiLabel(value: PaymentUiType) {
       return "Deposit";
     case "final":
       return "Final";
+    case "tip":
+      return "Tip";
+    case "refund":
+      return "Refund";
     default:
       return "Other";
   }
@@ -107,11 +114,29 @@ export function getStoredPaymentType(value: string): Enums<"payment_type"> | nul
       return "deposit";
     case "final":
       return "balance";
+    case "tip":
+      return "tip";
+    case "refund":
+      return "refund";
     case "other":
       return "adjustment";
     default:
       return null;
   }
+}
+
+export function normalizeStoredPaymentAmount(
+  paymentType: Enums<"payment_type">,
+  rawAmount: number,
+): number | null {
+  if (!Number.isFinite(rawAmount) || rawAmount === 0) {
+    return null;
+  }
+  const absAmount = Math.round((Math.abs(rawAmount) + Number.EPSILON) * 100) / 100;
+  if (absAmount <= 0) {
+    return null;
+  }
+  return paymentType === "refund" ? -absAmount : absAmount;
 }
 
 export function calculateOrderPaymentSnapshot(
@@ -122,6 +147,7 @@ export function calculateOrderPaymentSnapshot(
   let finalPaid = 0;
   let otherPaid = 0;
   let refundTotal = 0;
+  let tipTotal = 0;
 
   payments.forEach((payment) => {
     if (payment.status === "paid") {
@@ -135,8 +161,13 @@ export function calculateOrderPaymentSnapshot(
         return;
       }
 
-      if (payment.payment_type === "refund") {
-        refundTotal += payment.amount;
+      if (payment.payment_type === "tip") {
+        tipTotal += Math.abs(payment.amount);
+        return;
+      }
+
+      if (payment.payment_type === "refund" || payment.amount < 0) {
+        refundTotal += Math.abs(payment.amount);
         return;
       }
 
@@ -145,10 +176,11 @@ export function calculateOrderPaymentSnapshot(
     }
 
     if (payment.status === "refunded") {
-      refundTotal += payment.amount;
+      refundTotal += Math.abs(payment.amount);
     }
   });
 
+  // Tips are tracked separately and do not reduce order balance due
   const totalPaid = depositPaid + finalPaid + otherPaid - refundTotal;
   const balanceDue = Math.max(order.total_amount - totalPaid, 0);
 
@@ -176,6 +208,7 @@ export function calculateOrderPaymentSnapshot(
     otherPaid,
     paymentStatus,
     refundTotal,
+    tipTotal,
     totalPaid: Math.max(totalPaid, 0),
   };
 }

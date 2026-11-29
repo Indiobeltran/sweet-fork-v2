@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/auth";
 import {
   getSafeRedirectTarget,
   parseAmount,
+  parseBoolean,
   parseDateInputAsIso,
   parseOptionalString,
   parseRequiredString,
@@ -22,7 +23,10 @@ import {
   isOrderDeleteConfirmationValid,
   type OrderDeleteClient,
 } from "@/lib/admin/order-deletion";
-import { validateManualOrderPaymentAmounts } from "@/lib/admin/order-payments";
+import {
+  normalizeStoredPaymentAmount,
+  validateManualOrderPaymentAmounts,
+} from "@/lib/admin/order-payments";
 import {
   reconcileQuoteBackedItemCounts,
   resolveInquiryOrderConversion,
@@ -442,7 +446,9 @@ export async function createManualOrder(formData: FormData) {
 }
 
 export async function markOrderPaidQuickAction(input: {
+  method?: Enums<"payment_method">;
   orderId: string;
+  paidDate?: string;
 }): Promise<OrderQuickActionResult> {
   await requireAdmin();
 
@@ -451,6 +457,16 @@ export async function markOrderPaidQuickAction(input: {
   if (!orderId) {
     return { ok: false, message: "Order could not be found." };
   }
+
+  const chosenMethod: Enums<"payment_method"> =
+    input.method &&
+    Constants.public.Enums.payment_method.includes(input.method)
+      ? input.method
+      : "other";
+  const paidAtIso =
+    input.paidDate && /^\d{4}-\d{2}-\d{2}$/.test(input.paidDate.trim())
+      ? `${input.paidDate.trim()}T12:00:00.000Z`
+      : new Date().toISOString();
 
   const supabase = createAdminClient();
   const { data: order, error } = await supabase
@@ -474,10 +490,10 @@ export async function markOrderPaidQuickAction(input: {
     .insert({
       amount: snapshot.balanceDue,
       customer_id: order.customer_id,
-      method: "other",
-      notes: "Marked paid from the orders list.",
+      method: chosenMethod,
+      notes: "Marked paid via quick action.",
       order_id: order.id,
-      paid_at: new Date().toISOString(),
+      paid_at: paidAtIso,
       payment_type: snapshot.totalPaid > 0 ? "balance" : "full",
       status: "paid",
     } satisfies TablesInsert<"payments">)
@@ -1037,6 +1053,12 @@ export async function updateOrderDetails(formData: FormData) {
   const squareInvoiceUrl = parseOptionalString(formData.get("squareInvoiceUrl"));
   const squareInvoiceStatus = parseOptionalString(formData.get("squareInvoiceStatus"));
   const fulfillmentNotes = parseOptionalString(formData.get("fulfillmentNotes"));
+  const rentalItem = parseOptionalString(formData.get("rentalItem"));
+  const rentalDepositAmount = Math.max(parseAmount(formData.get("rentalDepositAmount")) ?? 0, 0);
+  const rawRentalReturnBy = parseOptionalString(formData.get("rentalReturnBy"));
+  const rentalReturnBy =
+    rawRentalReturnBy && /^\d{4}-\d{2}-\d{2}$/.test(rawRentalReturnBy) ? rawRentalReturnBy : null;
+  const rentalReturned = parseBoolean(formData.get("rentalReturned"));
 
   if (!orderId || !eventType || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
     redirectWithNotice(redirectTarget, "order-error");
@@ -1090,6 +1112,10 @@ export async function updateOrderDetails(formData: FormData) {
     internal_summary: internalSummary,
     metadata,
     production_notes: productionNotes,
+    rental_deposit_amount: rentalDepositAmount,
+    rental_item: rentalItem,
+    rental_return_by: rentalReturnBy,
+    rental_returned: rentalReturned,
     status: nextStatus as Enums<"order_status">,
     subtotal_amount: subtotalAmount ?? derivedSubtotal,
     tax_amount: taxAmount,
@@ -1126,14 +1152,16 @@ export async function addOrderPayment(formData: FormData) {
   const providerIntentId = parseOptionalString(formData.get("providerIntentId"));
   const notes = parseOptionalString(formData.get("notes"));
 
-  if (!orderId || amount === null || amount <= 0) {
-    redirectWithNotice(redirectTarget, "payment-error");
-  }
-
   const storedPaymentType = getStoredPaymentType(paymentUiType);
+  const normalizedAmount =
+    storedPaymentType && amount !== null
+      ? normalizeStoredPaymentAmount(storedPaymentType, amount)
+      : null;
 
   if (
+    !orderId ||
     !storedPaymentType ||
+    normalizedAmount === null ||
     !Constants.public.Enums.payment_record_status.includes(
       status as Enums<"payment_record_status">,
     ) ||
@@ -1154,7 +1182,7 @@ export async function addOrderPayment(formData: FormData) {
   }
 
   const paymentInsert: TablesInsert<"payments"> = {
-    amount,
+    amount: normalizedAmount,
     customer_id: order.customer_id,
     due_at: dueAt,
     method: method as Enums<"payment_method">,
@@ -1196,14 +1224,17 @@ export async function updateOrderPayment(formData: FormData) {
   const providerIntentId = parseOptionalString(formData.get("providerIntentId"));
   const notes = parseOptionalString(formData.get("notes"));
 
-  if (!orderId || !paymentId || amount === null || amount <= 0) {
-    redirectWithNotice(redirectTarget, "payment-error");
-  }
-
   const storedPaymentType = getStoredPaymentType(paymentUiType);
+  const normalizedAmount =
+    storedPaymentType && amount !== null
+      ? normalizeStoredPaymentAmount(storedPaymentType, amount)
+      : null;
 
   if (
+    !orderId ||
+    !paymentId ||
     !storedPaymentType ||
+    normalizedAmount === null ||
     !Constants.public.Enums.payment_record_status.includes(
       status as Enums<"payment_record_status">,
     ) ||
@@ -1224,7 +1255,7 @@ export async function updateOrderPayment(formData: FormData) {
   }
 
   const paymentUpdate: TablesUpdate<"payments"> = {
-    amount,
+    amount: normalizedAmount,
     due_at: dueAt,
     method: method as Enums<"payment_method">,
     notes,

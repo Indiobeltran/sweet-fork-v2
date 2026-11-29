@@ -44,6 +44,9 @@ export function OrderQuickActions({
   const pressTimerRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [showPaidPicker, setShowPaidPicker] = useState(false);
+  const [paidMethod, setPaidMethod] = useState<Enums<"payment_method">>("card");
+  const [paidDate, setPaidDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [isPending, startTransition] = useTransition();
   const canMarkCompleted = status !== "completed" && status !== "cancelled";
@@ -100,10 +103,15 @@ export function OrderQuickActions({
     startTransition(async () => {
       const result =
         action === "paid"
-          ? await markOrderPaidQuickAction({ orderId })
+          ? await markOrderPaidQuickAction({
+              method: paidMethod,
+              orderId,
+              paidDate,
+            })
           : await markOrderCompletedQuickAction({ orderId });
 
       setNotice(result.ok ? { message: result.message, undo: result.undo } : { message: result.message });
+      setShowPaidPicker(false);
       setIsOpen(false);
     });
   }
@@ -152,25 +160,81 @@ export function OrderQuickActions({
       </Button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-12 z-20 w-56 rounded-[1.25rem] border border-charcoal/10 bg-ivory p-2 shadow-[0_18px_45px_rgba(53,37,29,0.16)]">
-          <button
-            type="button"
-            disabled={!canMarkPaid || isPending}
-            className="flex w-full items-center gap-2 rounded-[1rem] px-3 py-2.5 text-left text-sm font-medium text-charcoal transition hover:bg-white disabled:cursor-not-allowed disabled:text-charcoal/38"
-            onClick={() => runAction("paid")}
-          >
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-700" />
-            Mark paid
-          </button>
-          <button
-            type="button"
-            disabled={!canMarkCompleted || isPending}
-            className="flex w-full items-center gap-2 rounded-[1rem] px-3 py-2.5 text-left text-sm font-medium text-charcoal transition hover:bg-white disabled:cursor-not-allowed disabled:text-charcoal/38"
-            onClick={() => runAction("completed")}
-          >
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-charcoal/64" />
-            Mark completed
-          </button>
+        <div className="absolute right-0 top-12 z-20 w-64 rounded-[1.25rem] border border-charcoal/10 bg-ivory p-2.5 shadow-[0_18px_45px_rgba(53,37,29,0.16)]">
+          {showPaidPicker ? (
+            <div className="space-y-2.5 p-1">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-charcoal/60">
+                Record payment
+              </p>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-charcoal/70" htmlFor={`paid-method-${orderId}`}>
+                  Method
+                </label>
+                <select
+                  id={`paid-method-${orderId}`}
+                  value={paidMethod}
+                  onChange={(e) => setPaidMethod(e.target.value as Enums<"payment_method">)}
+                  className="w-full rounded-xl border border-charcoal/15 bg-white px-2.5 py-1.5 text-sm text-charcoal"
+                >
+                  <option value="card">Square card</option>
+                  <option value="cash">Cash</option>
+                  <option value="venmo">Venmo</option>
+                  <option value="check">Check</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-charcoal/70" htmlFor={`paid-date-${orderId}`}>
+                  Paid date
+                </label>
+                <input
+                  id={`paid-date-${orderId}`}
+                  type="date"
+                  value={paidDate}
+                  onChange={(e) => setPaidDate(e.target.value)}
+                  className="w-full rounded-xl border border-charcoal/15 bg-white px-2.5 py-1.5 text-sm text-charcoal"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPaidPicker(false)}
+                  className="rounded-full px-3 py-1.5 text-xs font-medium text-charcoal/70 hover:bg-white"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => runAction("paid")}
+                  className="rounded-full bg-charcoal px-3 py-1.5 text-xs font-semibold text-ivory disabled:opacity-50"
+                >
+                  {isPending ? "Saving…" : "Confirm paid"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!canMarkPaid || isPending}
+                className="flex w-full items-center gap-2 rounded-[1rem] px-3 py-2.5 text-left text-sm font-medium text-charcoal transition hover:bg-white disabled:cursor-not-allowed disabled:text-charcoal/38"
+                onClick={() => setShowPaidPicker(true)}
+              >
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-700" />
+                Mark paid
+              </button>
+              <button
+                type="button"
+                disabled={!canMarkCompleted || isPending}
+                className="flex w-full items-center gap-2 rounded-[1rem] px-3 py-2.5 text-left text-sm font-medium text-charcoal transition hover:bg-white disabled:cursor-not-allowed disabled:text-charcoal/38"
+                onClick={() => runAction("completed")}
+              >
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-charcoal/64" />
+                Mark completed
+              </button>
+            </>
+          )}
         </div>
       ) : null}
 

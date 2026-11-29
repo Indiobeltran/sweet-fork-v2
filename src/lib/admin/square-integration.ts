@@ -224,13 +224,15 @@ function computeOrderPaymentSnapshot(
         depositPaid += payment.amount;
       } else if (payment.payment_type === "balance" || payment.payment_type === "full") {
         finalPaid += payment.amount;
-      } else if (payment.payment_type === "refund") {
-        refundTotal += payment.amount;
+      } else if (payment.payment_type === "tip") {
+        // Tips do not reduce order balance due
+      } else if (payment.payment_type === "refund" || payment.amount < 0) {
+        refundTotal += Math.abs(payment.amount);
       } else {
         otherPaid += payment.amount;
       }
     } else if (payment.status === "refunded") {
-      refundTotal += payment.amount;
+      refundTotal += Math.abs(payment.amount);
     }
   }
 
@@ -1070,7 +1072,7 @@ function mapSquareTenderMethod(rawType: string | null): Enums<"payment_method"> 
     case "BANK_ACCOUNT":
       return "bank-transfer";
     case "CHECK":
-      return "other";
+      return "check";
     default:
       return "invoice";
   }

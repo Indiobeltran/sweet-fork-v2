@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, validateManualOrderPaymentAmounts } from "./order-payments.ts";
+import { calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
 
 describe("calculateOrderPaymentSnapshot", () => {
   it("reports unpaid when no payments exist", () => {
@@ -120,6 +120,32 @@ describe("calculateOrderPaymentSnapshot", () => {
     assert.equal(snapshot.totalPaid, 0);
   });
 
+  it("handles Tip separately from balance due and stores Refund as negative amounts", () => {
+    assert.equal(getStoredPaymentType("tip"), "tip");
+    assert.equal(getStoredPaymentType("refund"), "refund");
+    assert.equal(getPaymentUiType("tip"), "tip");
+    assert.equal(getPaymentUiType("refund"), "refund");
+    assert.equal(normalizeStoredPaymentAmount("refund", 45), -45);
+    assert.equal(normalizeStoredPaymentAmount("refund", -45), -45);
+    assert.equal(normalizeStoredPaymentAmount("tip", 25), 25);
+
+    const snapshot = calculateOrderPaymentSnapshot(
+      { deposit_due_amount: 100, total_amount: 200 },
+      [
+        { amount: 100, payment_type: "deposit", status: "paid" },
+        { amount: 25, payment_type: "tip", status: "paid" },
+        { amount: -40, payment_type: "refund", status: "paid" },
+      ],
+    );
+
+    // Net paid toward order = 100 - 40 = 60 (tip of 25 does NOT pay down the order balance)
+    assert.equal(snapshot.tipTotal, 25);
+    assert.equal(snapshot.refundTotal, 40);
+    assert.equal(snapshot.totalPaid, 60);
+    assert.equal(snapshot.balanceDue, 140);
+    assert.equal(snapshot.isPartialDeposit, true);
+  });
+
   it("counts refunded-status rows as refunds and keeps net partial paid state", () => {
     const snapshot = calculateOrderPaymentSnapshot(
       { deposit_due_amount: 100, total_amount: 400 },
@@ -158,10 +184,11 @@ describe("payment type mapping", () => {
     assert.equal(getStoredPaymentType(""), null);
   });
 
-  it("maps full and balance payments to the final UI type", () => {
+  it("maps full and balance payments to the final UI type and tip/refund to dedicated types", () => {
     assert.equal(getPaymentUiType("full"), "final");
     assert.equal(getPaymentUiType("balance"), "final");
-    assert.equal(getPaymentUiType("refund"), "other");
+    assert.equal(getPaymentUiType("tip"), "tip");
+    assert.equal(getPaymentUiType("refund"), "refund");
   });
 });
 

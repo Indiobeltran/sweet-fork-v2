@@ -585,4 +585,28 @@ describe("Picked Up cleanup and manual review linking", () => {
     assert.equal(pickupTicket.nextStageActionLabel, "Picked Up");
     assert.equal(deliveryTicket.nextStageActionLabel, "Delivered");
   });
+
+  it("flags overdue unreturned rentals and keeps them visible on the Board even after 30 days", () => {
+    const overdueRentalOrder = makeOrder({
+      event_date: "2026-10-10",
+      id: "ord-rental-overdue",
+      rental_deposit_amount: 75,
+      rental_item: "Gold Pedestal Cake Stand",
+      rental_return_by: "2026-10-15",
+      rental_returned: false,
+      status: "completed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [overdueRentalOrder],
+      todayKey: "2026-11-28",
+    });
+
+    assert.equal(tickets.length, 1);
+    assert.equal(tickets[0]?.isRentalOverdue, true);
+    assert.equal(tickets[0]?.rentalItem, "Gold Pedestal Cake Stand");
+  });
 });

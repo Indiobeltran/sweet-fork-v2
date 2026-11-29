@@ -560,6 +560,10 @@ export async function saveStudioTicketEditsAction(input: {
   orderId: string | null;
   pinnedNoteId: string | null;
   primaryItemId: string | null;
+  rentalDepositAmount?: number | null;
+  rentalItem?: string | null;
+  rentalReturnBy?: string | null;
+  rentalReturned?: boolean;
   timeWindow: string;
   venueAddress: string;
   venueName: string;
@@ -607,6 +611,19 @@ export async function saveStudioTicketEditsAction(input: {
         designNotes,
       });
 
+      const rentalItem = normalizeText(input.rentalItem);
+      const rentalDepositAmount =
+        typeof input.rentalDepositAmount === "number" &&
+        Number.isFinite(input.rentalDepositAmount) &&
+        input.rentalDepositAmount >= 0
+          ? roundMoney(input.rentalDepositAmount)
+          : 0;
+      const rawRentalReturnBy = normalizeText(input.rentalReturnBy);
+      const rentalReturnBy =
+        rawRentalReturnBy && /^\d{4}-\d{2}-\d{2}$/.test(rawRentalReturnBy)
+          ? rawRentalReturnBy
+          : null;
+
       const { error: orderUpdateError } = await supabase
         .from("orders")
         .update({
@@ -618,6 +635,14 @@ export async function saveStudioTicketEditsAction(input: {
           internal_summary: itemLabel,
           metadata: nextMeta,
           production_notes: kitchenNotes,
+          ...(input.rentalItem !== undefined
+            ? {
+                rental_deposit_amount: rentalDepositAmount,
+                rental_item: rentalItem,
+                rental_return_by: rentalReturnBy,
+                rental_returned: Boolean(input.rentalReturned),
+              }
+            : {}),
           venue_address: venueAddress,
           venue_name: venueName,
         })
@@ -1229,7 +1254,7 @@ export async function closeStudioTicketAction(input: {
       if (netPaid > 0.01 && input.depositDisposition === "refund") {
         const refundAmount = roundMoney(netPaid);
         const { error: refundErr } = await supabase.from("payments").insert({
-          amount: refundAmount,
+          amount: -Math.abs(refundAmount),
           currency_code: "USD",
           customer_id: order.customer_id,
           method: "other",

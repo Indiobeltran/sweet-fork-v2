@@ -138,6 +138,10 @@ type OrderDetailQueryRow = Pick<
   | "payment_status"
   | "production_notes"
   | "quoted_at"
+  | "rental_deposit_amount"
+  | "rental_item"
+  | "rental_return_by"
+  | "rental_returned"
   | "status"
   | "subtotal_amount"
   | "tax_amount"
@@ -313,7 +317,7 @@ export type OrderPaymentDisplay = {
   status: Enums<"payment_record_status">;
   type: Enums<"payment_type">;
   typeLabel: string;
-  uiType: "deposit" | "final" | "other";
+  uiType: "deposit" | "final" | "tip" | "refund" | "other";
 };
 
 export type OrderNoteDisplay = {
@@ -374,6 +378,10 @@ export type OrderDetail = {
     label: string;
     value: string | null;
   }>;
+  rentalDepositAmount: number;
+  rentalItem: string | null;
+  rentalReturnBy: string | null;
+  rentalReturned: boolean;
   totalAmount: number;
   venueAddress: string | null;
   venueName: string | null;
@@ -928,7 +936,7 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail | nul
   const { data, error } = await supabase
     .from("orders")
     .select(
-      "id, customer_id, inquiry_id, status, payment_status, fulfillment_method, event_type, event_date, due_at, venue_name, venue_address, fulfillment_window, delivery_address, subtotal_amount, discount_amount, delivery_fee, tax_amount, total_amount, deposit_due_amount, balance_due_amount, deposit_due_at, final_due_at, internal_summary, production_notes, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at, metadata, created_at, updated_at, customers(id, full_name, email, phone, preferred_contact, instagram_handle), inquiries(id, customer_name, customer_email, status, submitted_at, event_date, metadata), order_items(id, inquiry_item_id, product_type, product_label, quantity, sort_order, servings, size_label, tiers, shape, icing_style, cupcake_count, cookie_count, macaron_count, kit_count, wedding_servings, flavor_notes, design_notes, kitchen_notes, topper_text, color_palette, unit_price, line_total, detail_json), payments(id, payment_type, status, amount, method, currency_code, due_at, paid_at, reference_code, provider_name, provider_intent_id, notes), order_notes(id, note_type, note_body, is_pinned, created_at, profiles(id, full_name, email))",
+      "id, customer_id, inquiry_id, status, payment_status, fulfillment_method, event_type, event_date, due_at, venue_name, venue_address, fulfillment_window, delivery_address, subtotal_amount, discount_amount, delivery_fee, tax_amount, total_amount, deposit_due_amount, balance_due_amount, deposit_due_at, final_due_at, internal_summary, production_notes, quoted_at, confirmed_at, fulfilled_at, completed_at, cancelled_at, rental_item, rental_deposit_amount, rental_return_by, rental_returned, metadata, created_at, updated_at, customers(id, full_name, email, phone, preferred_contact, instagram_handle), inquiries(id, customer_name, customer_email, status, submitted_at, event_date, metadata), order_items(id, inquiry_item_id, product_type, product_label, quantity, sort_order, servings, size_label, tiers, shape, icing_style, cupcake_count, cookie_count, macaron_count, kit_count, wedding_servings, flavor_notes, design_notes, kitchen_notes, topper_text, color_palette, unit_price, line_total, detail_json), payments(id, payment_type, status, amount, method, currency_code, due_at, paid_at, reference_code, provider_name, provider_intent_id, notes), order_notes(id, note_type, note_body, is_pinned, created_at, profiles(id, full_name, email))",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -1006,6 +1014,10 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail | nul
       { label: "Completed", value: row.completed_at },
       { label: "Cancelled", value: row.cancelled_at },
     ],
+    rentalDepositAmount: row.rental_deposit_amount ?? 0,
+    rentalItem: row.rental_item ?? null,
+    rentalReturnBy: row.rental_return_by ?? null,
+    rentalReturned: Boolean(row.rental_returned),
     totalAmount: row.total_amount,
     venueAddress: row.venue_address,
     venueName: row.venue_name,

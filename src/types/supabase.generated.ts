@@ -1153,6 +1153,10 @@ export type Database = {
           payment_status: Database["public"]["Enums"]["payment_status"]
           production_notes: string | null
           quoted_at: string | null
+          rental_deposit_amount: number
+          rental_item: string | null
+          rental_return_by: string | null
+          rental_returned: boolean
           status: Database["public"]["Enums"]["order_status"]
           subtotal_amount: number
           tax_amount: number
@@ -1190,6 +1194,10 @@ export type Database = {
           payment_status?: Database["public"]["Enums"]["payment_status"]
           production_notes?: string | null
           quoted_at?: string | null
+          rental_deposit_amount?: number
+          rental_item?: string | null
+          rental_return_by?: string | null
+          rental_returned?: boolean
           status?: Database["public"]["Enums"]["order_status"]
           subtotal_amount?: number
           tax_amount?: number
@@ -1227,6 +1235,10 @@ export type Database = {
           payment_status?: Database["public"]["Enums"]["payment_status"]
           production_notes?: string | null
           quoted_at?: string | null
+          rental_deposit_amount?: number
+          rental_item?: string | null
+          rental_return_by?: string | null
+          rental_returned?: boolean
           status?: Database["public"]["Enums"]["order_status"]
           subtotal_amount?: number
           tax_amount?: number
@@ -1762,7 +1774,7 @@ export type Database = {
         | "fulfilled"
         | "completed"
         | "cancelled"
-      payment_method: "cash" | "card" | "invoice" | "bank-transfer" | "other"
+      payment_method: "cash" | "card" | "invoice" | "bank-transfer" | "venmo" | "check" | "other"
       payment_record_status:
         | "pending"
         | "paid"
@@ -1770,7 +1782,7 @@ export type Database = {
         | "refunded"
         | "voided"
       payment_status: "unpaid" | "deposit-paid" | "paid" | "refunded"
-      payment_type: "deposit" | "balance" | "full" | "adjustment" | "refund"
+      payment_type: "deposit" | "balance" | "full" | "adjustment" | "refund" | "tip"
       pricing_adjustment_mode:
         | "fixed"
         | "per-unit"
@@ -2003,7 +2015,7 @@ export const Constants = {
         "completed",
         "cancelled",
       ],
-      payment_method: ["cash", "card", "invoice", "bank-transfer", "other"],
+      payment_method: ["cash", "card", "invoice", "bank-transfer", "venmo", "check", "other"],
       payment_record_status: [
         "pending",
         "paid",
@@ -2012,7 +2024,7 @@ export const Constants = {
         "voided",
       ],
       payment_status: ["unpaid", "deposit-paid", "paid", "refunded"],
-      payment_type: ["deposit", "balance", "full", "adjustment", "refund"],
+      payment_type: ["deposit", "balance", "full", "adjustment", "refund", "tip"],
       pricing_adjustment_mode: [
         "fixed",
         "per-unit",

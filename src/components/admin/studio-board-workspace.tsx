@@ -1073,6 +1073,27 @@ function OrderPassCard({
             −{formatMoney(ticket.appliedCreditsTotal)} credit
           </span>
         ) : null}
+
+        {ticket.rentalItem && !ticket.rentalReturned ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: ticket.isRentalOverdue
+                ? "var(--brand-rose-soft)"
+                : "var(--brand-gold-soft)",
+              color: ticket.isRentalOverdue
+                ? "var(--brand-rose-deep)"
+                : "var(--brand-gold-deep)",
+            }}
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>
+              {ticket.isRentalOverdue
+                ? `Rental overdue (${ticket.rentalReturnBy})`
+                : `Rental out${ticket.rentalReturnBy ? ` · due ${ticket.rentalReturnBy}` : ""}`}
+            </span>
+          </span>
+        ) : null}
       </div>
 
       {/* Bottom Pass Footer: Relative Date / Review Prompt + 1-Tap Stage Advance */}
@@ -1224,6 +1245,12 @@ function TicketInspectorDialog({
   const [flavorSummary, setFlavorSummary] = useState(ticket?.flavorSummary ?? "");
   const [designNotes, setDesignNotes] = useState(ticket?.designNotes ?? "");
   const [kitchenNotes, setKitchenNotes] = useState(ticket?.kitchenNotes ?? "");
+  const [rentalItem, setRentalItem] = useState(ticket?.rentalItem ?? "");
+  const [rentalDepositInput, setRentalDepositInput] = useState(
+    ticket && ticket.rentalDepositAmount > 0 ? String(ticket.rentalDepositAmount) : "",
+  );
+  const [rentalReturnBy, setRentalReturnBy] = useState(ticket?.rentalReturnBy ?? "");
+  const [rentalReturned, setRentalReturned] = useState(Boolean(ticket?.rentalReturned));
 
   // Square & Quick Price fields
   const [totalInput, setTotalInput] = useState(
@@ -1357,6 +1384,10 @@ function TicketInspectorDialog({
         orderId: ticket.orderId,
         pinnedNoteId: ticket.pinnedNoteId,
         primaryItemId: ticket.primaryItemId,
+        rentalDepositAmount: Number(rentalDepositInput) || 0,
+        rentalItem,
+        rentalReturnBy,
+        rentalReturned,
         timeWindow,
         venueAddress,
         venueName,
@@ -1980,6 +2011,79 @@ function TicketInspectorDialog({
                   </div>
                 </div>
               </div>
+
+              {ticket.kind === "order" ? (
+                <details
+                  className="rounded-2xl p-3.5"
+                  open={Boolean(rentalItem)}
+                  style={{
+                    background: "var(--bg-inset)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+                    <span>Rental Stand / Display Return</span>
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                      {rentalItem
+                        ? rentalReturned
+                          ? "Returned"
+                          : ticket.isRentalOverdue
+                            ? "Overdue!"
+                            : "Out"
+                        : "Optional"}
+                    </span>
+                  </summary>
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-item">
+                        Rental Item
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-rental-item"
+                        onChange={(e) => setRentalItem(e.target.value)}
+                        placeholder="e.g. Gold 14in cake stand"
+                        type="text"
+                        value={rentalItem}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-deposit">
+                        Rental Deposit ($)
+                      </label>
+                      <input
+                        className="field-input mono-num"
+                        id="studio-edit-rental-deposit"
+                        inputMode="decimal"
+                        onChange={(e) => setRentalDepositInput(e.target.value)}
+                        placeholder="50"
+                        type="text"
+                        value={rentalDepositInput}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="studio-edit-rental-return">
+                        Return-by Date
+                      </label>
+                      <input
+                        className="field-input"
+                        id="studio-edit-rental-return"
+                        onChange={(e) => setRentalReturnBy(e.target.value)}
+                        type="date"
+                        value={rentalReturnBy}
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 self-end pb-2 text-xs font-semibold">
+                      <input
+                        checked={rentalReturned}
+                        onChange={(e) => setRentalReturned(e.target.checked)}
+                        type="checkbox"
+                      />
+                      <span>Rental returned</span>
+                    </label>
+                  </div>
+                </details>
+              ) : null}
 
               <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                 <button

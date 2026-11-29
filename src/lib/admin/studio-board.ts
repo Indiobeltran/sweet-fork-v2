@@ -118,6 +118,7 @@ export type StudioBoardTicket = {
   inquiryId: string | null;
   intakeReview: StudioTicketIntakeReview;
   isPartialDeposit: boolean;
+  isRentalOverdue: boolean;
   itemConciseSummary: string;
   items: StudioTicketItemSummary[];
   kind: "inquiry" | "order";
@@ -134,6 +135,10 @@ export type StudioBoardTicket = {
   rawStatus: string;
   referenceCode: string;
   relativeDateLabel: string;
+  rentalDepositAmount: number;
+  rentalItem: string;
+  rentalReturnBy: string;
+  rentalReturned: boolean;
   reviewSmsDraft: string;
   reviewSmsHref: string | null;
   skylightLabel: string;
@@ -318,6 +323,10 @@ export type StudioBoardOrderSource = Pick<
   credit_amount?: number | null;
   credit_toward_order_id?: string | null;
   order_kind?: Enums<"order_kind"> | null;
+  rental_deposit_amount?: number | null;
+  rental_item?: string | null;
+  rental_return_by?: string | null;
+  rental_returned?: boolean | null;
   customers: Pick<
     CustomerRow,
     "email" | "full_name" | "id" | "notes" | "phone" | "preferred_contact"
@@ -1193,6 +1202,7 @@ export function buildStudioBoardTickets(params: {
       inquiryId: inquiry.id,
       intakeReview,
       isPartialDeposit: false,
+      isRentalOverdue: false,
       itemConciseSummary: buildConciseItemSummary(mappedItems, inquiry.internal_summary),
       items: mappedItems,
       kind: "inquiry",
@@ -1214,6 +1224,10 @@ export function buildStudioBoardTickets(params: {
       rawStatus: inquiry.status,
       referenceCode,
       relativeDateLabel: computeRelativeDateLabel(inquiry.event_date, params.todayKey),
+      rentalDepositAmount: 0,
+      rentalItem: "",
+      rentalReturnBy: "",
+      rentalReturned: false,
       reviewSmsDraft,
       reviewSmsHref: buildSmsActionHref(inquiry.customer_phone, reviewSmsDraft),
       skylightLabel: skylight.label,
@@ -1240,6 +1254,7 @@ export function buildStudioBoardTickets(params: {
 
     if (
       stage === "picked-up" &&
+      !(order.rental_item && !order.rental_returned) &&
       shouldHidePickedUpOrderFromBoard({
         eventDate: order.event_date,
         metadata: order.metadata,
@@ -1349,6 +1364,13 @@ export function buildStudioBoardTickets(params: {
       0,
     );
 
+    const rentalItem = order.rental_item?.trim() ?? "";
+    const rentalReturnBy = order.rental_return_by?.trim() ?? "";
+    const rentalReturned = Boolean(order.rental_returned);
+    const isRentalOverdue = Boolean(
+      rentalItem && !rentalReturned && rentalReturnBy && rentalReturnBy < params.todayKey,
+    );
+
     tickets.push({
       appliedCreditsTotal,
       balanceDueAmount: effectiveBalanceDue,
@@ -1385,6 +1407,7 @@ export function buildStudioBoardTickets(params: {
       inquiryId: order.inquiry_id,
       intakeReview,
       isPartialDeposit: paymentMetrics.isPartialDeposit,
+      isRentalOverdue,
       itemConciseSummary: buildConciseItemSummary(mappedItems, order.internal_summary),
       items: mappedItems,
       kind: "order",
@@ -1415,6 +1438,10 @@ export function buildStudioBoardTickets(params: {
         params.todayKey,
         order.status,
       ),
+      rentalDepositAmount: roundMoney(order.rental_deposit_amount ?? 0),
+      rentalItem,
+      rentalReturnBy,
+      rentalReturned,
       reviewSmsDraft,
       reviewSmsHref: buildSmsActionHref(clientPhone, reviewSmsDraft),
       skylightLabel: skylight.label,
@@ -1690,7 +1717,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     supabase
       .from("orders")
       .select(
-        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
+        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
       )
       .neq("status", "cancelled")
       .order("event_date", { ascending: true })
