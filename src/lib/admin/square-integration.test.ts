@@ -8,10 +8,17 @@ import { buildSquarePaymentRequests, isSquareConfigured, processSquareWebhookPay
 function createInMemorySquareAdapter(initialOrders: SquareOrderBundle[]): {
   adapter: SquarePersistenceAdapter;
   calendarEntries: Array<{ orderId: string; title: string }>;
+  insertedPayments: Array<{ amount: number; order_id: string; paid_at?: string | null; provider_intent_id?: string | null }>;
   orders: Map<string, SquareOrderBundle>;
 } {
   const orders = new Map(initialOrders.map((order) => [order.id, structuredClone(order)]));
   const calendarEntries: Array<{ orderId: string; title: string }> = [];
+  const insertedPayments: Array<{
+    amount: number;
+    order_id: string;
+    paid_at?: string | null;
+    provider_intent_id?: string | null;
+  }> = [];
 
   const adapter: SquarePersistenceAdapter = {
     async ensureOrderCalendarEntry(input) {
@@ -46,6 +53,18 @@ function createInMemorySquareAdapter(initialOrders: SquareOrderBundle[]): {
         return;
       }
       const nextPayments = [...(target.payments ?? [])];
+      if (
+        payment.provider_intent_id &&
+        nextPayments.some((p) => p.provider_intent_id === payment.provider_intent_id)
+      ) {
+        return;
+      }
+      insertedPayments.push({
+        amount: payment.amount,
+        order_id: payment.order_id,
+        paid_at: payment.paid_at,
+        provider_intent_id: payment.provider_intent_id,
+      });
       nextPayments.push({
         amount: payment.amount,
         id: payment.provider_intent_id ?? `pay-${nextPayments.length + 1}`,
@@ -79,7 +98,7 @@ function createInMemorySquareAdapter(initialOrders: SquareOrderBundle[]): {
     },
   };
 
-  return { adapter, calendarEntries, orders };
+  return { adapter, calendarEntries, insertedPayments, orders };
 }
 
 function makeSampleOrder(overrides: Partial<SquareOrderBundle> = {}): SquareOrderBundle {
@@ -305,7 +324,7 @@ describe("processSquareWebhookPayload transitions", () => {
       status: "quoted",
       total_amount: 320,
     });
-    const { adapter, calendarEntries, orders } = createInMemorySquareAdapter([order]);
+    const { adapter, calendarEntries, insertedPayments, orders } = createInMemorySquareAdapter([order]);
 
     const depositPayload = {
       data: {
@@ -317,14 +336,17 @@ describe("processSquareWebhookPayload transitions", () => {
               {
                 request_type: "DEPOSIT",
                 total_completed_amount_money: { amount: 16000, currency: "USD" },
+                uid: "req-dep-1",
               },
               {
                 request_type: "BALANCE",
                 total_completed_amount_money: { amount: 0, currency: "USD" },
+                uid: "req-bal-1",
               },
             ],
             public_url: "https://squareup.com/pay-invoice/sq-inv-55",
             status: "PARTIALLY_PAID",
+            updated_at: "2026-11-29T15:12:00.000Z",
           },
         },
       },
@@ -343,6 +365,8 @@ describe("processSquareWebhookPayload transitions", () => {
     assert.equal(firstDeposit.paymentStatus, "deposit-paid");
     assert.equal(firstDeposit.promotedToBaking, true);
     assert.equal(calendarEntries.length, 1);
+    // paid_at uses Square's actual timestamp, not sync time
+    assert.equal(insertedPayments[0]?.paid_at, "2026-11-29T15:12:00.000Z");
 
     const afterDeposit = orders.get(order.id)!;
     assert.equal(afterDeposit.status, "confirmed");
@@ -369,13 +393,16 @@ describe("processSquareWebhookPayload transitions", () => {
               {
                 request_type: "DEPOSIT",
                 total_completed_amount_money: { amount: 16000, currency: "USD" },
+                uid: "req-dep-1",
               },
               {
                 request_type: "BALANCE",
                 total_completed_amount_money: { amount: 16000, currency: "USD" },
+                uid: "req-bal-1",
               },
             ],
             status: "PAID",
+            updated_at: "2026-12-11T17:45:00.000Z",
           },
         },
       },
@@ -390,6 +417,7 @@ describe("processSquareWebhookPayload transitions", () => {
 
     assert.equal(balanceOutcome.paymentInserted, true);
     assert.equal(balanceOutcome.paymentStatus, "paid");
+    assert.equal(insertedPayments[1]?.paid_at, "2026-12-11T17:45:00.000Z");
 
     const afterBalance = orders.get(order.id)!;
     assert.equal(afterBalance.payment_status, "paid");
@@ -434,5 +462,161 @@ describe("processSquareWebhookPayload transitions", () => {
       (orders.get(order.id)!.metadata as Record<string, unknown>).squareInvoiceStatus,
       "CANCELED",
     );
+  });
+
+  it("syncs individual Square tenders by payment ID using actual paid_at and never re-adds refunded money", async () => {
+    const refundedOrder = makeSampleOrder({
+      balance_due_amount: 320,
+      id: "22222222-2222-4222-8222-222222222222",
+      metadata: {
+        squareInvoiceId: "sq-inv-refund",
+        squareInvoiceNumber: "000301",
+        squareOrderId: "sq-ord-refund",
+      },
+      payment_status: "refunded",
+      payments: [
+        {
+          amount: 160,
+          id: "sq-pay:tnd-1",
+          payment_type: "deposit",
+          provider_intent_id: "sq-pay:tnd-1",
+          reference_code: "000301",
+          status: "paid",
+        },
+        {
+          amount: 160,
+          id: "ref-1",
+          payment_type: "refund",
+          provider_intent_id: null,
+          reference_code: "refund",
+          status: "paid",
+        },
+      ],
+      status: "confirmed",
+      total_amount: 320,
+    });
+
+    const activeOrder = makeSampleOrder({
+      balance_due_amount: 320,
+      id: "33333333-3333-4333-8333-333333333333",
+      metadata: {
+        squareInvoiceId: "sq-inv-tenders",
+        squareInvoiceNumber: "000302",
+        squareOrderId: "sq-ord-tenders",
+      },
+      payment_status: "unpaid",
+      payments: [],
+      status: "quoted",
+      total_amount: 320,
+    });
+
+    const { adapter, insertedPayments, orders } = createInMemorySquareAdapter([
+      refundedOrder,
+      activeOrder,
+    ]);
+
+    const mockFetch: typeof fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v2/invoices/search") {
+        return new Response(
+          JSON.stringify({
+            invoices: [
+              {
+                id: "sq-inv-refund",
+                invoice_number: "000301",
+                order_id: "sq-ord-refund",
+                payment_requests: [
+                  {
+                    request_type: "DEPOSIT",
+                    total_completed_amount_money: { amount: 16000, currency: "USD" },
+                    uid: "req-refund-dep",
+                  },
+                ],
+                status: "PARTIALLY_PAID",
+              },
+              {
+                id: "sq-inv-tenders",
+                invoice_number: "000302",
+                order_id: "sq-ord-tenders",
+                payment_requests: [
+                  {
+                    request_type: "DEPOSIT",
+                    total_completed_amount_money: { amount: 16000, currency: "USD" },
+                    uid: "req-tenders-dep",
+                  },
+                ],
+                status: "PARTIALLY_PAID",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (path === "/v2/orders/sq-ord-tenders") {
+        return new Response(
+          JSON.stringify({
+            order: {
+              id: "sq-ord-tenders",
+              tenders: [
+                {
+                  amount_money: { amount: 16000, currency: "USD" },
+                  created_at: "2026-11-25T14:22:00.000Z",
+                  id: "tnd-live-900",
+                  payment_id: "pay-live-900",
+                  type: "CARD",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(JSON.stringify({}), { status: 404 });
+    };
+
+    const firstSync = await syncRecentSquareInvoices({
+      adapter,
+      env: {
+        NODE_ENV: "test",
+        SQUARE_ACCESS_TOKEN: "sq0atp-test",
+        SQUARE_ENVIRONMENT: "sandbox",
+        SQUARE_LOCATION_ID: "loc-centerville",
+      },
+      fetchImpl: mockFetch,
+      now: new Date("2026-11-28T20:00:00.000Z"),
+    });
+
+    assert.equal(firstSync.ok, true);
+    assert.deepEqual(firstSync.flaggedOrderIds, [refundedOrder.id]);
+    assert.deepEqual(firstSync.updatedOrderIds, [activeOrder.id]);
+
+    // Refunded order must NOT have any new payment added and must be flagged for review
+    const updatedRefunded = orders.get(refundedOrder.id)!;
+    assert.equal(updatedRefunded.payments?.length, 2);
+    assert.equal((updatedRefunded.metadata as Record<string, unknown>).squareSyncNeedsReview, true);
+
+    // Active order records exact Square payment ID with Square's paid timestamp
+    const updatedActive = orders.get(activeOrder.id)!;
+    assert.equal(updatedActive.payments?.length, 1);
+    assert.equal(updatedActive.payments?.[0]?.provider_intent_id, "sq-pay:pay-live-900");
+    assert.equal(insertedPayments.length, 1);
+    assert.equal(insertedPayments[0]?.paid_at, "2026-11-25T14:22:00.000Z");
+
+    // Re-running sync must NOT duplicate pay-live-900 even on repeated syncs
+    await syncRecentSquareInvoices({
+      adapter,
+      env: {
+        NODE_ENV: "test",
+        SQUARE_ACCESS_TOKEN: "sq0atp-test",
+        SQUARE_ENVIRONMENT: "sandbox",
+        SQUARE_LOCATION_ID: "loc-centerville",
+      },
+      fetchImpl: mockFetch,
+      now: new Date("2026-11-28T21:00:00.000Z"),
+    });
+    assert.equal(orders.get(activeOrder.id)!.payments?.length, 1);
+    assert.equal(insertedPayments.length, 1);
   });
 });
