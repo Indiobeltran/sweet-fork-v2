@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildRepairPlan, parseRepairArgs, REPAIR_IDS } from "./repair-square-payments.mjs";
+import {
+  assertCanApplyRepair,
+  buildRepairPlan,
+  parseRepairArgs,
+  REPAIR_IDS,
+} from "./repair-square-payments.mjs";
 
 function createFakeSquareVerifier(paymentsById = {}, orderTenders = {}, searchResults = []) {
   return {
@@ -28,6 +33,176 @@ describe("repair-square-payments CLI & planner", () => {
       json: true,
     });
     assert.throws(() => parseRepairArgs(["--bogus"]));
+  });
+
+  it("aborts --apply when Square API is not configured, while allowing --dry-run", () => {
+    assert.doesNotThrow(() => assertCanApplyRepair({ apply: false, squareConfigured: false }));
+    assert.doesNotThrow(() => assertCanApplyRepair({ apply: true, squareConfigured: true }));
+    assert.throws(
+      () => assertCanApplyRepair({ apply: true, squareConfigured: false }),
+      /square_api=false/i,
+    );
+  });
+
+  it("scopes Erin Sep 26 strictly to order metadata.squareOrderId and skips pending rows / duplicate tender assignments for Janiel/Katie/Lily", async () => {
+    const customers = [
+      { full_name: "Erin Sep", id: "c-erin-sep" },
+      { full_name: "Katie Client", id: "c-katie" },
+      { full_name: "Lily Client", id: "c-lily" },
+    ];
+    const orders = [
+      // Erin Sep 26 order has NO metadata.squareOrderId -> must NOT match random $36 payment
+      {
+        balance_due_amount: 0,
+        customer_id: "c-erin-sep",
+        discount_amount: 0,
+        id: "ord-erin-no-sq",
+        metadata: {},
+        payment_status: "paid",
+        status: "completed",
+        total_amount: 72,
+      },
+      // Katie has a paid deposit ($100) AND a pending balance ($100) on the same Square order
+      {
+        balance_due_amount: 100,
+        customer_id: "c-katie",
+        discount_amount: 0,
+        id: "ord-katie",
+        metadata: { squareOrderId: "sq-ord-katie" },
+        payment_status: "deposit-paid",
+        status: "confirmed",
+        total_amount: 200,
+      },
+      // Lily has 2 paid rows of $100 with only 1 tender on Square -> 2nd row must NOT reuse the same tender
+      {
+        balance_due_amount: 0,
+        customer_id: "c-lily",
+        discount_amount: 0,
+        id: "ord-lily",
+        metadata: { squareOrderId: "sq-ord-lily" },
+        payment_status: "paid",
+        status: "completed",
+        total_amount: 200,
+      },
+    ];
+    const payments = [
+      {
+        amount: 36,
+        created_at: "2026-09-20T16:00:00.000Z",
+        id: REPAIR_IDS.erinSep26Payments[0],
+        order_id: "ord-erin-no-sq",
+        paid_at: "2026-09-20T16:00:00.000Z",
+        payment_type: "deposit",
+        provider_intent_id: null,
+        provider_name: "square",
+        reference_code: null,
+        status: "paid",
+      },
+      {
+        amount: 100,
+        id: "pay-katie-dep-paid",
+        order_id: "ord-katie",
+        payment_type: "deposit",
+        provider_intent_id: "sq-ord-katie",
+        provider_name: "square",
+        reference_code: null,
+        status: "paid",
+      },
+      {
+        amount: 100,
+        id: "pay-katie-bal-pending",
+        order_id: "ord-katie",
+        payment_type: "balance",
+        provider_intent_id: "sq-ord-katie",
+        provider_name: "square",
+        reference_code: null,
+        status: "pending",
+      },
+      {
+        amount: 100,
+        id: "pay-lily-1",
+        order_id: "ord-lily",
+        payment_type: "deposit",
+        provider_intent_id: "sq-ord-lily",
+        provider_name: "square",
+        reference_code: null,
+        status: "paid",
+      },
+      {
+        amount: 100,
+        id: "pay-lily-2",
+        order_id: "ord-lily",
+        payment_type: "balance",
+        provider_intent_id: "sq-ord-lily",
+        provider_name: "square",
+        reference_code: null,
+        status: "paid",
+      },
+    ];
+
+    const squareVerifier = createFakeSquareVerifier(
+      {},
+      {
+        "sq-ord-katie": [
+          {
+            createdAt: "2026-10-01T15:00:00.000Z",
+            id: "KATIE_TENDER_00001",
+            principalDollars: 100,
+            tipDollars: 0,
+            totalDollars: 100,
+          },
+        ],
+        "sq-ord-lily": [
+          {
+            createdAt: "2026-10-05T15:00:00.000Z",
+            id: "LILY_TENDER_ONLY_01",
+            principalDollars: 100,
+            tipDollars: 0,
+            totalDollars: 100,
+          },
+        ],
+      },
+      [
+        // Unrelated $36 payment on a different Square order must NOT match Erin Sep 26!
+        {
+          createdAt: "2026-09-20T16:10:00.000Z",
+          id: "UNRELATED_ACCOUNT_PAY_36",
+          orderId: "some-other-order-id",
+          principalDollars: 36,
+          tipDollars: 0,
+        },
+      ],
+    );
+
+    const plan = await buildRepairPlan({
+      customers,
+      orders,
+      payments,
+      schemaCapabilities: { hasRentalColumns: true, hasSignedRefundsAndTip: true },
+      squareVerifier,
+    });
+
+    // Erin Sep 26 must NOT be assigned UNRELATED_ACCOUNT_PAY_36
+    assert.equal(
+      plan.actions.some((a) => a.id === REPAIR_IDS.erinSep26Payments[0]),
+      false,
+    );
+
+    // Katie: paid deposit gets KATIE_TENDER_00001, pending balance is skipped!
+    const katiePaid = plan.actions.find((a) => a.id === "pay-katie-dep-paid");
+    assert.equal(katiePaid?.patch?.provider_intent_id, "sq-pay:KATIE_TENDER_00001");
+    assert.equal(
+      plan.actions.some((a) => a.id === "pay-katie-bal-pending"),
+      false,
+    );
+
+    // Lily: only the first paid row gets LILY_TENDER_ONLY_01; the second is skipped (never duplicated)
+    const lily1 = plan.actions.find((a) => a.id === "pay-lily-1");
+    assert.equal(lily1?.patch?.provider_intent_id, "sq-pay:LILY_TENDER_ONLY_01");
+    assert.equal(
+      plan.actions.some((a) => a.id === "pay-lily-2"),
+      false,
+    );
   });
 
   it("plans all verified repairs for Tara, Melanie, shared legacy pairs, Bethany, Erin Sep 26, and Janiel/Katie/Lily, and is idempotent", async () => {

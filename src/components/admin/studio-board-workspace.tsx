@@ -1242,6 +1242,23 @@ function OrderPassCard({
           </span>
         ) : null}
 
+        {ticket.squareSyncNeedsReview ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: "var(--brand-rose-soft)",
+              color: "var(--brand-rose-deep)",
+            }}
+            title={
+              ticket.squareSyncReviewReason ??
+              "Automatic Square sync paused on refunded order — verify payments manually."
+            }
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>Needs Square review</span>
+          </span>
+        ) : null}
+
         {showMissingAlert ? (
           <span
             className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
@@ -2395,6 +2412,25 @@ function TicketInspectorDialog({
 
           {activeTab === "square" ? (
             <div className="space-y-4">
+              {ticket.squareSyncNeedsReview ? (
+                <div
+                  className="flex items-start gap-2.5 rounded-2xl px-4 py-3 text-xs font-medium"
+                  role="alert"
+                  style={{
+                    background: "var(--brand-rose-soft)",
+                    border: "1px solid var(--hairline)",
+                    color: "var(--brand-rose-deep)",
+                  }}
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    <strong>Needs Square review:</strong>{" "}
+                    {ticket.squareSyncReviewReason ??
+                      "This order has a refund row, so automatic Square payment sync is paused. Check Square manually if a later payment arrives."}
+                  </span>
+                </div>
+              ) : null}
+
               {/* Square Invoice Status Card */}
               <div
                 className="flex items-center justify-between gap-3 rounded-2xl p-4"

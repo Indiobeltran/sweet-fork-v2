@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { applyRefundToOrderNet, calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
+import { applyRefundToOrderNet, calculateOrderPaymentSnapshot, computeOrderNetTotal, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
 
 describe("calculateOrderPaymentSnapshot", () => {
   it("reports unpaid when no payments exist", () => {
@@ -208,6 +208,31 @@ describe("calculateOrderPaymentSnapshot", () => {
     assert.equal(snapshot.refundTotal, 0);
     assert.equal(snapshot.balanceDue, 0);
     assert.equal(snapshot.paymentStatus, "paid");
+  });
+
+  it("recomputes total = subtotal + delivery + tax - discount in one place so quote saves never drift on refunded orders", () => {
+    const recomputed = computeOrderNetTotal({
+      deliveryFee: 25,
+      discountAmount: 90,
+      subtotalAmount: 530,
+      taxAmount: 0,
+    });
+    assert.equal(recomputed.subtotalAmount, 530);
+    assert.equal(recomputed.discountAmount, 90);
+    assert.equal(recomputed.totalAmount, 465);
+
+    const afterSecondRefund = applyRefundToOrderNet(
+      {
+        delivery_fee: 25,
+        discount_amount: 90,
+        subtotal_amount: 530,
+        tax_amount: 0,
+        total_amount: 465,
+      },
+      15,
+    );
+    assert.equal(afterSecondRefund.discount_amount, 105);
+    assert.equal(afterSecondRefund.total_amount, 450);
   });
 
   it("counts adjustment payments toward the total", () => {

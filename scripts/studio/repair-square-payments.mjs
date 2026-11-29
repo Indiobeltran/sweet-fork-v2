@@ -126,6 +126,14 @@ export function parseRepairArgs(argv) {
   return { apply, help: false, json };
 }
 
+export function assertCanApplyRepair({ apply, squareConfigured }) {
+  if (apply && !squareConfigured) {
+    throw new Error(
+      "Refusing to run --apply without Square API access (square_api=false). Configure SQUARE_ACCESS_TOKEN so every tender is verified against Square before modifying records.",
+    );
+  }
+}
+
 function loadEnvLocalIfNeeded(env) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const envPath = path.join(repoRoot, ".env.local");
@@ -680,44 +688,120 @@ export async function buildRepairPlan({
     }
   }
 
-  // 5) Erin Sep 26 (search Square by date + amount; fill if unambiguous, else keep NULL)
+  // Track Square tender IDs already assigned to any payment row on a given order
+  // so no two rows can ever receive the same sq-pay:<id> key.
+  const assignedTendersByOrderId = new Map();
+  function getAssignedSet(orderId) {
+    let set = assignedTendersByOrderId.get(orderId);
+    if (!set) {
+      set = new Set();
+      for (const p of payments) {
+        if (p.order_id === orderId && typeof p.provider_intent_id === "string") {
+          const m = /^sq-pay:([A-Za-z0-9_-]{12,})$/.exec(p.provider_intent_id.trim());
+          if (m) {
+            set.add(m[1]);
+          }
+        }
+      }
+      assignedTendersByOrderId.set(orderId, set);
+    }
+    return set;
+  }
+
+  function pickUnambiguousTender(tenders, row, assignedSet) {
+    const unused = tenders.filter((t) => !assignedSet.has(t.id));
+    const amountMatches = unused.filter(
+      (t) => Math.abs(t.principalDollars - Math.abs(row.amount)) <= 0.01,
+    );
+    if (amountMatches.length === 1) {
+      return { match: amountMatches[0], reason: null };
+    }
+    if (amountMatches.length > 1) {
+      const rowDate =
+        typeof row.paid_at === "string"
+          ? row.paid_at.slice(0, 10)
+          : typeof row.created_at === "string"
+            ? row.created_at.slice(0, 10)
+            : null;
+      if (rowDate) {
+        const dateMatches = amountMatches.filter(
+          (t) => typeof t.createdAt === "string" && t.createdAt.slice(0, 10) === rowDate,
+        );
+        if (dateMatches.length === 1) {
+          return { match: dateMatches[0], reason: null };
+        }
+      }
+      return {
+        match: null,
+        reason: `Ambiguous (${amountMatches.length} Square tenders matched $${row.amount})`,
+      };
+    }
+    return { match: null, reason: `No Square tender matched $${row.amount}` };
+  }
+
+  // 5) Erin Sep 26 (strictly scoped to the order's metadata.squareOrderId; never guess across account)
   for (const paymentId of REPAIR_IDS.erinSep26Payments) {
     const row = paymentById.get(paymentId);
     if (!row) {
       skipped.push({ id: paymentId, reason: "Erin Sep 26: payment row not found." });
       continue;
     }
-    if (isCanonicalSquareKey(row.provider_intent_id)) {
+    if (row.status !== "paid" || isCanonicalSquareKey(row.provider_intent_id)) {
       continue;
     }
-    const candidates = await squareVerifier.searchPaymentsByWindow({
-      amountDollars: Math.abs(row.amount),
-      referenceIso: row.paid_at ?? row.created_at,
-    });
-    if (candidates.length === 1) {
-      const match = candidates[0];
+
+    const ord = orderById.get(row.order_id);
+    const ordMeta = isObjectRecord(ord?.metadata) ? ord.metadata : {};
+    const squareOrderId =
+      typeof ordMeta.squareOrderId === "string" && ordMeta.squareOrderId.trim()
+        ? ordMeta.squareOrderId.trim()
+        : null;
+
+    if (!squareOrderId) {
+      reports.push({
+        label: "Erin Sep 26",
+        paymentId,
+        status:
+          "Order has no metadata.squareOrderId — leaving provider_intent_id NULL rather than matching unrelated account payments.",
+      });
+      continue;
+    }
+
+    const assignedSet = getAssignedSet(row.order_id);
+    const orderTenders = await squareVerifier.getOrderTenders(squareOrderId);
+    let resolution = pickUnambiguousTender(orderTenders, row, assignedSet);
+
+    if (!resolution.match && orderTenders.length === 0) {
+      const searched = await squareVerifier.searchPaymentsByWindow({
+        amountDollars: Math.abs(row.amount),
+        referenceIso: row.paid_at ?? row.created_at,
+      });
+      const orderScoped = searched.filter((c) => c.orderId === squareOrderId);
+      resolution = pickUnambiguousTender(orderScoped, row, assignedSet);
+    }
+
+    if (resolution.match) {
+      assignedSet.add(resolution.match.id);
       queuePaymentUpdate(
         paymentId,
         {
-          provider_intent_id: `sq-pay:${match.id}`,
+          provider_intent_id: `sq-pay:${resolution.match.id}`,
           provider_name: "square",
-          reference_code: match.id,
+          reference_code: resolution.match.id,
         },
-        `Erin Sep 26: matched unambiguous Square payment ${match.id} ($${match.principalDollars} on ${match.createdAt})`,
+        `Erin Sep 26: matched Square tender ${resolution.match.id} on order ${squareOrderId}`,
       );
     } else {
       reports.push({
         label: "Erin Sep 26",
         paymentId,
-        status:
-          candidates.length === 0
-            ? "No matching Square payment found — leaving provider_intent_id NULL."
-            : `Ambiguous (${candidates.length} Square payments matched $${row.amount}) — leaving provider_intent_id NULL.`,
+        squareOrderId,
+        status: `${resolution.reason ?? "No unambiguous Square match"} — leaving provider_intent_id NULL.`,
       });
     }
   }
 
-  // 6) Report Janiel, Katie, and Lily key status (and fix if not canonical payment IDs)
+  // 6) Report Janiel, Katie, and Lily key status (skip pending/voided/failed rows; 1 tender -> at most 1 row)
   for (const firstName of REPAIR_IDS.inspectCustomerNames) {
     const lowerTarget = firstName.toLowerCase();
     const matchedOrders = orders.filter((ord) => {
@@ -741,6 +825,7 @@ export async function buildRepairPlan({
       const ordMeta = isObjectRecord(ord?.metadata) ? ord.metadata : {};
       const currentKey = row.provider_intent_id;
       const alreadyCanonical = isCanonicalSquareKey(currentKey);
+      const isPaidRow = row.status === "paid";
 
       reports.push({
         amount: row.amount,
@@ -749,15 +834,21 @@ export async function buildRepairPlan({
         label: firstName,
         orderId: row.order_id,
         paymentId: row.id,
+        paymentStatus: row.status,
         referenceCode: row.reference_code,
-        status: alreadyCanonical ? "canonical sq-pay/sq-tip key" : "non-canonical or missing key",
+        status: !isPaidRow
+          ? `skipped (${row.status} row)`
+          : alreadyCanonical
+            ? "canonical sq-pay/sq-tip key"
+            : "non-canonical or missing key",
       });
 
-      if (alreadyCanonical || row.status === "voided") {
+      // Only assign Square keys to paid rows — skip pending, voided, failed, refunded rows
+      if (!isPaidRow || alreadyCanonical) {
         continue;
       }
 
-      // Attempt Square verification via: (a) raw provider_intent_id as payment id, (b) reference_code as payment id, (c) squareOrderId tenders
+      const assignedSet = getAssignedSet(row.order_id);
       let resolvedSquareId = null;
       const directCandidates = [
         typeof currentKey === "string" && currentKey.length >= 12 ? currentKey.trim() : null,
@@ -767,6 +858,9 @@ export async function buildRepairPlan({
       ].filter(Boolean);
 
       for (const candidateId of directCandidates) {
+        if (assignedSet.has(candidateId)) {
+          continue;
+        }
         const sqPay = await squareVerifier.getPayment(candidateId);
         if (sqPay && Math.abs(sqPay.principalDollars - Math.abs(row.amount)) <= 0.01) {
           resolvedSquareId = sqPay.id;
@@ -776,15 +870,20 @@ export async function buildRepairPlan({
 
       if (!resolvedSquareId && typeof ordMeta.squareOrderId === "string" && ordMeta.squareOrderId) {
         const tenders = await squareVerifier.getOrderTenders(ordMeta.squareOrderId);
-        const matchingTenders = tenders.filter(
-          (t) => Math.abs(t.principalDollars - Math.abs(row.amount)) <= 0.01,
-        );
-        if (matchingTenders.length === 1) {
-          resolvedSquareId = matchingTenders[0].id;
+        const resolution = pickUnambiguousTender(tenders, row, assignedSet);
+        if (resolution.match) {
+          resolvedSquareId = resolution.match.id;
+        } else if (resolution.reason) {
+          skipped.push({
+            id: row.id,
+            reason: `${firstName}: ${resolution.reason} on Square order ${ordMeta.squareOrderId} — skipped rather than guessing.`,
+          });
+          continue;
         }
       }
 
-      if (resolvedSquareId) {
+      if (resolvedSquareId && !assignedSet.has(resolvedSquareId)) {
+        assignedSet.add(resolvedSquareId);
         queuePaymentUpdate(
           row.id,
           {
@@ -903,6 +1002,12 @@ async function main() {
   const squareVerifier = createSquareVerifier({
     accessToken: squareToken,
     environment: squareEnv,
+  });
+
+  // Never allow --apply to run partially without live Square API verification
+  assertCanApplyRepair({
+    apply: args.apply,
+    squareConfigured: squareVerifier.configured,
   });
 
   const plan = await buildRepairPlan({

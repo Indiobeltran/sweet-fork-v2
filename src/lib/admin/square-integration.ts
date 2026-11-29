@@ -1523,9 +1523,11 @@ async function reconcileSquareInvoiceWithOrder(params: {
     squareCompletedPrincipalDollars > 0 &&
     initialSnapshot.netPrincipalPaid + 0.01 >= squareCompletedPrincipalDollars;
 
-  if (!isCanceled && !principalAlreadyCovered && resolvedTenders.length > 0) {
+  if (!isCanceled && resolvedTenders.length > 0) {
     // Record each individual Square tender/payment ID idempotently — never infer from a balance delta.
     // Split tender amount (which includes tip) into principal (`sq-pay:<id>`) and tip (`sq-tip:<id>`).
+    // The tip branch runs independently of `principalAlreadyCovered` (deduped by key) so past tips on
+    // fully paid orders are back-filled without touching principal.
     for (const tender of resolvedTenders) {
       if (tender.amountCents <= 0) {
         continue;
@@ -1537,55 +1539,55 @@ async function reconcileSquareInvoiceWithOrder(params: {
       const tipDollars = roundMoney(tipCents / 100);
       const paidAtIso = tender.createdAt ?? invoice.updatedAt ?? now.toISOString();
 
-      const principalIntentId = `sq-pay:${tender.id}`;
-      const principalAlreadyRecorded =
-        principalDollars <= 0 ||
-        hasMatchingPrincipalRow({
+      if (!principalAlreadyCovered && principalDollars > 0) {
+        const principalIntentId = `sq-pay:${tender.id}`;
+        const principalAlreadyRecorded = hasMatchingPrincipalRow({
           amountDollars: principalDollars,
           candidateKeys: [principalIntentId, tender.id],
           referenceIds: [tender.id, principalIntentId],
         });
 
-      if (!principalAlreadyRecorded && principalDollars > 0) {
-        const runningSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
-        if (runningSnapshot.netPrincipalPaid + 0.01 < squareCompletedPrincipalDollars) {
-          const paymentType: Enums<"payment_type"> =
-            runningSnapshot.totalPaid === 0 &&
-            order.total_amount > 0 &&
-            principalDollars + 1e-6 >= order.total_amount
-              ? "full"
-              : runningSnapshot.totalPaid === 0 && principalDollars < order.total_amount
-                ? "deposit"
-                : "balance";
+        if (!principalAlreadyRecorded) {
+          const runningSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
+          if (runningSnapshot.netPrincipalPaid + 0.01 < squareCompletedPrincipalDollars) {
+            const paymentType: Enums<"payment_type"> =
+              runningSnapshot.totalPaid === 0 &&
+              order.total_amount > 0 &&
+              principalDollars + 1e-6 >= order.total_amount
+                ? "full"
+                : runningSnapshot.totalPaid === 0 && principalDollars < order.total_amount
+                  ? "deposit"
+                  : "balance";
 
-          const newPayment: TablesInsert<"payments"> = {
-            amount: principalDollars,
-            currency_code: "USD",
-            customer_id: order.customer_id,
-            method: tender.method,
-            notes: `Synced from Square payment ${tender.id}${invoice.invoiceNumber ? ` (Invoice #${invoice.invoiceNumber})` : ""}`.trim(),
-            order_id: order.id,
-            paid_at: paidAtIso,
-            payment_type: paymentType,
-            provider_intent_id: principalIntentId,
-            provider_name: "square",
-            reference_code: tender.id,
-            status: "paid",
-          };
+            const newPayment: TablesInsert<"payments"> = {
+              amount: principalDollars,
+              currency_code: "USD",
+              customer_id: order.customer_id,
+              method: tender.method,
+              notes: `Synced from Square payment ${tender.id}${invoice.invoiceNumber ? ` (Invoice #${invoice.invoiceNumber})` : ""}`.trim(),
+              order_id: order.id,
+              paid_at: paidAtIso,
+              payment_type: paymentType,
+              provider_intent_id: principalIntentId,
+              provider_name: "square",
+              reference_code: tender.id,
+              status: "paid",
+            };
 
-          await adapter.insertPayment(newPayment);
-          existingPayments.push({
-            amount: principalDollars,
-            id: principalIntentId,
-            paid_at: paidAtIso,
-            payment_type: paymentType,
-            provider_intent_id: principalIntentId,
-            provider_name: "square",
-            reference_code: tender.id,
-            status: "paid",
-          });
-          paymentInserted = true;
-          latestPaidAtIso = paidAtIso;
+            await adapter.insertPayment(newPayment);
+            existingPayments.push({
+              amount: principalDollars,
+              id: principalIntentId,
+              paid_at: paidAtIso,
+              payment_type: paymentType,
+              provider_intent_id: principalIntentId,
+              provider_name: "square",
+              reference_code: tender.id,
+              status: "paid",
+            });
+            paymentInserted = true;
+            latestPaidAtIso = paidAtIso;
+          }
         }
       }
 

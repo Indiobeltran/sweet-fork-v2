@@ -18,6 +18,7 @@ import {
 import {
   applyRefundToOrderNet,
   calculateOrderPaymentSnapshot,
+  computeOrderNetTotal,
 } from "@/lib/admin/order-payments";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
@@ -917,7 +918,7 @@ export async function quickPriceAndPushSquareAction(input: {
       const { data: orderRow, error: orderLoadError } = await supabase
         .from("orders")
         .select(
-          "id, status, quoted_at, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
+          "id, status, quoted_at, discount_amount, delivery_fee, tax_amount, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
         )
         .eq("id", targetOrderId)
         .maybeSingle();
@@ -927,10 +928,19 @@ export async function quickPriceAndPushSquareAction(input: {
         return { message: "Order could not be found.", ok: false };
       }
 
+      // Recompute total = subtotal + delivery + tax - discount in one place so existing refund discounts never drift
+      const computedTotals = computeOrderNetTotal({
+        deliveryFee: orderRow.delivery_fee,
+        discountAmount: orderRow.discount_amount,
+        subtotalAmount: totalAmount,
+        taxAmount: orderRow.tax_amount,
+      });
+      const effectiveDepositDue = Math.min(depositDueAmount, computedTotals.totalAmount);
+
       const paymentSnapshot = calculateOrderPaymentSnapshot(
         {
-          deposit_due_amount: depositDueAmount,
-          total_amount: totalAmount,
+          deposit_due_amount: effectiveDepositDue,
+          total_amount: computedTotals.totalAmount,
         },
         orderRow.payments ?? [],
       );
@@ -939,13 +949,13 @@ export async function quickPriceAndPushSquareAction(input: {
         .from("orders")
         .update({
           balance_due_amount: paymentSnapshot.balanceDue,
-          deposit_due_amount: depositDueAmount,
+          deposit_due_amount: effectiveDepositDue,
           payment_status: paymentSnapshot.paymentStatus,
           ...(orderRow.status === "draft"
             ? { quoted_at: orderRow.quoted_at ?? new Date().toISOString(), status: "quoted" }
             : {}),
-          subtotal_amount: totalAmount,
-          total_amount: totalAmount,
+          subtotal_amount: computedTotals.subtotalAmount,
+          total_amount: computedTotals.totalAmount,
         })
         .eq("id", targetOrderId);
       assertSupabaseOk(priceUpdateErr, "Could not save quote price");
@@ -954,13 +964,13 @@ export async function quickPriceAndPushSquareAction(input: {
         clientEmail: orderRow.customers?.email ?? "",
         clientName: orderRow.customers?.full_name ?? "Sweet Fork Client",
         clientPhone: orderRow.customers?.phone ?? "",
-        depositDueAmount,
+        depositDueAmount: effectiveDepositDue,
         eventDate: orderRow.event_date,
         eventType: orderRow.event_type,
         fulfillmentMethod: orderRow.fulfillment_method,
         itemSummary: orderRow.internal_summary ?? orderRow.event_type,
         timeWindow: orderRow.fulfillment_window ?? "",
-        totalAmount,
+        totalAmount: computedTotals.totalAmount,
       });
     } else {
       return { message: "Ticket identifier is missing.", ok: false };

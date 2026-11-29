@@ -151,6 +151,8 @@ export type StudioBoardTicket = {
   squareInvoiceUrl: string | null;
   squareProgressPercent: number;
   squareStatus: string | null;
+  squareSyncNeedsReview: boolean;
+  squareSyncReviewReason: string | null;
   stage: StudioBoardStage;
   timeWindow: string;
   totalAmount: number;
@@ -1288,6 +1290,8 @@ export function buildStudioBoardTickets(params: {
       squareInvoiceUrl: null,
       squareProgressPercent: 0,
       squareStatus: null,
+      squareSyncNeedsReview: false,
+      squareSyncReviewReason: null,
       stage,
       timeWindow,
       totalAmount,
@@ -1436,6 +1440,17 @@ export function buildStudioBoardTickets(params: {
       rentalItem && !rentalReturned && rentalReturnBy && rentalReturnBy < params.todayKey,
     );
 
+    const hasActiveRefund = (order.payments ?? []).some(
+      (p) => p.status !== "voided" && (p.payment_type === "refund" || p.amount < 0),
+    );
+    const squareSyncNeedsReview =
+      Boolean(orderMeta?.squareSyncNeedsReview) || hasActiveRefund;
+    const squareSyncReviewReason =
+      (orderMeta ? readTrimmedString(orderMeta.squareSyncReviewReason) : null) ??
+      (hasActiveRefund
+        ? "Order has a refund — automatic Square sync is paused; check Square manually for any new payments."
+        : null);
+
     tickets.push({
       appliedCreditsTotal,
       balanceDueAmount: effectiveBalanceDue,
@@ -1515,6 +1530,8 @@ export function buildStudioBoardTickets(params: {
       squareInvoiceUrl,
       squareProgressPercent: paymentMetrics.squareProgressPercent,
       squareStatus,
+      squareSyncNeedsReview,
+      squareSyncReviewReason,
       stage,
       timeWindow,
       totalAmount: order.total_amount,

@@ -14,21 +14,26 @@
   - **Payment Math & Refunds (`b1937db`):** Unified all payment math onto `calculateOrderPaymentSnapshot` and `applyRefundToOrderNet` in `src/lib/admin/order-payments.ts` across `studio-board.ts`, `board-actions.ts`, `square-integration.ts`, `orders/actions.ts`, `orders.ts`, and `finance.ts`; excluded `status = 'refunded'` on non-refund rows (never double-subtracts) and removed `"Refunded"` as a selectable status on Edit Payment; updated `discount_amount` and `total_amount` whenever a refund is recorded; added tests for Tara's exact shape (`265 + 265 - 90` + voided `90` on subtotal `530` -> net `440`, balance `0`) and Melanie's (`75 + 75 + tip 20` -> balance `0`, tip `20`).
   - **Other Fixes (`b1937db`):** Filtered unmatched Square invoices to recent/unpaid invoices and excluded already-paid matching orders (Viki, Missy, Bethany, Sarah, Stephanie, Joyce, William, Ella, Rebecca, Marissa July); showed `"Link to Existing Order"` first with duplicate-order detection/blocking in `createOrderFromSquareInvoiceAction`; enforced the same payment balance check when completing directly from an inquiry; replaced the no-op `rental_returned.eq.false` Board filter clause with `and(rental_item.not.is.null,rental_returned.eq.false)`.
   - **Repair Script & Live-Shape Simulation (`4627a11`):** Created dry-run-by-default `scripts/studio/repair-square-payments.mjs` (verifies tenders against Square API, voids duplicates rather than deleting, handles Tara, Melanie, Deja, Erin Aug 3, Hendy, Marissa, Tiffany, Tricia, Bethany, Erin Sep 26, and Janiel/Katie/Lily, safe pre- or post-migration) + unit tests in `scripts/studio/repair-square-payments.test.mjs` and a live-data first-sync simulation test in `src/lib/admin/square-integration.test.ts` asserting **0** duplicate payment inserts.
-- **Exact Run Order for Brandon (IMPORTANT — apply migrations BEFORE merging PR #18 to `main` because Netlify auto-deploys `main`):**
-  1. Run the repair script in dry-run mode and review every planned change & report:
+- **Exact Final Run Order for Brandon (IMPORTANT — apply migrations BEFORE merging PR #18 to `main`, and keep the migration→deploy window as short as possible):**
+  > [!WARNING]
+  > Keep the window between **Step 2 (apply migrations)** and **Step 6 (merge/deploy)** as short as possible. During that window, the old production code still running on `main` cannot record refunds under the new signed-amount constraint (`payments_amount_signed_by_type`) and does not understand `sq-pay:` keys (so an incoming Square webhook or manual sync on prod could re-insert payments). Pause the Square webhook in Square Developer Dashboard (or skip manual sync on prod) during this short window and re-enable immediately after Step 6 deploys.
+  1. **Pre-migration dry-run** (confirm the header prints `square_api=true` — `--apply` will abort if `square_api=false`):
      `node scripts/studio/repair-square-payments.mjs --dry-run`
-  2. Apply the 4 new Supabase migrations to production in timestamp order (**BEFORE merging to `main`**):
+     *(Optional: if you want shared keys Square-verified before migration `180000`'s SQL `reference_code` rewrite, you may run `--apply` once here before Step 2; it will safely defer post-migration refund/tip/rental changes.)*
+  2. **Apply the 4 new Supabase migrations to production in timestamp order (BEFORE merging PR #18 to `main`):**
      - `20261128180000_square_payment_idempotency.sql`
      - `20261128181000_order_kind_and_credits.sql`
      - `20261128182000_payments_tip_refund_and_rentals.sql`
      - `20261128183000_cleanup_notifications_and_security_definer_grants.sql`
-  3. Run the repair script with `--apply` (idempotent; verifies against Square API before writing):
+  2b. **Post-migration dry-run & review** (verify `square_api=true` and review Tara's `-90` refund normalization, Tara's `Macaron tower stand` rental fields, and Melanie's `$20` tip that were deferred pre-migration):
+     `node scripts/studio/repair-square-payments.mjs --dry-run`
+  3. **Run the repair script with `--apply`** (Square-API verified, voids duplicates without deleting, idempotent):
      `node scripts/studio/repair-square-payments.mjs --apply`
-  4. Run **one** manual Square sync in `/admin` (or against preview/local connected to prod) and confirm **0 new duplicate payment rows** are inserted and Tara/Melanie balances are exact (`\$0` balance, Tara net `\$440`, Melanie `\$20` tip).
-  5. Set **`CRON_SECRET`** in Netlify environment variables (for `netlify/functions/daily-square-sync.mts` → `POST /api/cron/square-sync`).
-  6. Merge PR #18 into `main` and allow Netlify to auto-deploy.
-  7. Turn on **Leaked Password Protection** in **Supabase Dashboard → Authentication → Attack Protection**.
-  8. Perform mobile QA on Melissa's phone across Board, Ticket Inspector, Orders, Reports, and Calendar.
+  4. **Run ONE test Square sync from the Netlify deploy preview or a local checkout of `antigravity/studio-admin-hardening-suite` — NEVER from prod `/admin`** (prod still runs old code until Step 6!). Confirm **0 new duplicate payment rows** are inserted, Tara shows `\$440` net / `\$0` balance with a `"Needs Square review"` badge, and Melanie shows `\$0` balance / `\$20` tip.
+  5. **Set `CRON_SECRET` in Netlify environment variables** (for `netlify/functions/daily-square-sync.mts` → `POST /api/cron/square-sync`).
+  6. **Merge PR #18 into `main`** immediately so Netlify auto-deploys the new code (and re-enable the Square webhook if paused).
+  7. **Turn on Leaked-Password Protection** in **Supabase Dashboard → Authentication → Attack Protection**.
+  8. **Perform mobile QA on Melissa's phone** across Board, Ticket Inspector, Orders, Reports, and Calendar.
 
 ## Studio Admin Hardening Suite (Items 1–11 + Nice-to-Have & Security) — 2026-11-28
 

@@ -765,4 +765,37 @@ describe("Picked Up cleanup and manual review linking", () => {
       true,
     );
   });
+
+  it("surfaces Needs Square review flag on orders with active refund rows or squareSyncNeedsReview metadata", () => {
+    const refundedOrder = makeOrder({
+      id: "ord-tara-review",
+      payments: [
+        { amount: 265, payment_type: "deposit", status: "paid" },
+        { amount: 265, payment_type: "balance", status: "paid" },
+        { amount: -90, payment_type: "refund", status: "paid" },
+      ],
+      status: "confirmed",
+      total_amount: 440,
+    });
+    const cleanOrder = makeOrder({
+      id: "ord-clean-square",
+      payments: [{ amount: 150, payment_type: "full", status: "paid" }],
+      status: "confirmed",
+      total_amount: 150,
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [refundedOrder, cleanOrder],
+      todayKey: "2026-11-28",
+    });
+
+    const taraTicket = tickets.find((t) => t.orderId === "ord-tara-review");
+    const cleanTicket = tickets.find((t) => t.orderId === "ord-clean-square");
+    assert.equal(taraTicket?.squareSyncNeedsReview, true);
+    assert.ok(taraTicket?.squareSyncReviewReason);
+    assert.equal(cleanTicket?.squareSyncNeedsReview, false);
+  });
 });

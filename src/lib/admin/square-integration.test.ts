@@ -1238,4 +1238,132 @@ describe("processSquareWebhookPayload transitions", () => {
     // Known paid unlinked order (Viki) & old paid invoice (Marissa July) do NOT show up as "Needs an order"
     assert.equal(result.unmatchedInvoices?.length, 0);
   });
+
+  it("back-fills a missing Square tip (sq-tip:<id>) on a fully paid order without touching principal", async () => {
+    const fullyPaidOrderMissingTip = makeSampleOrder({
+      balance_due_amount: 0,
+      deposit_due_amount: 75,
+      id: "ord-paid-missing-tip",
+      metadata: {
+        squareInvoiceId: "sq-inv-tip-backfill",
+        squareInvoiceNumber: "000701",
+        squareOrderId: "sq-ord-tip-backfill",
+      },
+      payment_status: "paid",
+      payments: [
+        {
+          amount: 75,
+          id: "dep-1",
+          payment_type: "deposit",
+          provider_intent_id: "sq-pay:tnd-bf-1",
+          reference_code: "tnd-bf-1",
+          status: "paid",
+        },
+        {
+          amount: 75,
+          id: "bal-1",
+          payment_type: "balance",
+          provider_intent_id: "sq-pay:tnd-bf-2",
+          reference_code: "tnd-bf-2",
+          status: "paid",
+        },
+      ],
+      status: "completed",
+      total_amount: 150,
+    });
+
+    const { adapter, insertedPayments } = createInMemorySquareAdapter([fullyPaidOrderMissingTip]);
+
+    const mockFetch: typeof fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v2/invoices/search") {
+        return new Response(
+          JSON.stringify({
+            invoices: [
+              {
+                id: "sq-inv-tip-backfill",
+                invoice_number: "000701",
+                order_id: "sq-ord-tip-backfill",
+                payment_requests: [
+                  {
+                    request_type: "DEPOSIT",
+                    total_completed_amount_money: { amount: 7500, currency: "USD" },
+                    uid: "u1",
+                  },
+                  {
+                    request_type: "BALANCE",
+                    total_completed_amount_money: { amount: 7500, currency: "USD" },
+                    uid: "u2",
+                  },
+                ],
+                status: "PAID",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (path === "/v2/orders/sq-ord-tip-backfill") {
+        return new Response(
+          JSON.stringify({
+            order: {
+              id: "sq-ord-tip-backfill",
+              tenders: [
+                {
+                  amount_money: { amount: 7500, currency: "USD" },
+                  created_at: "2026-10-20T15:00:00.000Z",
+                  id: "tnd-bf-1",
+                  payment_id: "tnd-bf-1",
+                  type: "CARD",
+                },
+                {
+                  amount_money: { amount: 9500, currency: "USD" },
+                  created_at: "2026-11-07T17:50:00.000Z",
+                  id: "tnd-bf-2",
+                  payment_id: "tnd-bf-2",
+                  tip_money: { amount: 2000, currency: "USD" },
+                  type: "CARD",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    };
+
+    const res = await syncRecentSquareInvoices({
+      adapter,
+      env: {
+        NODE_ENV: "test",
+        SQUARE_ACCESS_TOKEN: "sq0atp-test",
+        SQUARE_ENVIRONMENT: "sandbox",
+        SQUARE_LOCATION_ID: "loc-centerville",
+      },
+      fetchImpl: mockFetch,
+      now: new Date("2026-11-28T20:00:00.000Z"),
+    });
+
+    assert.equal(res.ok, true);
+    // Only the missing $20 tip row is inserted — zero duplicate principal rows!
+    assert.equal(insertedPayments.length, 1);
+    assert.equal(insertedPayments[0]?.provider_intent_id, "sq-tip:tnd-bf-2");
+    assert.equal(insertedPayments[0]?.payment_type, "tip");
+    assert.equal(insertedPayments[0]?.amount, 20);
+
+    // Second sync inserts nothing
+    await syncRecentSquareInvoices({
+      adapter,
+      env: {
+        NODE_ENV: "test",
+        SQUARE_ACCESS_TOKEN: "sq0atp-test",
+        SQUARE_ENVIRONMENT: "sandbox",
+        SQUARE_LOCATION_ID: "loc-centerville",
+      },
+      fetchImpl: mockFetch,
+      now: new Date("2026-11-28T21:00:00.000Z"),
+    });
+    assert.equal(insertedPayments.length, 1);
+  });
 });

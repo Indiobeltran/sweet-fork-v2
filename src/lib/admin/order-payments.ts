@@ -23,9 +23,41 @@ function roundMoney(amount: number): number {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
+export function computeOrderNetTotal(params: {
+  deliveryFee?: number | null;
+  discountAmount?: number | null;
+  subtotalAmount: number;
+  taxAmount?: number | null;
+}): {
+  deliveryFee: number;
+  discountAmount: number;
+  subtotalAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+} {
+  const subtotalAmount = Math.max(roundMoney(params.subtotalAmount), 0);
+  const discountAmount = Math.max(roundMoney(Number(params.discountAmount ?? 0)), 0);
+  const deliveryFee = Math.max(roundMoney(Number(params.deliveryFee ?? 0)), 0);
+  const taxAmount = Math.max(roundMoney(Number(params.taxAmount ?? 0)), 0);
+  const totalAmount = Math.max(
+    roundMoney(subtotalAmount + deliveryFee + taxAmount - discountAmount),
+    0,
+  );
+  return {
+    deliveryFee,
+    discountAmount,
+    subtotalAmount,
+    taxAmount,
+    totalAmount,
+  };
+}
+
 export function applyRefundToOrderNet(
   order: {
+    delivery_fee?: number | null;
     discount_amount?: number | null;
+    subtotal_amount?: number | null;
+    tax_amount?: number | null;
     total_amount: number;
   },
   refundDelta: number,
@@ -36,6 +68,20 @@ export function applyRefundToOrderNet(
   const delta = roundMoney(refundDelta);
   const currentDiscount = Number.isFinite(order.discount_amount) ? Number(order.discount_amount) : 0;
   const nextDiscount = Math.max(roundMoney(currentDiscount + delta), 0);
+
+  if (typeof order.subtotal_amount === "number" && Number.isFinite(order.subtotal_amount)) {
+    const computed = computeOrderNetTotal({
+      deliveryFee: order.delivery_fee,
+      discountAmount: nextDiscount,
+      subtotalAmount: order.subtotal_amount,
+      taxAmount: order.tax_amount,
+    });
+    return {
+      discount_amount: computed.discountAmount,
+      total_amount: computed.totalAmount,
+    };
+  }
+
   const nextTotal = Math.max(roundMoney(order.total_amount - delta), 0);
   return {
     discount_amount: nextDiscount,
