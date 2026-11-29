@@ -174,7 +174,18 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const [unmatchedInvoices, setUnmatchedInvoices] = useState<UnmatchedSquareInvoice[]>(
     initialData.unmatchedSquareInvoices ?? [],
   );
-  const [linkTargetByInvoiceId, setLinkTargetByInvoiceId] = useState<Record<string, string>>({});
+  const [linkTargetByInvoiceId, setLinkTargetByInvoiceId] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const inv of initialData.unmatchedSquareInvoices ?? []) {
+      if (inv.suggestedOrderId) {
+        initial[inv.invoiceId] = inv.suggestedOrderId;
+      }
+    }
+    return initial;
+  });
+  const [duplicateWarningByInvoiceId, setDuplicateWarningByInvoiceId] = useState<
+    Record<string, { orderId: string; summary: string }>
+  >({});
   const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -381,19 +392,42 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     });
   }
 
-  async function handleCreateOrderFromSquareInvoice(invoice: UnmatchedSquareInvoice) {
+  async function handleCreateOrderFromSquareInvoice(
+    invoice: UnmatchedSquareInvoice,
+    forceCreateDuplicate = false,
+  ) {
     setBusyInvoiceId(invoice.invoiceId);
-    const res = await createOrderFromSquareInvoiceAction(invoice);
+    const res = await createOrderFromSquareInvoiceAction(invoice, { forceCreateDuplicate });
     setBusyInvoiceId(null);
     if (res.ok) {
+      setDuplicateWarningByInvoiceId((prev) => {
+        const next = { ...prev };
+        delete next[invoice.invoiceId];
+        return next;
+      });
       setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
       router.refresh();
+    } else if (res.duplicateMatchOrderId && res.duplicateMatchSummary) {
+      setDuplicateWarningByInvoiceId((prev) => ({
+        ...prev,
+        [invoice.invoiceId]: {
+          orderId: res.duplicateMatchOrderId!,
+          summary: res.duplicateMatchSummary!,
+        },
+      }));
+      setLinkTargetByInvoiceId((prev) => ({
+        ...prev,
+        [invoice.invoiceId]: res.duplicateMatchOrderId!,
+      }));
     }
     setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
   }
 
-  async function handleLinkSquareInvoice(invoice: UnmatchedSquareInvoice) {
-    const orderId = linkTargetByInvoiceId[invoice.invoiceId];
+  async function handleLinkSquareInvoice(
+    invoice: UnmatchedSquareInvoice,
+    overrideOrderId?: string,
+  ) {
+    const orderId = overrideOrderId ?? linkTargetByInvoiceId[invoice.invoiceId];
     if (!orderId) {
       setToastBanner({ message: "Choose an existing Studio order to link first.", tone: "warning" });
       return;
@@ -402,6 +436,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     const res = await linkSquareInvoiceToOrderAction({ invoice, orderId });
     setBusyInvoiceId(null);
     if (res.ok) {
+      setDuplicateWarningByInvoiceId((prev) => {
+        const next = { ...prev };
+        delete next[invoice.invoiceId];
+        return next;
+      });
       setUnmatchedInvoices((curr) => curr.filter((item) => item.invoiceId !== invoice.invoiceId));
       router.refresh();
     }
@@ -714,6 +753,21 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
         </div>
       ) : null}
 
+      {initialData.loadError ? (
+        <div
+          className="flex items-start gap-2.5 rounded-2xl px-4 py-3 text-sm font-medium"
+          role="alert"
+          style={{
+            background: "var(--brand-rose-soft)",
+            border: "1px solid var(--hairline)",
+            color: "var(--ink-primary)",
+          }}
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <span>{initialData.loadError}</span>
+        </div>
+      ) : null}
+
       {/* Unmatched Square Invoices ("Needs an order") */}
       {unmatchedInvoices.length > 0 ? (
         <details
@@ -732,7 +786,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               </span>
             </div>
             <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
-              Created directly in Square
+              Link to existing order first
             </span>
           </summary>
 
@@ -740,6 +794,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             {unmatchedInvoices.map((inv) => {
               const isBusy = busyInvoiceId === inv.invoiceId;
               const orderTickets = tickets.filter((t) => t.kind === "order" && t.orderId);
+              const dupWarning = duplicateWarningByInvoiceId[inv.invoiceId] ?? null;
+              const selectedTarget =
+                linkTargetByInvoiceId[inv.invoiceId] ?? inv.suggestedOrderId ?? "";
               return (
                 <div
                   className="pass-card space-y-2.5 !p-3.5"
@@ -763,6 +820,14 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                         {inv.title}
                         {inv.eventDate ? ` · ${inv.eventDate}` : ""}
                       </p>
+                      {inv.suggestedOrderSummary ? (
+                        <p
+                          className="mt-1 text-[11px] font-medium"
+                          style={{ color: "var(--brand-gold-deep)" }}
+                        >
+                          Possible existing order: {inv.suggestedOrderSummary}
+                        </p>
+                      ) : null}
                     </div>
                     <div className="text-right shrink-0">
                       <div className="mono-num text-sm font-semibold">
@@ -776,17 +841,40 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
-                      disabled={isBusy}
-                      onClick={() => handleCreateOrderFromSquareInvoice(inv)}
-                      type="button"
+                  {dupWarning ? (
+                    <div
+                      className="space-y-2 rounded-xl p-2.5 text-xs"
+                      style={{
+                        background: "var(--brand-rose-soft)",
+                        border: "1px solid var(--hairline)",
+                      }}
                     >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{isBusy ? "Creating…" : "Create Order"}</span>
-                    </button>
+                      <p className="font-medium">
+                        Matching order found: <strong>{dupWarning.summary}</strong>. Link instead of
+                        creating a duplicate?
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs font-semibold"
+                          disabled={isBusy}
+                          onClick={() => handleLinkSquareInvoice(inv, dupWarning.orderId)}
+                          type="button"
+                        >
+                          Link to Match
+                        </button>
+                        <button
+                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                          disabled={isBusy}
+                          onClick={() => handleCreateOrderFromSquareInvoice(inv, true)}
+                          type="button"
+                        >
+                          Create Separate Order Anyway
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
 
+                  <div className="flex flex-wrap items-center gap-2">
                     {orderTickets.length > 0 ? (
                       <div className="flex min-w-0 flex-1 items-center gap-1.5">
                         <select
@@ -798,7 +886,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                               [inv.invoiceId]: e.target.value,
                             }))
                           }
-                          value={linkTargetByInvoiceId[inv.invoiceId] ?? ""}
+                          value={selectedTarget}
                         >
                           <option value="">Link to existing order…</option>
                           {orderTickets.map((ord) => (
@@ -808,15 +896,25 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                           ))}
                         </select>
                         <button
-                          className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs"
-                          disabled={isBusy || !linkTargetByInvoiceId[inv.invoiceId]}
-                          onClick={() => handleLinkSquareInvoice(inv)}
+                          className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs font-semibold"
+                          disabled={isBusy || !selectedTarget}
+                          onClick={() => handleLinkSquareInvoice(inv, selectedTarget)}
                           type="button"
                         >
                           Link
                         </button>
                       </div>
                     ) : null}
+
+                    <button
+                      className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                      disabled={isBusy}
+                      onClick={() => handleCreateOrderFromSquareInvoice(inv, false)}
+                      type="button"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{isBusy ? "Creating…" : "Create New Order"}</span>
+                    </button>
                   </div>
                 </div>
               );

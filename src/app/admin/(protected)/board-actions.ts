@@ -15,6 +15,10 @@ import {
   parseManualReviewedClients,
   toManualReviewedSettingJson,
 } from "@/lib/admin/manual-reviews";
+import {
+  applyRefundToOrderNet,
+  calculateOrderPaymentSnapshot,
+} from "@/lib/admin/order-payments";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
   cancelSquareInvoice,
@@ -34,6 +38,8 @@ import type { Enums, Json, TablesInsert, TablesUpdate } from "@/types/supabase.g
 
 export type StudioActionResponse = {
   copySummary?: string;
+  duplicateMatchOrderId?: string | null;
+  duplicateMatchSummary?: string | null;
   invoiceNumber?: string | null;
   invoiceUrl?: string | null;
   message: string;
@@ -74,10 +80,19 @@ function normalizePhoneDigits(value: string | null | undefined): string {
 }
 
 function assertSupabaseOk(
-  error: { message: string } | null | undefined,
+  error: { code?: string | null; message: string } | null | undefined,
   actionLabel: string,
 ): void {
   if (error) {
+    if (
+      error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /column .* does not exist|schema cache|could not find the .* column/i.test(error.message)
+    ) {
+      throw new Error(
+        `Database migration pending — apply the latest Supabase migrations before running "${actionLabel}".`,
+      );
+    }
     throw new Error(`${actionLabel}: ${error.message}`);
   }
 }
@@ -912,15 +927,20 @@ export async function quickPriceAndPushSquareAction(input: {
         return { message: "Order could not be found.", ok: false };
       }
 
-      const paidSoFar = (orderRow.payments ?? [])
-        .filter((p) => p.status === "paid")
-        .reduce((sum, p) => sum + (p.payment_type === "refund" ? -p.amount : p.amount), 0);
+      const paymentSnapshot = calculateOrderPaymentSnapshot(
+        {
+          deposit_due_amount: depositDueAmount,
+          total_amount: totalAmount,
+        },
+        orderRow.payments ?? [],
+      );
 
       const { error: priceUpdateErr } = await supabase
         .from("orders")
         .update({
-          balance_due_amount: Math.max(roundMoney(totalAmount - paidSoFar), 0),
+          balance_due_amount: paymentSnapshot.balanceDue,
           deposit_due_amount: depositDueAmount,
+          payment_status: paymentSnapshot.paymentStatus,
           ...(orderRow.status === "draft"
             ? { quoted_at: orderRow.quoted_at ?? new Date().toISOString(), status: "quoted" }
             : {}),
@@ -1052,6 +1072,43 @@ export async function advanceStudioTicketStageAction(input: {
         });
 
         if (input.targetStage === "picked-up") {
+          const [{ data: bridgedPayments, error: payErr }, { data: creditRows, error: credErr }] =
+            await Promise.all([
+              supabase
+                .from("payments")
+                .select("amount, payment_type, status")
+                .eq("order_id", bridged.orderId),
+              supabase
+                .from("orders")
+                .select("credit_amount")
+                .eq("credit_toward_order_id", bridged.orderId)
+                .neq("status", "cancelled"),
+            ]);
+          assertSupabaseOk(payErr, "Could not verify payment balance");
+          assertSupabaseOk(credErr, "Could not verify applied credits");
+
+          const appliedCredits = (creditRows ?? []).reduce(
+            (sum, row) => sum + Math.max(0, Number(row.credit_amount ?? 0)),
+            0,
+          );
+          const paymentSnapshot = calculateOrderPaymentSnapshot(
+            {
+              applied_credits: appliedCredits,
+              deposit_due_amount: bridged.depositDueAmount,
+              total_amount: bridged.totalAmount,
+            },
+            bridgedPayments ?? [],
+          );
+
+          if (paymentSnapshot.balanceDue > 0.01 && !input.forceCompleteWithBalance) {
+            revalidateStudioPaths(bridged.orderId, input.inquiryId);
+            return {
+              message: `Balance of $${paymentSnapshot.balanceDue} is still owed. Record the final payment or confirm completion.`,
+              ok: false,
+              orderId: bridged.orderId,
+            };
+          }
+
           const { error: completeErr } = await supabase
             .from("orders")
             .update({
@@ -1068,7 +1125,9 @@ export async function advanceStudioTicketStageAction(input: {
           message:
             input.targetStage === "baking"
               ? "Auto-bridged to Baking order & added to Calendar."
-              : "Marked Picked Up.",
+              : bridged.fulfillmentMethod === "delivery"
+                ? "Marked Delivered — ready for Google Review thank-you!"
+                : "Marked Picked Up — ready for Google Review thank-you!",
           ok: true,
           orderId: bridged.orderId,
         };
@@ -1151,25 +1210,34 @@ export async function advanceStudioTicketStageAction(input: {
       }
 
       if (input.targetStage === "picked-up") {
-        const { data: orderPayments, error: payLoadErr } = await supabase
-          .from("payments")
-          .select("amount, payment_type, status")
-          .eq("order_id", order.id);
+        const [{ data: orderPayments, error: payLoadErr }, { data: creditRows, error: credErr }] =
+          await Promise.all([
+            supabase
+              .from("payments")
+              .select("amount, payment_type, status")
+              .eq("order_id", order.id),
+            supabase
+              .from("orders")
+              .select("credit_amount")
+              .eq("credit_toward_order_id", order.id)
+              .neq("status", "cancelled"),
+          ]);
         assertSupabaseOk(payLoadErr, "Could not verify payment balance");
+        assertSupabaseOk(credErr, "Could not verify applied credits");
 
-        const netPaid = (orderPayments ?? []).reduce((sum, p) => {
-          if (p.status === "paid") {
-            if (p.payment_type === "refund") {
-              return sum - Math.abs(p.amount);
-            }
-            return sum + p.amount;
-          }
-          if (p.status === "refunded") {
-            return sum - Math.abs(p.amount);
-          }
-          return sum;
-        }, 0);
-        const remainingBalance = Math.max(roundMoney(order.total_amount - netPaid), 0);
+        const appliedCredits = (creditRows ?? []).reduce(
+          (sum, row) => sum + Math.max(0, Number(row.credit_amount ?? 0)),
+          0,
+        );
+        const paymentSnapshot = calculateOrderPaymentSnapshot(
+          {
+            applied_credits: appliedCredits,
+            deposit_due_amount: 0,
+            total_amount: order.total_amount,
+          },
+          orderPayments ?? [],
+        );
+        const remainingBalance = paymentSnapshot.balanceDue;
 
         if (remainingBalance > 0.01 && !input.forceCompleteWithBalance) {
           return {
@@ -1283,7 +1351,9 @@ export async function closeStudioTicketAction(input: {
     if (input.orderId) {
       const { data: order, error: fetchError } = await supabase
         .from("orders")
-        .select("id, customer_id, inquiry_id, metadata, payments(amount, payment_type, status)")
+        .select(
+          "id, customer_id, inquiry_id, discount_amount, total_amount, deposit_due_amount, metadata, payments(amount, payment_type, status)",
+        )
         .eq("id", input.orderId)
         .maybeSingle();
 
@@ -1299,18 +1369,13 @@ export async function closeStudioTicketAction(input: {
 
       const notes: string[] = [];
 
-      // Handle paid deposit disposition (Refund vs Keep)
-      const netPaid = (order.payments ?? []).reduce((sum, p) => {
-        if (p.status === "paid") {
-          return sum + (p.payment_type === "refund" ? -Math.abs(p.amount) : p.amount);
-        }
-        if (p.status === "refunded") {
-          return sum - Math.abs(p.amount);
-        }
-        return sum;
-      }, 0);
+      // Handle paid deposit disposition (Refund vs Keep) using shared payment math
+      const paymentSnapshot = calculateOrderPaymentSnapshot(order, order.payments ?? []);
+      const netPaid = paymentSnapshot.totalPaid;
 
       let nextPaymentStatus: Enums<"payment_status"> | undefined;
+      let netOrderPatch: { balance_due_amount?: number; discount_amount?: number; total_amount?: number } =
+        {};
       if (netPaid > 0.01 && input.depositDisposition === "refund") {
         const refundAmount = roundMoney(netPaid);
         const { error: refundErr } = await supabase.from("payments").insert({
@@ -1325,6 +1390,12 @@ export async function closeStudioTicketAction(input: {
           status: "paid",
         });
         assertSupabaseOk(refundErr, "Could not record refund payment");
+        const adjustedNet = applyRefundToOrderNet(order, refundAmount);
+        netOrderPatch = {
+          balance_due_amount: 0,
+          discount_amount: adjustedNet.discount_amount,
+          total_amount: adjustedNet.total_amount,
+        };
         nextPaymentStatus = "refunded";
         notes.push(`Recorded $${refundAmount} refund.`);
       } else if (netPaid > 0.01 && input.depositDisposition === "keep") {
@@ -1353,6 +1424,7 @@ export async function closeStudioTicketAction(input: {
         .from("orders")
         .update({
           cancelled_at: nowIso,
+          ...netOrderPatch,
           metadata: {
             ...orderMeta,
             closeReason,
@@ -1774,6 +1846,7 @@ async function removeUnmatchedSquareInvoiceFromCache(
 
 export async function createOrderFromSquareInvoiceAction(
   invoice: UnmatchedSquareInvoice,
+  options?: { forceCreateDuplicate?: boolean },
 ): Promise<StudioActionResponse> {
   await requireAdmin();
 
@@ -1781,14 +1854,85 @@ export async function createOrderFromSquareInvoiceAction(
   const nowIso = new Date().toISOString();
 
   try {
+    const totalAmount = roundMoney(Math.max(invoice.amountDollars, invoice.completedDollars));
+    const eventDate =
+      invoice.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(invoice.eventDate)
+        ? invoice.eventDate
+        : nowIso.slice(0, 10);
+
+    // Check for an existing order matching the same customer + event date or amount before creating a duplicate
+    if (!options?.forceCreateDuplicate) {
+      const { data: existingOrders, error: dupCheckErr } = await supabase
+        .from("orders")
+        .select("id, event_date, total_amount, status, customers(full_name, email)")
+        .neq("status", "cancelled")
+        .order("event_date", { ascending: false })
+        .limit(300);
+      assertSupabaseOk(dupCheckErr, "Could not check for matching orders");
+
+      const invEmail = (invoice.customerEmail ?? "").trim().toLowerCase();
+      const invName = (invoice.customerName ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, "")
+        .replace(/\s+/g, " ");
+      const invFirst = invName.split(" ")[0] ?? "";
+
+      const matchingOrder = (existingOrders ?? []).find((ord) => {
+        const cust = ord.customers;
+        const custEmail = (cust?.email ?? "").trim().toLowerCase();
+        const custName = (cust?.full_name ?? "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .replace(/\s+/g, " ");
+        const custFirst = custName.split(" ")[0] ?? "";
+
+        const customerMatches =
+          (invEmail && custEmail && invEmail === custEmail) ||
+          (invName && custName && invName === custName) ||
+          (invFirst.length >= 3 && invFirst === custFirst);
+
+        if (!customerMatches) {
+          return false;
+        }
+
+        const dateDiffDays =
+          invoice.eventDate && ord.event_date
+            ? Math.abs(
+                Math.round(
+                  (Date.parse(`${invoice.eventDate}T12:00:00Z`) -
+                    Date.parse(`${ord.event_date}T12:00:00Z`)) /
+                    (24 * 60 * 60 * 1000),
+                ),
+              )
+            : null;
+        const dateMatches = dateDiffDays !== null && dateDiffDays <= 7;
+        const amountMatches = totalAmount > 0 && Math.abs(ord.total_amount - totalAmount) <= 1.01;
+
+        return dateMatches || amountMatches;
+      });
+
+      if (matchingOrder) {
+        const matchSummary = `${matchingOrder.customers?.full_name ?? "Client"} · ${matchingOrder.event_date} · $${Math.round(matchingOrder.total_amount)}`;
+        return {
+          duplicateMatchOrderId: matchingOrder.id,
+          duplicateMatchSummary: matchSummary,
+          message: `Existing order found (${matchSummary}). Link to it instead, or confirm to create a separate order.`,
+          ok: false,
+        };
+      }
+    }
+
     let customerId: string | null = null;
     if (invoice.customerEmail) {
-      const { data: matched } = await supabase
+      const { data: matched, error: custLookupErr } = await supabase
         .from("customers")
         .select("id")
         .ilike("email", invoice.customerEmail.trim())
         .limit(1)
         .maybeSingle();
+      assertSupabaseOk(custLookupErr, "Could not look up customer");
       customerId = matched?.id ?? null;
     }
 
@@ -1812,12 +1956,7 @@ export async function createOrderFromSquareInvoiceAction(
       customerId = createdCustomer.id;
     }
 
-    const totalAmount = roundMoney(Math.max(invoice.amountDollars, invoice.completedDollars));
     const depositDueAmount = roundMoney(totalAmount * 0.5);
-    const eventDate =
-      invoice.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(invoice.eventDate)
-        ? invoice.eventDate
-        : nowIso.slice(0, 10);
 
     const { data: createdOrder, error: orderErr } = await supabase
       .from("orders")

@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 
 import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import type { Database, Enums, Json, Tables } from "@/types/supabase.generated";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension for shared pure helpers.
+import { calculateOrderPaymentSnapshot } from "./order-payments.ts";
 
 const MANUAL_REVIEWED_CLIENTS_KEY = "studio.manual-reviewed-clients";
 const UNMATCHED_SQUARE_INVOICES_KEY = "square.unmatched-invoices";
@@ -383,6 +385,8 @@ export type StudioBoardCalendarEntryRow = Pick<
 export type StudioBoardPageData = {
   countsByStage: Record<StudioBoardStage, number>;
   googleReviewUrl: string;
+  loadError?: string | null;
+  migrationPending?: boolean;
   recipePresets?: StudioRecipePreset[];
   squareConfigured: boolean;
   tickets: StudioBoardTicket[];
@@ -390,6 +394,19 @@ export type StudioBoardPageData = {
   unmatchedSquareInvoices?: UnmatchedSquareInvoice[];
   weekendTally: WeekendBakeSheetTally;
 };
+
+function isMissingSchemaColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) {
+    return false;
+  }
+  if (error.code === "42703" || error.code === "PGRST204") {
+    return true;
+  }
+  const msg = error.message ?? "";
+  return /column .* does not exist|schema cache|could not find the .* column/i.test(msg);
+}
 
 export type ProductPricePresetSource = {
   id: string;
@@ -724,6 +741,7 @@ function getNextStageInfo(
 }
 
 function computeTicketPaymentMetrics(params: {
+  appliedCredits?: number;
   depositDueAmount: number;
   payments: Array<Pick<PaymentRow, "amount" | "payment_type" | "status">>;
   totalAmount: number;
@@ -732,64 +750,25 @@ function computeTicketPaymentMetrics(params: {
   isPartialDeposit: boolean;
   paymentStatus: Enums<"payment_status">;
   squareProgressPercent: number;
+  tipTotal: number;
   totalPaid: number;
 } {
-  let depositPaid = 0;
-  let finalPaid = 0;
-  let otherPaid = 0;
-  let refundTotal = 0;
-
-  for (const payment of params.payments) {
-    if (payment.status === "paid") {
-      if (payment.payment_type === "deposit") {
-        depositPaid += payment.amount;
-      } else if (payment.payment_type === "balance" || payment.payment_type === "full") {
-        finalPaid += payment.amount;
-      } else if (payment.payment_type === "refund") {
-        refundTotal += payment.amount;
-      } else {
-        otherPaid += payment.amount;
-      }
-    } else if (payment.status === "refunded") {
-      refundTotal += payment.amount;
-    }
-  }
-
-  const rawPaid = depositPaid + finalPaid + otherPaid - refundTotal;
-  const totalPaid = Math.max(roundMoney(rawPaid), 0);
-  const balanceDue = Math.max(roundMoney(params.totalAmount - rawPaid), 0);
-
-  let paymentStatus: Enums<"payment_status"> = "unpaid";
-  let isPartialDeposit = false;
-
-  if (refundTotal > 0 && rawPaid <= 0) {
-    paymentStatus = "refunded";
-  } else if (params.totalAmount > 0 && rawPaid + 1e-6 >= params.totalAmount) {
-    paymentStatus = "paid";
-  } else if (rawPaid > 0) {
-    if (params.depositDueAmount > 0 && rawPaid + 1e-6 < params.depositDueAmount) {
-      paymentStatus = "unpaid";
-      isPartialDeposit = true;
-    } else {
-      paymentStatus = "deposit-paid";
-    }
-  }
-
-  const squareProgressPercent =
-    paymentStatus === "paid"
-      ? 100
-      : params.totalAmount > 0
-        ? Math.min(99, Math.max(0, Math.round((totalPaid / params.totalAmount) * 100)))
-        : paymentStatus === "deposit-paid"
-          ? 50
-          : 0;
+  const snapshot = calculateOrderPaymentSnapshot(
+    {
+      applied_credits: params.appliedCredits ?? 0,
+      deposit_due_amount: params.depositDueAmount,
+      total_amount: params.totalAmount,
+    },
+    params.payments,
+  );
 
   return {
-    balanceDue,
-    isPartialDeposit,
-    paymentStatus,
-    squareProgressPercent,
-    totalPaid,
+    balanceDue: snapshot.balanceDue,
+    isPartialDeposit: snapshot.isPartialDeposit,
+    paymentStatus: snapshot.paymentStatus,
+    squareProgressPercent: snapshot.squareProgressPercent,
+    tipTotal: snapshot.tipTotal,
+    totalPaid: snapshot.totalPaid,
   };
 }
 
@@ -1787,9 +1766,15 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
   const recentOrderCutoffKey = shiftDateKey(todayKey, -(PICKED_UP_BOARD_WINDOW_DAYS + 14));
   const recentOrderCutoffIso = `${recentOrderCutoffKey}T00:00:00.000Z`;
 
+  const ordersSelectModern =
+    "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+
+  const ordersSelectLegacy =
+    "id, customer_id, inquiry_id, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+
   const [
     inquiriesRes,
-    ordersRes,
+    initialOrdersRes,
     customersRes,
     calendarRes,
     testimonialsRes,
@@ -1806,12 +1791,10 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
       .order("event_date", { ascending: true }),
     supabase
       .from("orders")
-      .select(
-        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
-      )
+      .select(ordersSelectModern)
       .neq("status", "cancelled")
       .or(
-        `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey},rental_returned.eq.false`,
+        `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey},and(rental_item.not.is.null,rental_returned.eq.false)`,
       )
       .order("event_date", { ascending: true }),
     supabase
@@ -1842,6 +1825,57 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
       )
       .eq("is_active", true),
   ]);
+
+  let migrationPending = false;
+  let ordersData: unknown[] = (initialOrdersRes.data ?? []) as unknown[];
+  const loadErrors: string[] = [];
+
+  if (initialOrdersRes.error) {
+    if (isMissingSchemaColumnError(initialOrdersRes.error)) {
+      migrationPending = true;
+      const fallbackOrdersRes = await supabase
+        .from("orders")
+        .select(ordersSelectLegacy)
+        .neq("status", "cancelled")
+        .or(
+          `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey}`,
+        )
+        .order("event_date", { ascending: true });
+      if (fallbackOrdersRes.error) {
+        loadErrors.push(`Orders query failed: ${fallbackOrdersRes.error.message}`);
+      } else {
+        ordersData = (fallbackOrdersRes.data ?? []) as unknown[];
+      }
+    } else {
+      loadErrors.push(`Orders query failed: ${initialOrdersRes.error.message}`);
+    }
+  }
+
+  if (inquiriesRes.error) {
+    loadErrors.push(`Inquiries query failed: ${inquiriesRes.error.message}`);
+  }
+  if (customersRes.error) {
+    loadErrors.push(`Customers query failed: ${customersRes.error.message}`);
+  }
+  if (calendarRes.error) {
+    loadErrors.push(`Calendar query failed: ${calendarRes.error.message}`);
+  }
+  if (testimonialsRes.error) {
+    loadErrors.push(`Testimonials query failed: ${testimonialsRes.error.message}`);
+  }
+  if (settingsRes.error) {
+    loadErrors.push(`Settings query failed: ${settingsRes.error.message}`);
+  }
+  if (productPricesRes.error) {
+    loadErrors.push(`Pricing presets query failed: ${productPricesRes.error.message}`);
+  }
+
+  const loadError =
+    migrationPending && loadErrors.length === 0
+      ? "Database migration pending: apply the latest Supabase migrations before using order kinds, tasting credits, or rental tracking."
+      : loadErrors.length > 0
+        ? loadErrors.join(" · ")
+        : null;
 
   const reviewedCustomerIds = new Set<string>();
   const reviewedNamesLower = new Set<string>();
@@ -1956,6 +1990,8 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
           publicUrl: readTrimmedString(item.publicUrl),
           squareOrderId: readTrimmedString(item.squareOrderId),
           status: readTrimmedString(item.status) ?? "UNPAID",
+          suggestedOrderId: readTrimmedString(item.suggestedOrderId),
+          suggestedOrderSummary: readTrimmedString(item.suggestedOrderSummary),
           title: readTrimmedString(item.title) ?? `Square Invoice #${invoiceNumber}`,
         });
       }
@@ -1967,7 +2003,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     customerHistories: (customersRes.data ?? []) as unknown as StudioBoardCustomerHistoryRow[],
     googleReviewUrl,
     inquiries: (inquiriesRes.data ?? []) as unknown as StudioBoardInquirySource[],
-    orders: (ordersRes.data ?? []) as unknown as StudioBoardOrderSource[],
+    orders: ordersData as unknown as StudioBoardOrderSource[],
     reviewedCustomerIds,
     reviewedNamesLower,
     reviewedOrderIds,
@@ -1992,6 +2028,8 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
   return {
     countsByStage,
     googleReviewUrl,
+    loadError,
+    migrationPending,
     recipePresets,
     squareConfigured,
     tickets,

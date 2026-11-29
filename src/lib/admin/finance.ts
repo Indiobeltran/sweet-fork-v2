@@ -161,7 +161,8 @@ function classifyReportPayment(payment: ReportsPayment) {
     return { netRevenue: amount, tips: 0 };
   }
 
-  if (payment.status === "refunded") {
+  // Non-refund rows with status="refunded" are excluded (not negative) so they never double-subtract
+  if (payment.status === "refunded" && payment.paymentType === "refund") {
     return { netRevenue: -Math.abs(amount), tips: 0 };
   }
 

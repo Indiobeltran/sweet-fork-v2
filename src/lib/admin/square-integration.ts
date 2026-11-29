@@ -5,6 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import { buildOrderCalendarTimestamps } from "../business-time.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { isGoogleCalendarConfigured, pushOrderToGoogleCalendar } from "./google-calendar-sync.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { calculateOrderPaymentSnapshot } from "./order-payments.ts";
 import type { Database, Enums, Json, Tables, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
 
 type OrderRow = Tables<"orders">;
@@ -66,6 +68,8 @@ export type UnmatchedSquareInvoice = {
   publicUrl: string | null;
   squareOrderId: string | null;
   status: string;
+  suggestedOrderId?: string | null;
+  suggestedOrderSummary?: string | null;
   title: string;
 };
 
@@ -140,7 +144,10 @@ export type SquareOrderBundle = Pick<
     Pick<
       PaymentRow,
       "amount" | "id" | "payment_type" | "provider_intent_id" | "reference_code" | "status"
-    >
+    > & {
+      paid_at?: string | null;
+      provider_name?: string | null;
+    }
   > | null;
 };
 
@@ -225,63 +232,70 @@ function toCents(amount: number): number {
   return Math.max(0, Math.round((amount + Number.EPSILON) * 100));
 }
 
-function computeOrderPaymentSnapshot(
-  order: Pick<OrderRow, "deposit_due_amount" | "total_amount">,
-  payments: Array<Pick<PaymentRow, "amount" | "payment_type" | "status">>,
-): {
-  balanceDue: number;
-  isPartialDeposit: boolean;
-  paymentStatus: Enums<"payment_status">;
-  totalPaid: number;
-} {
-  let depositPaid = 0;
-  let finalPaid = 0;
-  let otherPaid = 0;
-  let refundTotal = 0;
+function normalizeMatchName(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ");
+}
 
-  for (const payment of payments) {
-    if (payment.status === "paid") {
-      if (payment.payment_type === "deposit") {
-        depositPaid += payment.amount;
-      } else if (payment.payment_type === "balance" || payment.payment_type === "full") {
-        finalPaid += payment.amount;
-      } else if (payment.payment_type === "tip") {
-        // Tips do not reduce order balance due
-      } else if (payment.payment_type === "refund" || payment.amount < 0) {
-        refundTotal += Math.abs(payment.amount);
-      } else {
-        otherPaid += payment.amount;
-      }
-    } else if (payment.status === "refunded") {
-      refundTotal += Math.abs(payment.amount);
+function daysBetweenDateKeys(a: string, b: string): number | null {
+  const ma = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a.trim());
+  const mb = /^(\d{4})-(\d{2})-(\d{2})$/.exec(b.trim());
+  if (!ma || !mb) {
+    return null;
+  }
+  const ta = Date.UTC(Number(ma[1]), Number(ma[2]) - 1, Number(ma[3]));
+  const tb = Date.UTC(Number(mb[1]), Number(mb[2]) - 1, Number(mb[3]));
+  return Math.abs(Math.round((ta - tb) / (24 * 60 * 60 * 1000)));
+}
+
+function findSoftMatchingOrderForInvoice(
+  invoice: {
+    completedCents: number;
+    customerEmail: string | null;
+    customerName: string;
+    eventDate: string | null;
+    requestedCents: number;
+  },
+  candidateOrders: SquareOrderBundle[],
+): SquareOrderBundle | null {
+  const invEmail = (invoice.customerEmail ?? "").trim().toLowerCase();
+  const invName = normalizeMatchName(invoice.customerName);
+  const invFirst = invName.split(" ")[0] ?? "";
+  const invRequested = roundMoney(invoice.requestedCents / 100);
+  const invCompleted = roundMoney(invoice.completedCents / 100);
+
+  for (const order of candidateOrders) {
+    const custEmail = (order.customers?.email ?? "").trim().toLowerCase();
+    const custName = normalizeMatchName(order.customers?.full_name);
+    const custFirst = custName.split(" ")[0] ?? "";
+
+    const emailMatch = Boolean(invEmail && custEmail && invEmail === custEmail);
+    const fullNameMatch = Boolean(invName && custName && invName === custName);
+    const firstNameMatch = Boolean(
+      invFirst && custFirst && invFirst.length >= 3 && invFirst === custFirst,
+    );
+
+    if (!emailMatch && !fullNameMatch && !firstNameMatch) {
+      continue;
+    }
+
+    const dateDiff =
+      invoice.eventDate && order.event_date
+        ? daysBetweenDateKeys(invoice.eventDate, order.event_date)
+        : null;
+    const dateMatches = dateDiff !== null && dateDiff <= 7;
+
+    const snapshot = calculateOrderPaymentSnapshot(order, order.payments ?? []);
+    const amountMatches =
+      (invRequested > 0 && Math.abs(order.total_amount - invRequested) <= 1.01) ||
+      (invCompleted > 0 && Math.abs(order.total_amount - invCompleted) <= 1.01) ||
+      (invCompleted > 0 && Math.abs(snapshot.totalPaid - invCompleted) <= 1.01);
+
+    if (dateMatches || amountMatches) {
+      return order;
     }
   }
 
-  const totalPaid = depositPaid + finalPaid + otherPaid - refundTotal;
-  const balanceDue = Math.max(roundMoney(order.total_amount - totalPaid), 0);
-
-  let paymentStatus: Enums<"payment_status"> = "unpaid";
-  let isPartialDeposit = false;
-
-  if (refundTotal > 0 && totalPaid <= 0) {
-    paymentStatus = "refunded";
-  } else if (order.total_amount > 0 && totalPaid + 1e-6 >= order.total_amount) {
-    paymentStatus = "paid";
-  } else if (totalPaid > 0) {
-    if (order.deposit_due_amount > 0 && totalPaid + 1e-6 < order.deposit_due_amount) {
-      paymentStatus = "unpaid";
-      isPartialDeposit = true;
-    } else {
-      paymentStatus = "deposit-paid";
-    }
-  }
-
-  return {
-    balanceDue,
-    isPartialDeposit,
-    paymentStatus,
-    totalPaid: Math.max(roundMoney(totalPaid), 0),
-  };
+  return null;
 }
 
 export function getSquareConfig(env: NodeJS.ProcessEnv = process.env): SquareConfig {
@@ -362,7 +376,7 @@ function createDefaultSupabasePersistenceAdapter(): SquarePersistenceAdapter {
   });
 
   const orderSelect =
-    "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, confirmed_at, internal_summary, metadata, customers(id, full_name, email, phone), order_items(id, product_label, product_type, quantity, servings, cupcake_count, cookie_count, macaron_count, kit_count, wedding_servings, flavor_notes, design_notes, line_total), payments(id, amount, payment_type, status, provider_intent_id, reference_code)";
+    "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, confirmed_at, internal_summary, metadata, customers(id, full_name, email, phone), order_items(id, product_label, product_type, quantity, servings, cupcake_count, cookie_count, macaron_count, kit_count, wedding_servings, flavor_notes, design_notes, line_total), payments(id, amount, payment_type, status, provider_name, provider_intent_id, reference_code, paid_at)";
 
   return {
     async ensureOrderCalendarEntry(input) {
@@ -488,7 +502,7 @@ function createDefaultSupabasePersistenceAdapter(): SquarePersistenceAdapter {
         .select(orderSelect)
         .neq("status", "cancelled")
         .order("updated_at", { ascending: false })
-        .limit(200);
+        .limit(1000);
 
       if (error || !data) {
         return [];
@@ -1336,9 +1350,10 @@ function orderHasRefundRows(
 ): boolean {
   return payments.some(
     (payment) =>
-      payment.payment_type === "refund" ||
-      payment.status === "refunded" ||
-      payment.amount < 0,
+      payment.status !== "voided" &&
+      (payment.payment_type === "refund" ||
+        payment.status === "refunded" ||
+        payment.amount < 0),
   );
 }
 
@@ -1361,7 +1376,7 @@ async function reconcileSquareInvoiceWithOrder(params: {
 
   // Never auto-adjust or re-insert payments on orders with refund rows; flag for owner review instead.
   if (orderHasRefundRows(existingPayments)) {
-    const currentSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
+    const currentSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
     const flaggedMetadata = mergeSquareOrderMetadata(order.metadata, {
       ...(invoice.invoiceId ? { squareInvoiceId: invoice.invoiceId } : {}),
       ...(invoice.invoiceNumber ? { squareInvoiceNumber: invoice.invoiceNumber } : {}),
@@ -1389,81 +1404,249 @@ async function reconcileSquareInvoiceWithOrder(params: {
   let paymentInserted = false;
   let latestPaidAtIso: string | null = null;
 
-  const isPaymentIdRecorded = (candidateKeys: string[]) =>
-    existingPayments.some(
+  const orderMeta = isJsonRecord(order.metadata) ? order.metadata : null;
+  const knownSquareOrderIds = new Set(
+    [readTrimmedString(orderMeta?.squareOrderId), invoice.squareOrderId].filter(
+      (v): v is string => Boolean(v),
+    ),
+  );
+
+  // Track which existing rows have already been adopted by a Square tender/request
+  const adoptedPaymentIds = new Set<string>();
+  const activeExistingPayments = () =>
+    existingPayments.filter(
       (payment) =>
-        payment.provider_intent_id !== null &&
-        candidateKeys.includes(payment.provider_intent_id),
+        payment.status !== "voided" &&
+        payment.status !== "failed" &&
+        payment.status !== "pending",
     );
+
+  const hasMatchingPrincipalRow = (paramsMatch: {
+    amountDollars: number;
+    candidateKeys: string[];
+    referenceIds?: string[];
+  }): boolean => {
+    const lowerKeys = new Set(paramsMatch.candidateKeys.map((k) => k.trim().toLowerCase()));
+    const lowerRefs = new Set((paramsMatch.referenceIds ?? []).map((r) => r.trim().toLowerCase()));
+
+    for (const payment of activeExistingPayments()) {
+      if (payment.payment_type === "tip" || payment.payment_type === "refund") {
+        continue;
+      }
+
+      const intentKey = payment.provider_intent_id?.trim().toLowerCase() ?? "";
+      const refCode = payment.reference_code?.trim().toLowerCase() ?? "";
+
+      // 1) Direct key match on provider_intent_id (sq-pay:<id>, raw <id>, sq-req:...)
+      if (intentKey && lowerKeys.has(intentKey)) {
+        adoptedPaymentIds.add(payment.id);
+        return true;
+      }
+
+      // 2) Legacy reference_code match (past Square rows stored tender/payment id in reference_code)
+      if (refCode && (lowerKeys.has(refCode) || lowerRefs.has(refCode))) {
+        adoptedPaymentIds.add(payment.id);
+        return true;
+      }
+    }
+
+    // 3) Legacy Square ORDER id in provider_intent_id matched by principal amount
+    for (const payment of activeExistingPayments()) {
+      if (
+        adoptedPaymentIds.has(payment.id) ||
+        payment.payment_type === "tip" ||
+        payment.payment_type === "refund"
+      ) {
+        continue;
+      }
+
+      const intentKey = payment.provider_intent_id?.trim() ?? "";
+      const matchesLegacyOrderId = Boolean(intentKey && knownSquareOrderIds.has(intentKey));
+      const matchesInvoiceNumber = Boolean(
+        invoice.invoiceNumber &&
+          payment.reference_code?.trim() === invoice.invoiceNumber.trim(),
+      );
+
+      if (
+        (matchesLegacyOrderId || matchesInvoiceNumber) &&
+        Math.abs(payment.amount - paramsMatch.amountDollars) <= 0.01
+      ) {
+        adoptedPaymentIds.add(payment.id);
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const hasMatchingTipRow = (tender: SquareTenderRecord, tipDollars: number): boolean => {
+    const tipKey = `sq-tip:${tender.id}`.toLowerCase();
+    const tenderIdLower = tender.id.toLowerCase();
+    const tenderDate = tender.createdAt ? tender.createdAt.slice(0, 10) : null;
+
+    return activeExistingPayments().some((payment) => {
+      if (payment.payment_type !== "tip") {
+        return false;
+      }
+      const intentKey = payment.provider_intent_id?.trim().toLowerCase() ?? "";
+      const refCode = payment.reference_code?.trim().toLowerCase() ?? "";
+      if (intentKey === tipKey || refCode === tenderIdLower) {
+        return true;
+      }
+      if (Math.abs(payment.amount - tipDollars) <= 0.01) {
+        const payDate = payment.paid_at ? payment.paid_at.slice(0, 10) : null;
+        if (!tenderDate || !payDate || tenderDate === payDate) {
+          return true;
+        }
+      }
+      return false;
+    });
+  };
 
   const resolvedTenders =
     params.tenders && params.tenders.length > 0 ? params.tenders : invoice.tenders;
 
-  if (!isCanceled && resolvedTenders.length > 0) {
+  // Principal-total guard: if existing net principal paid (excluding tips, net of refunds)
+  // already covers Square's completed principal total for this invoice/order, insert nothing.
+  const squareCompletedPrincipalDollars =
+    resolvedTenders.length > 0
+      ? roundMoney(
+          resolvedTenders.reduce(
+            (sum, t) => sum + Math.max(0, t.amountCents - Math.max(0, t.tipCents)),
+            0,
+          ) / 100,
+        )
+      : roundMoney(invoice.completedCents / 100);
+
+  const initialSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
+  const principalAlreadyCovered =
+    squareCompletedPrincipalDollars > 0 &&
+    initialSnapshot.netPrincipalPaid + 0.01 >= squareCompletedPrincipalDollars;
+
+  if (!isCanceled && !principalAlreadyCovered && resolvedTenders.length > 0) {
     // Record each individual Square tender/payment ID idempotently — never infer from a balance delta.
+    // Split tender amount (which includes tip) into principal (`sq-pay:<id>`) and tip (`sq-tip:<id>`).
     for (const tender of resolvedTenders) {
       if (tender.amountCents <= 0) {
         continue;
       }
 
-      const providerIntentId = `sq-pay:${tender.id}`;
-      if (isPaymentIdRecorded([providerIntentId, tender.id])) {
-        continue;
+      const tipCents = Math.max(0, tender.tipCents);
+      const principalCents = Math.max(0, tender.amountCents - tipCents);
+      const principalDollars = roundMoney(principalCents / 100);
+      const tipDollars = roundMoney(tipCents / 100);
+      const paidAtIso = tender.createdAt ?? invoice.updatedAt ?? now.toISOString();
+
+      const principalIntentId = `sq-pay:${tender.id}`;
+      const principalAlreadyRecorded =
+        principalDollars <= 0 ||
+        hasMatchingPrincipalRow({
+          amountDollars: principalDollars,
+          candidateKeys: [principalIntentId, tender.id],
+          referenceIds: [tender.id, principalIntentId],
+        });
+
+      if (!principalAlreadyRecorded && principalDollars > 0) {
+        const runningSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
+        if (runningSnapshot.netPrincipalPaid + 0.01 < squareCompletedPrincipalDollars) {
+          const paymentType: Enums<"payment_type"> =
+            runningSnapshot.totalPaid === 0 &&
+            order.total_amount > 0 &&
+            principalDollars + 1e-6 >= order.total_amount
+              ? "full"
+              : runningSnapshot.totalPaid === 0 && principalDollars < order.total_amount
+                ? "deposit"
+                : "balance";
+
+          const newPayment: TablesInsert<"payments"> = {
+            amount: principalDollars,
+            currency_code: "USD",
+            customer_id: order.customer_id,
+            method: tender.method,
+            notes: `Synced from Square payment ${tender.id}${invoice.invoiceNumber ? ` (Invoice #${invoice.invoiceNumber})` : ""}`.trim(),
+            order_id: order.id,
+            paid_at: paidAtIso,
+            payment_type: paymentType,
+            provider_intent_id: principalIntentId,
+            provider_name: "square",
+            reference_code: tender.id,
+            status: "paid",
+          };
+
+          await adapter.insertPayment(newPayment);
+          existingPayments.push({
+            amount: principalDollars,
+            id: principalIntentId,
+            paid_at: paidAtIso,
+            payment_type: paymentType,
+            provider_intent_id: principalIntentId,
+            provider_name: "square",
+            reference_code: tender.id,
+            status: "paid",
+          });
+          paymentInserted = true;
+          latestPaidAtIso = paidAtIso;
+        }
       }
 
-      const amountDollars = roundMoney(tender.amountCents / 100);
-      const runningSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
-      const paymentType: Enums<"payment_type"> =
-        runningSnapshot.totalPaid === 0 &&
-        order.total_amount > 0 &&
-        amountDollars + 1e-6 >= order.total_amount
-          ? "full"
-          : runningSnapshot.totalPaid === 0 && amountDollars < order.total_amount
-            ? "deposit"
-            : "balance";
+      if (tipDollars > 0 && !hasMatchingTipRow(tender, tipDollars)) {
+        const tipIntentId = `sq-tip:${tender.id}`;
+        const tipPayment: TablesInsert<"payments"> = {
+          amount: tipDollars,
+          currency_code: "USD",
+          customer_id: order.customer_id,
+          method: tender.method,
+          notes: `Synced tip from Square payment ${tender.id}${invoice.invoiceNumber ? ` (Invoice #${invoice.invoiceNumber})` : ""}`.trim(),
+          order_id: order.id,
+          paid_at: paidAtIso,
+          payment_type: "tip",
+          provider_intent_id: tipIntentId,
+          provider_name: "square",
+          reference_code: tender.id,
+          status: "paid",
+        };
 
-      const paidAtIso = tender.createdAt ?? invoice.updatedAt ?? now.toISOString();
-      const newPayment: TablesInsert<"payments"> = {
-        amount: amountDollars,
-        currency_code: "USD",
-        customer_id: order.customer_id,
-        method: tender.method,
-        notes: `Synced from Square payment ${tender.id}${invoice.invoiceNumber ? ` (Invoice #${invoice.invoiceNumber})` : ""}`.trim(),
-        order_id: order.id,
-        paid_at: paidAtIso,
-        payment_type: paymentType,
-        provider_intent_id: providerIntentId,
-        provider_name: "square",
-        reference_code: invoice.invoiceNumber ?? invoice.invoiceId,
-        status: "paid",
-      };
-
-      await adapter.insertPayment(newPayment);
-      existingPayments.push({
-        amount: amountDollars,
-        id: providerIntentId,
-        payment_type: paymentType,
-        provider_intent_id: providerIntentId,
-        reference_code: invoice.invoiceNumber ?? invoice.invoiceId,
-        status: "paid",
-      });
-      paymentInserted = true;
-      latestPaidAtIso = paidAtIso;
+        await adapter.insertPayment(tipPayment);
+        existingPayments.push({
+          amount: tipDollars,
+          id: tipIntentId,
+          paid_at: paidAtIso,
+          payment_type: "tip",
+          provider_intent_id: tipIntentId,
+          provider_name: "square",
+          reference_code: tender.id,
+          status: "paid",
+        });
+        paymentInserted = true;
+        latestPaidAtIso = paidAtIso;
+      }
     }
-  } else if (!isCanceled && invoice.paymentRequests.length > 0) {
-    // Fallback for invoice webhooks without order tenders: record only per-request UID (never a balance delta).
+  } else if (!isCanceled && !principalAlreadyCovered && invoice.paymentRequests.length > 0) {
+    // Fallback for invoice webhooks without order tenders: record only per-request UID (never a balance delta),
+    // protected by both legacy adoption and the principal-total guard.
     for (const req of invoice.paymentRequests) {
       if (req.completedCents <= 0 || !req.uid) {
         continue;
       }
 
       const providerIntentId = `sq-req:${invoice.invoiceId ?? order.id}:${req.uid}`;
-      if (isPaymentIdRecorded([providerIntentId])) {
+      const amountDollars = roundMoney(req.completedCents / 100);
+
+      if (
+        hasMatchingPrincipalRow({
+          amountDollars,
+          candidateKeys: [providerIntentId],
+          referenceIds: [req.uid],
+        })
+      ) {
         continue;
       }
 
-      const amountDollars = roundMoney(req.completedCents / 100);
-      const runningSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
+      const runningSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
+      if (runningSnapshot.netPrincipalPaid + 0.01 >= squareCompletedPrincipalDollars) {
+        break;
+      }
+
       const paymentType: Enums<"payment_type"> =
         req.requestType === "DEPOSIT"
           ? "deposit"
@@ -1493,8 +1676,10 @@ async function reconcileSquareInvoiceWithOrder(params: {
       existingPayments.push({
         amount: amountDollars,
         id: providerIntentId,
+        paid_at: paidAtIso,
         payment_type: paymentType,
         provider_intent_id: providerIntentId,
+        provider_name: "square",
         reference_code: invoice.invoiceNumber ?? invoice.invoiceId,
         status: "paid",
       });
@@ -1503,7 +1688,7 @@ async function reconcileSquareInvoiceWithOrder(params: {
     }
   }
 
-  const nextSnapshot = computeOrderPaymentSnapshot(order, existingPayments);
+  const nextSnapshot = calculateOrderPaymentSnapshot(order, existingPayments);
   const shouldPromoteToConfirmed =
     !isCanceled &&
     (nextSnapshot.paymentStatus === "deposit-paid" || nextSnapshot.paymentStatus === "paid") &&
@@ -1852,25 +2037,56 @@ export async function syncRecentSquareInvoices(
 
       if (!matched) {
         const isCanceledOrDraft =
-          parsed.status === "CANCELED" || parsed.status === "CANCELLED";
+          parsed.status === "CANCELED" ||
+          parsed.status === "CANCELLED" ||
+          parsed.status === "DRAFT";
         if (!isCanceledOrDraft && parsed.invoiceId) {
-          unmatchedInvoices.push({
-            amountDollars: roundMoney(parsed.requestedCents / 100),
-            completedDollars: roundMoney(parsed.completedCents / 100),
-            createdAt: parsed.createdAt,
-            customerEmail: parsed.customerEmail,
-            customerName: parsed.customerName,
-            customerPhone: parsed.customerPhone,
-            eventDate: parsed.eventDate,
-            invoiceId: parsed.invoiceId,
-            invoiceNumber: parsed.invoiceNumber ?? parsed.invoiceId.slice(0, 8),
-            publicUrl:
-              parsed.publicUrl ??
-              getSquareDashboardInvoiceUrl(parsed.invoiceId, config.environment),
-            squareOrderId: parsed.squareOrderId,
-            status: parsed.status,
-            title: parsed.title,
-          });
+          const isUnpaidOrPartial =
+            parsed.status === "UNPAID" ||
+            parsed.status === "PARTIALLY_PAID" ||
+            parsed.status === "SCHEDULED" ||
+            parsed.status === "PAYMENT_PENDING" ||
+            parsed.completedCents < parsed.requestedCents;
+
+          const todayKey = getBusinessDateKey(now);
+          const recentCreatedCutoff = shiftDateKeyDays(todayKey, -45);
+          const recentEventCutoff = shiftDateKeyDays(todayKey, -30);
+          const createdDateKey = parsed.createdAt ? parsed.createdAt.slice(0, 10) : null;
+          const isRecent =
+            (createdDateKey !== null && createdDateKey >= recentCreatedCutoff) ||
+            (parsed.eventDate !== null && parsed.eventDate >= recentEventCutoff);
+
+          // Check if an existing Studio order already matches this customer + date/amount
+          const softMatch = findSoftMatchingOrderForInvoice(parsed, candidateOrders);
+          const softMatchIsPaid = softMatch
+            ? softMatch.payment_status === "paid" ||
+              calculateOrderPaymentSnapshot(softMatch, softMatch.payments ?? []).balanceDue <= 0.01
+            : false;
+
+          // Exclude old paid invoices and known already-paid Studio orders from "Needs an order"
+          if (!softMatchIsPaid && (isUnpaidOrPartial || isRecent)) {
+            unmatchedInvoices.push({
+              amountDollars: roundMoney(parsed.requestedCents / 100),
+              completedDollars: roundMoney(parsed.completedCents / 100),
+              createdAt: parsed.createdAt,
+              customerEmail: parsed.customerEmail,
+              customerName: parsed.customerName,
+              customerPhone: parsed.customerPhone,
+              eventDate: parsed.eventDate,
+              invoiceId: parsed.invoiceId,
+              invoiceNumber: parsed.invoiceNumber ?? parsed.invoiceId.slice(0, 8),
+              publicUrl:
+                parsed.publicUrl ??
+                getSquareDashboardInvoiceUrl(parsed.invoiceId, config.environment),
+              squareOrderId: parsed.squareOrderId,
+              status: parsed.status,
+              suggestedOrderId: softMatch?.id ?? null,
+              suggestedOrderSummary: softMatch
+                ? `${softMatch.customers?.full_name ?? "Client"} · ${softMatch.event_date} · $${Math.round(softMatch.total_amount)}`
+                : null,
+              title: parsed.title,
+            });
+          }
         }
         continue;
       }

@@ -427,6 +427,13 @@ export default async function AdminOrderDetailPage({
 
       <NoticeBanner notice={notice} />
 
+      {detail.migrationPending ? (
+        <div className="rounded-[1.6rem] border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
+          Database migration pending: apply the latest Supabase migrations before editing rental
+          tracking or new payment fields.
+        </div>
+      ) : null}
+
       <section className="rounded-[1.85rem] border border-charcoal/10 bg-white/92 p-4 shadow-soft sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-3">
@@ -690,11 +697,13 @@ export default async function AdminOrderDetailPage({
 
                       <div>
                         <Label>Status</Label>
-                        <Select name="status" defaultValue={payment.status}>
+                        <Select
+                          name="status"
+                          defaultValue={payment.status === "refunded" ? "paid" : payment.status}
+                        >
                           <option value="paid">Paid</option>
                           <option value="pending">Pending</option>
                           <option value="failed">Failed</option>
-                          <option value="refunded">Refunded</option>
                           <option value="voided">Voided</option>
                         </Select>
                       </div>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
+import { applyRefundToOrderNet, calculateOrderPaymentSnapshot, getPaymentUiType, getStoredPaymentType, normalizeStoredPaymentAmount, validateManualOrderPaymentAmounts } from "./order-payments.ts";
 
 describe("calculateOrderPaymentSnapshot", () => {
   it("reports unpaid when no payments exist", () => {
@@ -146,7 +146,7 @@ describe("calculateOrderPaymentSnapshot", () => {
     assert.equal(snapshot.isPartialDeposit, true);
   });
 
-  it("counts refunded-status rows as refunds and keeps net partial paid state", () => {
+  it("excludes non-refund rows with status=refunded so they never double-subtract", () => {
     const snapshot = calculateOrderPaymentSnapshot(
       { deposit_due_amount: 100, total_amount: 400 },
       [
@@ -156,9 +156,58 @@ describe("calculateOrderPaymentSnapshot", () => {
     );
 
     assert.equal(snapshot.paymentStatus, "deposit-paid");
-    assert.equal(snapshot.refundTotal, 100);
-    assert.equal(snapshot.totalPaid, 200);
-    assert.equal(snapshot.balanceDue, 200);
+    assert.equal(snapshot.refundTotal, 0);
+    assert.equal(snapshot.totalPaid, 300);
+    assert.equal(snapshot.balanceDue, 100);
+  });
+
+  it("matches Tara's exact payment shape (deposit 265, balance 265, refund -90, voided duplicate 90, subtotal 530 -> net 440, balance 0)", () => {
+    const adjustedOrder = applyRefundToOrderNet(
+      { discount_amount: 0, total_amount: 530 },
+      90,
+    );
+    assert.equal(adjustedOrder.discount_amount, 90);
+    assert.equal(adjustedOrder.total_amount, 440);
+
+    const snapshot = calculateOrderPaymentSnapshot(
+      {
+        deposit_due_amount: 265,
+        total_amount: adjustedOrder.total_amount,
+      },
+      [
+        { amount: 265, payment_type: "deposit", status: "paid" },
+        { amount: 265, payment_type: "balance", status: "paid" },
+        { amount: -90, payment_type: "refund", status: "paid" },
+        { amount: 90, payment_type: "balance", status: "voided" },
+      ],
+    );
+
+    assert.equal(snapshot.refundTotal, 90);
+    assert.equal(snapshot.tipTotal, 0);
+    assert.equal(snapshot.totalPaid, 440);
+    assert.equal(snapshot.netPrincipalPaid, 440);
+    assert.equal(snapshot.balanceDue, 0);
+    assert.equal(snapshot.paymentStatus, "paid");
+  });
+
+  it("matches Melanie's exact payment shape (75 + 75 + tip 20 -> balance 0, tip 20)", () => {
+    const snapshot = calculateOrderPaymentSnapshot(
+      {
+        deposit_due_amount: 75,
+        total_amount: 150,
+      },
+      [
+        { amount: 75, payment_type: "deposit", status: "paid" },
+        { amount: 75, payment_type: "balance", status: "paid" },
+        { amount: 20, payment_type: "tip", status: "paid" },
+      ],
+    );
+
+    assert.equal(snapshot.totalPaid, 150);
+    assert.equal(snapshot.tipTotal, 20);
+    assert.equal(snapshot.refundTotal, 0);
+    assert.equal(snapshot.balanceDue, 0);
+    assert.equal(snapshot.paymentStatus, "paid");
   });
 
   it("counts adjustment payments toward the total", () => {
