@@ -1592,6 +1592,73 @@ export async function processSquareWebhookPayload(
   };
 }
 
+export async function cancelSquareInvoice(
+  invoiceId: string,
+  options: Pick<SquareRuntimeOptions, "env" | "fetchImpl"> = {},
+): Promise<{ message: string; ok: boolean }> {
+  const config = getSquareConfig(options.env);
+  if (!config.accessToken) {
+    return { message: "Square API is not configured.", ok: false };
+  }
+
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+
+  try {
+    const getRes = await squareFetchJson(`/v2/invoices/${encodeURIComponent(invoiceId)}`, {
+      accessToken: config.accessToken,
+      environment: config.environment,
+      fetchImpl,
+      method: "GET",
+    });
+
+    if (!getRes.ok || !isRecord(getRes.data.invoice)) {
+      return {
+        message: extractSquareErrorMessage(getRes.data, "Could not load Square invoice to cancel."),
+        ok: false,
+      };
+    }
+
+    const currentStatus = (readTrimmedString(getRes.data.invoice.status) ?? "").toUpperCase();
+    if (currentStatus === "CANCELED" || currentStatus === "CANCELLED") {
+      return { message: "Square invoice was already canceled.", ok: true };
+    }
+
+    const version =
+      typeof getRes.data.invoice.version === "number" ? getRes.data.invoice.version : 0;
+
+    const cancelRes = await squareFetchJson(
+      `/v2/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+      {
+        accessToken: config.accessToken,
+        body: { version },
+        environment: config.environment,
+        fetchImpl,
+        method: "POST",
+      },
+    );
+
+    if (!cancelRes.ok) {
+      return {
+        message: extractSquareErrorMessage(
+          cancelRes.data,
+          "Square invoice could not be canceled automatically.",
+        ),
+        ok: false,
+      };
+    }
+
+    return { message: "Canceled open Square invoice.", ok: true };
+  } catch (error) {
+    return {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Square invoice cancel request failed.",
+      ok: false,
+    };
+  }
+}
+
 export async function syncRecentSquareInvoices(
   options: SquareRuntimeOptions = {},
 ): Promise<SyncSquareInvoicesResult> {

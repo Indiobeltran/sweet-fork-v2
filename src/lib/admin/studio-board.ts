@@ -612,7 +612,10 @@ export function resolveOrderStage(status: Enums<"order_status">): StudioBoardSta
   }
 }
 
-function getNextStageInfo(stage: StudioBoardStage): {
+function getNextStageInfo(
+  stage: StudioBoardStage,
+  fulfillmentMethod: Enums<"fulfillment_method"> = "pickup",
+): {
   actionLabel: string | null;
   nextStage: StudioBoardStage | null;
 } {
@@ -622,7 +625,10 @@ function getNextStageInfo(stage: StudioBoardStage): {
     case "quoted":
       return { actionLabel: "Lock Baking", nextStage: "baking" };
     case "baking":
-      return { actionLabel: "Picked Up", nextStage: "picked-up" };
+      return {
+        actionLabel: fulfillmentMethod === "delivery" ? "Delivered" : "Picked Up",
+        nextStage: "picked-up",
+      };
     case "picked-up":
       return { actionLabel: null, nextStage: null };
   }
@@ -1148,7 +1154,7 @@ export function buildStudioBoardTickets(params: {
       `SF-${inquiry.id.slice(0, 8).toUpperCase()}`;
 
     const { day: dateBadgeDay, month: dateBadgeMonth } = getDateBadgeParts(inquiry.event_date);
-    const nextStageInfo = getNextStageInfo(stage);
+    const nextStageInfo = getNextStageInfo(stage, inquiry.fulfillment_method);
     const firstName = inquiry.customer_name.trim().split(/\s+/)[0] || "there";
     const reviewSmsDraft = `Hi ${firstName}! Thank you again for letting The Sweet Fork bake for your ${inquiry.event_type.toLowerCase()}! If you loved your treats, a quick Google review means the world to my small studio: ${googleReviewUrl}`;
 
@@ -1332,7 +1338,7 @@ export function buildStudioBoardTickets(params: {
       `ORD-${order.id.slice(0, 8).toUpperCase()}`;
 
     const { day: dateBadgeDay, month: dateBadgeMonth } = getDateBadgeParts(order.event_date);
-    const nextStageInfo = getNextStageInfo(stage);
+    const nextStageInfo = getNextStageInfo(stage, order.fulfillment_method);
     const firstName = clientName.trim().split(/\s+/)[0] || "there";
     const reviewSmsDraft = `Hi ${firstName}! Thank you so much for trusting The Sweet Fork with your ${order.event_type.toLowerCase()}! If you have 30 seconds, a Google review helps my Centerville bakery so much: ${googleReviewUrl}`;
 

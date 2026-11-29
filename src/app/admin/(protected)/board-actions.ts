@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { buildOrderCalendarTimestamps } from "@/lib/business-time";
 import {
+  deleteOrderGoogleCalendarEvent,
   isGoogleCalendarConfigured,
   pushOrderToGoogleCalendar,
 } from "@/lib/admin/google-calendar-sync";
@@ -16,6 +17,7 @@ import {
 } from "@/lib/admin/manual-reviews";
 import { mergeOrderWorkflowMetadata } from "@/lib/admin/order-workflow";
 import {
+  cancelSquareInvoice,
   isSquareConfigured,
   pushOrderDraftToSquare,
   syncRecentSquareInvoices,
@@ -905,7 +907,15 @@ export async function quickPriceAndPushSquareAction(input: {
   }
 }
 
+export type StudioCloseReason =
+  | "customer_declined"
+  | "no_response"
+  | "melissa_declined"
+  | "scam_spam"
+  | "other";
+
 export async function advanceStudioTicketStageAction(input: {
+  forceCompleteWithBalance?: boolean;
   inquiryId: string | null;
   kind: "inquiry" | "order";
   orderId: string | null;
@@ -1056,6 +1066,34 @@ export async function advanceStudioTicketStageAction(input: {
       }
 
       if (input.targetStage === "picked-up") {
+        const { data: orderPayments, error: payLoadErr } = await supabase
+          .from("payments")
+          .select("amount, payment_type, status")
+          .eq("order_id", order.id);
+        assertSupabaseOk(payLoadErr, "Could not verify payment balance");
+
+        const netPaid = (orderPayments ?? []).reduce((sum, p) => {
+          if (p.status === "paid") {
+            if (p.payment_type === "refund") {
+              return sum - Math.abs(p.amount);
+            }
+            return sum + p.amount;
+          }
+          if (p.status === "refunded") {
+            return sum - Math.abs(p.amount);
+          }
+          return sum;
+        }, 0);
+        const remainingBalance = Math.max(roundMoney(order.total_amount - netPaid), 0);
+
+        if (remainingBalance > 0.01 && !input.forceCompleteWithBalance) {
+          return {
+            message: `Balance of $${remainingBalance} is still owed. Record the final payment or confirm completion.`,
+            ok: false,
+            orderId: order.id,
+          };
+        }
+
         const { error: completeOrderErr } = await supabase
           .from("orders")
           .update({
@@ -1103,28 +1141,52 @@ export async function syncStudioSquareAction(): Promise<StudioActionResponse> {
 }
 
 export async function closeStudioTicketAction(input: {
+  cancelSquareInvoice?: boolean;
+  closeReason?: StudioCloseReason;
+  depositDisposition?: "keep" | "refund";
   inquiryId: string | null;
   kind: "inquiry" | "order";
   orderId: string | null;
-  reason?: "no_response" | "declined" | "cancelled";
 }): Promise<StudioActionResponse> {
   await requireAdmin();
   const supabase = createAdminClient();
   const nowIso = new Date().toISOString();
+  const closeReason: StudioCloseReason = input.closeReason ?? "no_response";
+  const inquiryStatusForReason: Enums<"inquiry_status"> =
+    closeReason === "customer_declined" || closeReason === "melissa_declined"
+      ? "declined"
+      : "archived";
 
   try {
     if (input.kind === "inquiry" && input.inquiryId) {
+      const { data: currentInq, error: inqLoadErr } = await supabase
+        .from("inquiries")
+        .select("metadata")
+        .eq("id", input.inquiryId)
+        .maybeSingle();
+      assertSupabaseOk(inqLoadErr, "Could not load inquiry");
+
+      const baseMeta =
+        currentInq?.metadata &&
+        typeof currentInq.metadata === "object" &&
+        !Array.isArray(currentInq.metadata)
+          ? ({ ...currentInq.metadata } as Record<string, Json>)
+          : {};
+
       const { error } = await supabase
         .from("inquiries")
         .update({
           archived_at: nowIso,
-          status: "declined",
+          metadata: {
+            ...baseMeta,
+            closeReason,
+            closedAt: nowIso,
+          },
+          status: inquiryStatusForReason,
         })
         .eq("id", input.inquiryId);
 
-      if (error) {
-        return { message: "Could not close this inquiry right now.", ok: false };
-      }
+      assertSupabaseOk(error, "Could not close this inquiry");
 
       revalidateStudioPaths(null, input.inquiryId);
       return {
@@ -1136,51 +1198,128 @@ export async function closeStudioTicketAction(input: {
     if (input.orderId) {
       const { data: order, error: fetchError } = await supabase
         .from("orders")
-        .select("id, inquiry_id, metadata")
+        .select("id, customer_id, inquiry_id, metadata, payments(amount, payment_type, status)")
         .eq("id", input.orderId)
         .maybeSingle();
 
-      if (fetchError || !order) {
+      assertSupabaseOk(fetchError, "Could not load order");
+      if (!order) {
         return { message: "Order could not be found.", ok: false };
+      }
+
+      const orderMeta =
+        order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+          ? ({ ...order.metadata } as Record<string, Json>)
+          : {};
+
+      const notes: string[] = [];
+
+      // Handle paid deposit disposition (Refund vs Keep)
+      const netPaid = (order.payments ?? []).reduce((sum, p) => {
+        if (p.status === "paid") {
+          return sum + (p.payment_type === "refund" ? -Math.abs(p.amount) : p.amount);
+        }
+        if (p.status === "refunded") {
+          return sum - Math.abs(p.amount);
+        }
+        return sum;
+      }, 0);
+
+      let nextPaymentStatus: Enums<"payment_status"> | undefined;
+      if (netPaid > 0.01 && input.depositDisposition === "refund") {
+        const refundAmount = roundMoney(netPaid);
+        const { error: refundErr } = await supabase.from("payments").insert({
+          amount: refundAmount,
+          currency_code: "USD",
+          customer_id: order.customer_id,
+          method: "other",
+          notes: `Refund recorded on cancellation (${closeReason.replace("_", " ")})`,
+          order_id: order.id,
+          paid_at: nowIso,
+          payment_type: "refund",
+          status: "paid",
+        });
+        assertSupabaseOk(refundErr, "Could not record refund payment");
+        nextPaymentStatus = "refunded";
+        notes.push(`Recorded $${refundAmount} refund.`);
+      } else if (netPaid > 0.01 && input.depositDisposition === "keep") {
+        notes.push(`Kept $${roundMoney(netPaid)} deposit.`);
+      }
+
+      // Optionally cancel open Square invoice
+      const squareInvoiceId =
+        typeof orderMeta.squareInvoiceId === "string" && orderMeta.squareInvoiceId.trim()
+          ? orderMeta.squareInvoiceId.trim()
+          : null;
+
+      if (input.cancelSquareInvoice && squareInvoiceId && isSquareConfigured()) {
+        const sqCancel = await cancelSquareInvoice(squareInvoiceId);
+        if (sqCancel.ok) {
+          orderMeta.squareInvoiceStatus = "CANCELED";
+          notes.push("Canceled Square invoice.");
+        } else {
+          notes.push(`Square invoice not canceled: ${sqCancel.message}`);
+        }
+      } else if (squareInvoiceId) {
+        notes.push("Remember to cancel the Square invoice in Square if it was sent.");
       }
 
       const { error: cancelError } = await supabase
         .from("orders")
         .update({
           cancelled_at: nowIso,
+          metadata: {
+            ...orderMeta,
+            closeReason,
+            closedAt: nowIso,
+            ...(input.depositDisposition ? { depositDisposition: input.depositDisposition } : {}),
+          },
+          ...(nextPaymentStatus ? { payment_status: nextPaymentStatus } : {}),
           status: "cancelled",
         })
         .eq("id", order.id);
 
-      if (cancelError) {
-        return { message: "Could not cancel this order right now.", ok: false };
-      }
+      assertSupabaseOk(cancelError, "Could not cancel this order");
 
       if (order.inquiry_id) {
-        await supabase
+        const { data: linkedInq } = await supabase
+          .from("inquiries")
+          .select("metadata")
+          .eq("id", order.inquiry_id)
+          .maybeSingle();
+        const linkedMeta =
+          linkedInq?.metadata &&
+          typeof linkedInq.metadata === "object" &&
+          !Array.isArray(linkedInq.metadata)
+            ? ({ ...linkedInq.metadata } as Record<string, Json>)
+            : {};
+
+        const { error: inqErr } = await supabase
           .from("inquiries")
           .update({
             archived_at: nowIso,
-            status: "declined",
+            metadata: {
+              ...linkedMeta,
+              closeReason,
+              closedAt: nowIso,
+            },
+            status: inquiryStatusForReason,
           })
           .eq("id", order.inquiry_id);
+        assertSupabaseOk(inqErr, "Order cancelled, but linked inquiry could not be archived");
       }
 
-      const orderMeta =
-        order.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
-          ? (order.metadata as Record<string, Json>)
-          : null;
-      const hadSquareInvoice = Boolean(
-        orderMeta &&
-          (typeof orderMeta.squareInvoiceId === "string" ||
-            typeof orderMeta.squareInvoiceNumber === "string"),
-      );
+      // Remove Studio calendar row & Google Calendar / Skylight event
+      const gcalDel = await deleteOrderGoogleCalendarEvent(order.id);
+      if (gcalDel.deletedGoogleEvent) {
+        notes.push("Removed from Google Calendar & Skylight.");
+      } else if (gcalDel.warning) {
+        notes.push(`Calendar cleanup note: ${gcalDel.warning}`);
+      }
 
       revalidateStudioPaths(order.id, order.inquiry_id);
       return {
-        message: hadSquareInvoice
-          ? "Closed & removed from Board. If you already sent the Square invoice, cancel it in Square too."
-          : "Closed & removed from Board. History stays in Orders table.",
+        message: ["Closed & removed from Board.", ...notes].join(" "),
         ok: true,
         orderId: order.id,
       };

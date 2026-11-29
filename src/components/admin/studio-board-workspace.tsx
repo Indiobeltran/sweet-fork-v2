@@ -48,6 +48,7 @@ import {
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
   toggleTicketReviewedAction,
+  type StudioCloseReason,
 } from "@/app/admin/(protected)/board-actions";
 import {
   buildCopyForSquareSummary,
@@ -285,6 +286,18 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     }
 
     const targetStage = ticket.nextStage;
+
+    // Warn and require confirmation when completing an order that still has an unpaid balance
+    if (targetStage === "picked-up" && ticket.balanceDueAmount > 0.01) {
+      setActiveTab("square");
+      setSelectedTicketId(ticket.id);
+      setToastBanner({
+        message: `${ticket.clientName} still owes ${formatMoney(ticket.balanceDueAmount)}. Record final payment or confirm completion in the sheet.`,
+        tone: "warning",
+      });
+      return;
+    }
+
     const previousTickets = tickets;
     setAdvancingTicketId(ticket.id);
 
@@ -1228,6 +1241,12 @@ function TicketInspectorDialog({
   const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
   const [copiedReply, setCopiedReply] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closeReason, setCloseReason] = useState<StudioCloseReason>("no_response");
+  const [depositDisposition, setDepositDisposition] = useState<"keep" | "refund">("keep");
+  const [cancelSquareOnClose, setCancelSquareOnClose] = useState(
+    Boolean(squareConfigured && ticket?.squareInvoiceNumber),
+  );
+  const [confirmingCompleteBalance, setConfirmingCompleteBalance] = useState(false);
 
   // Linked Tasting / Rental order creation & tasting credit fields
   const [linkedOrderKind, setLinkedOrderKind] = useState<"tasting" | "rental" | "other">("tasting");
@@ -1399,7 +1418,7 @@ function TicketInspectorDialog({
     }
   }
 
-  function handleStageJump(targetStage: StudioBoardStage) {
+  function handleStageJump(targetStage: StudioBoardStage, forceCompleteWithBalance = false) {
     if (!ticket || targetStage === ticket.stage) {
       return;
     }
@@ -1413,8 +1432,18 @@ function TicketInspectorDialog({
       );
       return;
     }
+    if (
+      targetStage === "picked-up" &&
+      ticket.balanceDueAmount > 0.01 &&
+      !forceCompleteWithBalance
+    ) {
+      setConfirmingCompleteBalance(true);
+      return;
+    }
+    setConfirmingCompleteBalance(false);
     startTransition(async () => {
       const res = await advanceStudioTicketStageAction({
+        forceCompleteWithBalance,
         inquiryId: ticket.inquiryId,
         kind: ticket.kind,
         orderId: ticket.orderId,
@@ -1433,10 +1462,12 @@ function TicketInspectorDialog({
     }
     startTransition(async () => {
       const res = await closeStudioTicketAction({
+        cancelSquareInvoice: cancelSquareOnClose,
+        closeReason,
+        depositDisposition: ticket.totalPaidAmount > 0 ? depositDisposition : undefined,
         inquiryId: ticket.inquiryId,
         kind: ticket.kind,
         orderId: ticket.orderId,
-        reason: ticket.stage === "baking" ? "cancelled" : "no_response",
       });
       if (res.ok) {
         onRemoveTicket(ticket.id);
@@ -1609,6 +1640,10 @@ function TicketInspectorDialog({
           <div className="mt-3 grid grid-cols-4 gap-1.5">
             {STUDIO_BOARD_STAGES.map((st) => {
               const current = ticket.stage === st.key;
+              const stageButtonLabel =
+                st.key === "picked-up" && ticket.fulfillmentMethod === "delivery"
+                  ? "Delivered"
+                  : st.shortLabel;
               return (
                 <button
                   aria-pressed={current}
@@ -1622,11 +1657,60 @@ function TicketInspectorDialog({
                   }}
                   type="button"
                 >
-                  {st.shortLabel}
+                  {stageButtonLabel}
                 </button>
               );
             })}
           </div>
+          {confirmingCompleteBalance ? (
+            <div
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3"
+              style={{
+                background: "var(--brand-gold-soft)",
+                border: "1px solid var(--hairline)",
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
+                  Balance still owed: {formatMoney(ticket.balanceDueAmount)}
+                </p>
+                <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+                  Record the final payment first, or confirm marking this order{" "}
+                  {ticket.fulfillmentMethod === "delivery" ? "Delivered" : "Picked Up"} anyway.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ticket.orderId ? (
+                  <Link
+                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    href={`/admin/orders/${ticket.orderId}#payments`}
+                  >
+                    Record Payment
+                  </Link>
+                ) : null}
+                <button
+                  className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                  disabled={isPending}
+                  onClick={() => setConfirmingCompleteBalance(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-xs font-semibold"
+                  disabled={isPending}
+                  onClick={() => handleStageJump("picked-up", true)}
+                  style={{
+                    background: "var(--ink-primary)",
+                    color: "var(--bg-canvas)",
+                  }}
+                  type="button"
+                >
+                  Complete Anyway
+                </button>
+              </div>
+            </div>
+          ) : null}
           {(ticket.stage === "inquiries" || ticket.stage === "quoted") &&
           ticket.lockBakingBlockers.length > 0 ? (
             <p
@@ -2565,26 +2649,98 @@ function TicketInspectorDialog({
           >
             {confirmingClose ? (
               <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5"
+                className="space-y-3 rounded-2xl p-3.5"
                 style={{
                   background: "var(--brand-rose-soft)",
                   border: "1px solid var(--hairline)",
                 }}
               >
-                <div className="min-w-0 flex-1">
+                <div>
                   <p className="text-xs font-semibold" style={{ color: "var(--ink-primary)" }}>
                     {ticket.stage === "baking"
-                      ? "Cancel this order & remove from Board?"
-                      : "Close as No Response / Declined?"}
+                      ? "Cancel this order & remove from Board & Calendar?"
+                      : "Close & remove from Board?"}
                   </p>
                   <p className="mt-0.5 text-xs" style={{ color: "var(--ink-secondary)" }}>
-                    History stays saved in your tables &amp; Client Book.
-                    {ticket.squareInvoiceNumber
-                      ? ` Remember to cancel Square #${ticket.squareInvoiceNumber} if already sent.`
-                      : ""}
+                    History stays saved in your tables &amp; Client Book. Any linked Studio Calendar &amp; Skylight event will be removed.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="field-label" htmlFor="studio-close-reason">
+                      Close Reason
+                    </label>
+                    <select
+                      className="field-input"
+                      id="studio-close-reason"
+                      onChange={(e) => setCloseReason(e.target.value as StudioCloseReason)}
+                      value={closeReason}
+                    >
+                      <option value="no_response">No response</option>
+                      <option value="customer_declined">Customer declined</option>
+                      <option value="melissa_declined">Melissa declined</option>
+                      <option value="scam_spam">Scam / spam</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+
+                  {ticket.kind === "order" && ticket.totalPaidAmount > 0 ? (
+                    <div>
+                      <span className="field-label block">
+                        Paid Deposit ({formatMoney(ticket.totalPaidAmount)})
+                      </span>
+                      <div className="mt-1 grid grid-cols-2 gap-1.5">
+                        <button
+                          aria-pressed={depositDisposition === "keep"}
+                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          onClick={() => setDepositDisposition("keep")}
+                          style={{
+                            background:
+                              depositDisposition === "keep" ? "var(--ink-primary)" : "var(--bg-card)",
+                            color:
+                              depositDisposition === "keep" ? "var(--bg-canvas)" : "var(--ink-primary)",
+                          }}
+                          type="button"
+                        >
+                          Keep Deposit
+                        </button>
+                        <button
+                          aria-pressed={depositDisposition === "refund"}
+                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          onClick={() => setDepositDisposition("refund")}
+                          style={{
+                            background:
+                              depositDisposition === "refund"
+                                ? "var(--brand-rose-deep)"
+                                : "var(--bg-card)",
+                            color:
+                              depositDisposition === "refund" ? "#FFFFFF" : "var(--ink-primary)",
+                          }}
+                          type="button"
+                        >
+                          Record Refund
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {ticket.squareInvoiceNumber ? (
+                  <label className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--ink-primary)" }}>
+                    <input
+                      checked={cancelSquareOnClose}
+                      onChange={(e) => setCancelSquareOnClose(e.target.checked)}
+                      type="checkbox"
+                    />
+                    <span>
+                      Also cancel open Square invoice #{ticket.squareInvoiceNumber}
+                      {!squareConfigured ? " (Square API not configured)" : ""}
+                    </span>
+                  </label>
+                ) : null}
+
+                <div className="flex items-center justify-end gap-2">
                   <button
                     className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
                     disabled={isPending}

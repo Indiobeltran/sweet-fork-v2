@@ -559,4 +559,30 @@ describe("Picked Up cleanup and manual review linking", () => {
     assert.equal(mainTicket.appliedCreditsTotal, 20);
     assert.equal(mainTicket.balanceDueAmount, 250);
   });
+
+  it("labels baking completion action as Delivered for delivery orders and Picked Up for pickup orders", () => {
+    const pickupOrder = makeOrder({
+      fulfillment_method: "pickup",
+      id: "ord-pickup-baking",
+      status: "confirmed",
+    });
+    const deliveryOrder = makeOrder({
+      fulfillment_method: "delivery",
+      id: "ord-delivery-baking",
+      status: "confirmed",
+    });
+
+    const tickets = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [pickupOrder, deliveryOrder],
+      todayKey: "2026-11-28",
+    });
+
+    const pickupTicket = tickets.find((t) => t.orderId === "ord-pickup-baking")!;
+    const deliveryTicket = tickets.find((t) => t.orderId === "ord-delivery-baking")!;
+    assert.equal(pickupTicket.nextStageActionLabel, "Picked Up");
+    assert.equal(deliveryTicket.nextStageActionLabel, "Delivered");
+  });
 });
