@@ -69,6 +69,15 @@ function normalizePhoneDigits(value: string | null | undefined): string {
   return value ? value.replace(/\D/g, "") : "";
 }
 
+function assertSupabaseOk(
+  error: { message: string } | null | undefined,
+  actionLabel: string,
+): void {
+  if (error) {
+    throw new Error(`${actionLabel}: ${error.message}`);
+  }
+}
+
 async function ensureOrderCalendarRow(
   supabase: ReturnType<typeof createAdminClient>,
   params: {
@@ -284,7 +293,11 @@ async function autoBridgeInquiryToOrder(params: {
     };
 
     if (Object.keys(patch).length > 0) {
-      await supabase.from("orders").update(patch).eq("id", existingOrder.id);
+      const { error: patchError } = await supabase
+        .from("orders")
+        .update(patch)
+        .eq("id", existingOrder.id);
+      assertSupabaseOk(patchError, "Could not update existing order");
     }
 
     if (targetStatus === "confirmed") {
@@ -376,13 +389,14 @@ async function autoBridgeInquiryToOrder(params: {
     }
     customerId = createdCustomer.id;
   } else {
-    await supabase
+    const { error: touchCustomerErr } = await supabase
       .from("customers")
       .update({
         last_inquiry_at: inquiry.submitted_at,
         last_order_at: nowIso,
       })
       .eq("id", customerId);
+    assertSupabaseOk(touchCustomerErr, "Could not update customer timestamps");
   }
 
   const metadataBase: Json = currentQuote
@@ -457,9 +471,10 @@ async function autoBridgeInquiryToOrder(params: {
       unit_price: share && item.quantity === 1 ? share : null,
       wedding_servings: item.wedding_servings,
     }));
-    await supabase.from("order_items").insert(itemInserts);
+    const { error: itemsErr } = await supabase.from("order_items").insert(itemInserts);
+    assertSupabaseOk(itemsErr, "Could not copy inquiry items to order");
   } else {
-    await supabase.from("order_items").insert({
+    const { error: fallbackItemErr } = await supabase.from("order_items").insert({
       line_total: resolvedTotal,
       order_id: newOrder.id,
       product_label: inquiry.internal_summary || `Custom ${inquiry.event_type} Cake`,
@@ -468,20 +483,22 @@ async function autoBridgeInquiryToOrder(params: {
       sort_order: 1,
       unit_price: resolvedTotal,
     });
+    assertSupabaseOk(fallbackItemErr, "Could not create default order item");
   }
 
   const pinnedInquiryNote = (inquiryNotes ?? []).find((n) => n.is_pinned) ?? (inquiryNotes ?? [])[0];
   if (pinnedInquiryNote?.note_body) {
-    await supabase.from("order_notes").insert({
+    const { error: noteErr } = await supabase.from("order_notes").insert({
       author_profile_id: params.adminProfileId,
       is_pinned: true,
       note_body: pinnedInquiryNote.note_body,
       note_type: "internal",
       order_id: newOrder.id,
     });
+    assertSupabaseOk(noteErr, "Could not copy pinned inquiry note");
   }
 
-  await supabase
+  const { error: inqStatusErr } = await supabase
     .from("inquiries")
     .update({
       customer_id: customerId,
@@ -489,6 +506,7 @@ async function autoBridgeInquiryToOrder(params: {
       status: "approved",
     })
     .eq("id", inquiry.id);
+  assertSupabaseOk(inqStatusErr, "Could not mark inquiry approved");
 
   if (targetStatus === "confirmed") {
     await ensureOrderCalendarRow(supabase, {
@@ -572,12 +590,13 @@ export async function saveStudioTicketEditsAction(input: {
 
   try {
     if (input.kind === "order" && input.orderId) {
-      const { data: currentOrder } = await supabase
+      const { data: currentOrder, error: orderLoadError } = await supabase
         .from("orders")
         .select("id, customer_id, inquiry_id, metadata, status")
         .eq("id", input.orderId)
         .maybeSingle();
 
+      assertSupabaseOk(orderLoadError, "Could not load order");
       if (!currentOrder) {
         return { message: "Order could not be found.", ok: false };
       }
@@ -586,7 +605,7 @@ export async function saveStudioTicketEditsAction(input: {
         designNotes,
       });
 
-      await supabase
+      const { error: orderUpdateError } = await supabase
         .from("orders")
         .update({
           delivery_address: fulfillmentMethod === "delivery" ? venueAddress : null,
@@ -601,8 +620,9 @@ export async function saveStudioTicketEditsAction(input: {
           venue_name: venueName,
         })
         .eq("id", currentOrder.id);
+      assertSupabaseOk(orderUpdateError, "Could not save order details");
 
-      await supabase
+      const { error: customerUpdateError } = await supabase
         .from("customers")
         .update({
           ...(clientEmail ? { email: clientEmail } : {}),
@@ -610,9 +630,10 @@ export async function saveStudioTicketEditsAction(input: {
           phone: clientPhone,
         })
         .eq("id", currentOrder.customer_id);
+      assertSupabaseOk(customerUpdateError, "Could not update client contact info");
 
       if (input.primaryItemId) {
-        await supabase
+        const { error: itemUpdateError } = await supabase
           .from("order_items")
           .update({
             design_notes: designNotes,
@@ -622,22 +643,25 @@ export async function saveStudioTicketEditsAction(input: {
           })
           .eq("id", input.primaryItemId)
           .eq("order_id", currentOrder.id);
+        assertSupabaseOk(itemUpdateError, "Could not save order item details");
       }
 
       if (kitchenNotes) {
         if (input.pinnedNoteId) {
-          await supabase
+          const { error: noteUpdateError } = await supabase
             .from("order_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
             .eq("id", input.pinnedNoteId);
+          assertSupabaseOk(noteUpdateError, "Could not update kitchen note");
         } else {
-          await supabase.from("order_notes").insert({
+          const { error: noteInsertError } = await supabase.from("order_notes").insert({
             author_profile_id: admin.id,
             is_pinned: true,
             note_body: kitchenNotes,
             note_type: "internal",
             order_id: currentOrder.id,
           });
+          assertSupabaseOk(noteInsertError, "Could not save kitchen note");
         }
       }
 
@@ -665,7 +689,7 @@ export async function saveStudioTicketEditsAction(input: {
     }
 
     if (input.inquiryId) {
-      await supabase
+      const { error: inquiryUpdateError } = await supabase
         .from("inquiries")
         .update({
           ...(clientEmail ? { customer_email: clientEmail } : {}),
@@ -680,9 +704,10 @@ export async function saveStudioTicketEditsAction(input: {
           venue_name: venueName,
         })
         .eq("id", input.inquiryId);
+      assertSupabaseOk(inquiryUpdateError, "Could not save inquiry details");
 
       if (input.primaryItemId) {
-        await supabase
+        const { error: itemUpdateError } = await supabase
           .from("inquiry_items")
           .update({
             design_notes: designNotes,
@@ -691,22 +716,25 @@ export async function saveStudioTicketEditsAction(input: {
           })
           .eq("id", input.primaryItemId)
           .eq("inquiry_id", input.inquiryId);
+        assertSupabaseOk(itemUpdateError, "Could not save inquiry item details");
       }
 
       if (kitchenNotes) {
         if (input.pinnedNoteId) {
-          await supabase
+          const { error: noteUpdateError } = await supabase
             .from("inquiry_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
             .eq("id", input.pinnedNoteId);
+          assertSupabaseOk(noteUpdateError, "Could not update inquiry note");
         } else {
-          await supabase.from("inquiry_notes").insert({
+          const { error: noteInsertError } = await supabase.from("inquiry_notes").insert({
             author_profile_id: admin.id,
             inquiry_id: input.inquiryId,
             is_pinned: true,
             note_body: kitchenNotes,
             note_type: "internal",
           });
+          assertSupabaseOk(noteInsertError, "Could not save inquiry note");
         }
       }
 
@@ -784,7 +812,7 @@ export async function quickPriceAndPushSquareAction(input: {
         totalAmount: bridged.totalAmount,
       });
     } else if (targetOrderId) {
-      const { data: orderRow } = await supabase
+      const { data: orderRow, error: orderLoadError } = await supabase
         .from("orders")
         .select(
           "id, status, quoted_at, event_date, event_type, fulfillment_method, fulfillment_window, internal_summary, customers(full_name, email, phone), payments(amount, payment_type, status)",
@@ -792,6 +820,7 @@ export async function quickPriceAndPushSquareAction(input: {
         .eq("id", targetOrderId)
         .maybeSingle();
 
+      assertSupabaseOk(orderLoadError, "Could not load order for pricing");
       if (!orderRow) {
         return { message: "Order could not be found.", ok: false };
       }
@@ -800,7 +829,7 @@ export async function quickPriceAndPushSquareAction(input: {
         .filter((p) => p.status === "paid")
         .reduce((sum, p) => sum + (p.payment_type === "refund" ? -p.amount : p.amount), 0);
 
-      await supabase
+      const { error: priceUpdateErr } = await supabase
         .from("orders")
         .update({
           balance_due_amount: Math.max(roundMoney(totalAmount - paidSoFar), 0),
@@ -812,6 +841,7 @@ export async function quickPriceAndPushSquareAction(input: {
           total_amount: totalAmount,
         })
         .eq("id", targetOrderId);
+      assertSupabaseOk(priceUpdateErr, "Could not save quote price");
 
       copySummary = buildCopyForSquareSummary({
         clientEmail: orderRow.customers?.email ?? "",
@@ -888,28 +918,31 @@ export async function advanceStudioTicketStageAction(input: {
   try {
     if (input.kind === "inquiry" && input.inquiryId) {
       if (input.targetStage === "inquiries") {
-        await supabase
+        const { error: moveErr } = await supabase
           .from("inquiries")
           .update({ status: "reviewing" })
           .eq("id", input.inquiryId);
+        assertSupabaseOk(moveErr, "Could not move inquiry");
         revalidateStudioPaths(null, input.inquiryId);
         return { message: "Moved to Inquiries.", ok: true };
       }
 
       if (input.targetStage === "quoted") {
-        const { data: current } = await supabase
+        const { data: current, error: currentErr } = await supabase
           .from("inquiries")
           .select("reviewed_at")
           .eq("id", input.inquiryId)
           .maybeSingle();
+        assertSupabaseOk(currentErr, "Could not load inquiry");
 
-        await supabase
+        const { error: quoteErr } = await supabase
           .from("inquiries")
           .update({
             reviewed_at: current?.reviewed_at ?? nowIso,
             status: "quoted",
           })
           .eq("id", input.inquiryId);
+        assertSupabaseOk(quoteErr, "Could not mark inquiry quoted");
 
         revalidateStudioPaths(null, input.inquiryId);
         return { message: "Marked Quoted.", ok: true };
@@ -924,7 +957,7 @@ export async function advanceStudioTicketStageAction(input: {
         });
 
         if (input.targetStage === "picked-up") {
-          await supabase
+          const { error: completeErr } = await supabase
             .from("orders")
             .update({
               completed_at: nowIso,
@@ -932,6 +965,7 @@ export async function advanceStudioTicketStageAction(input: {
               status: "completed",
             })
             .eq("id", bridged.orderId);
+          assertSupabaseOk(completeErr, "Could not mark order completed");
         }
 
         revalidateStudioPaths(bridged.orderId, input.inquiryId);
@@ -947,7 +981,7 @@ export async function advanceStudioTicketStageAction(input: {
     }
 
     if (input.orderId) {
-      const { data: order } = await supabase
+      const { data: order, error: loadOrderErr } = await supabase
         .from("orders")
         .select(
           "id, customer_id, inquiry_id, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, confirmed_at, quoted_at, fulfilled_at, completed_at, customers(full_name)",
@@ -955,18 +989,20 @@ export async function advanceStudioTicketStageAction(input: {
         .eq("id", input.orderId)
         .maybeSingle();
 
+      assertSupabaseOk(loadOrderErr, "Could not load order");
       if (!order) {
         return { message: "Order could not be found.", ok: false };
       }
 
       if (input.targetStage === "quoted" || input.targetStage === "inquiries") {
-        await supabase
+        const { error: quoteOrderErr } = await supabase
           .from("orders")
           .update({
             quoted_at: order.quoted_at ?? nowIso,
             status: "quoted",
           })
           .eq("id", order.id);
+        assertSupabaseOk(quoteOrderErr, "Could not move order to Quoted");
         revalidateStudioPaths(order.id, order.inquiry_id);
         return { message: "Moved to Quoted.", ok: true, orderId: order.id };
       }
@@ -985,13 +1021,14 @@ export async function advanceStudioTicketStageAction(input: {
             orderId: order.id,
           };
         }
-        await supabase
+        const { error: confirmOrderErr } = await supabase
           .from("orders")
           .update({
             confirmed_at: order.confirmed_at ?? nowIso,
             status: "confirmed",
           })
           .eq("id", order.id);
+        assertSupabaseOk(confirmOrderErr, "Could not lock order onto Baking");
 
         const calendarOutcome = await ensureOrderCalendarRow(supabase, {
           customerId: order.customer_id,
@@ -1019,7 +1056,7 @@ export async function advanceStudioTicketStageAction(input: {
       }
 
       if (input.targetStage === "picked-up") {
-        await supabase
+        const { error: completeOrderErr } = await supabase
           .from("orders")
           .update({
             completed_at: order.completed_at ?? nowIso,
@@ -1027,10 +1064,14 @@ export async function advanceStudioTicketStageAction(input: {
             status: "completed",
           })
           .eq("id", order.id);
+        assertSupabaseOk(completeOrderErr, "Could not mark order fulfilled");
 
         revalidateStudioPaths(order.id, order.inquiry_id);
         return {
-          message: "Marked Picked Up — ready for Google Review thank-you!",
+          message:
+            order.fulfillment_method === "delivery"
+              ? "Marked Delivered — ready for Google Review thank-you!"
+              : "Marked Picked Up — ready for Google Review thank-you!",
           ok: true,
           orderId: order.id,
         };
