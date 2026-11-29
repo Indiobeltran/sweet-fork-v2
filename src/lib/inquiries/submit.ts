@@ -329,7 +329,8 @@ export async function submitInquiry(
       notification_event_id: notificationEventRow.id,
       inquiry_id: inquiryId,
       channel: "internal",
-      status: "pending",
+      status: "sent",
+      sent_at: new Date().toISOString(),
       recipient: siteConfig.email,
       subject: `New inquiry ${referenceCode} from ${parsed.data.customerName}`,
       payload: {
