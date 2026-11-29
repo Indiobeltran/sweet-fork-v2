@@ -229,7 +229,7 @@ export default async function AdminStudioCrmPage({
 
   const pulseTiles: StudioPulseTile[] = [
     {
-      detail: `${financeSummary.bookedAheadOrderCount} upcoming confirmed ${
+      detail: `${financeSummary.bookedAheadOrderCount} upcoming confirmed/baking ${
         financeSummary.bookedAheadOrderCount === 1 ? "order" : "orders"
       }`,
       key: "booked-ahead",
@@ -237,19 +237,32 @@ export default async function AdminStudioCrmPage({
       valueLabel: formatCurrency(financeSummary.bookedAheadValue),
     },
     {
-      detail: `${openInquiryCount} active ${
-        openInquiryCount === 1 ? "inquiry" : "inquiries"
-      } in pipeline`,
+      detail:
+        financeSummary.quotedOrderCount > 0
+          ? `${financeSummary.quotedOrderCount} quoted ${
+              financeSummary.quotedOrderCount === 1 ? "order" : "orders"
+            } · ${openInquiryCount} active (${financeSummary.pendingRangeLabel} est.)`
+          : `${openInquiryCount} active ${
+              openInquiryCount === 1 ? "inquiry" : "inquiries"
+            } (est. range)`,
       key: "open-quotes",
-      label: "Open Quotes",
-      valueLabel: financeSummary.pendingValueLabel,
+      label: financeSummary.quotedOrderCount > 0 ? "Open Quotes" : "Open Pipeline Est.",
+      valueLabel:
+        financeSummary.quotedOrderCount > 0
+          ? financeSummary.quotedValueLabel
+          : financeSummary.pendingRangeLabel,
     },
     {
-      detail: `${reportsSummary.totalOrderCount} revenue ${
-        reportsSummary.totalOrderCount === 1 ? "order" : "orders"
-      } · ${reportsSummary.currentMonthRevenueLabel} this month`,
+      detail: [
+        `${reportsSummary.currentMonthRevenueLabel} this month`,
+        reportsSummary.trailingTwelveMonthTips > 0
+          ? `+ ${reportsSummary.trailingTwelveMonthTipsLabel} tips`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       key: "completed-revenue",
-      label: "Completed Revenue",
+      label: "Net Collected (12 mo)",
       valueLabel: reportsSummary.trailingTwelveMonthRevenueLabel,
     },
   ];

@@ -9,9 +9,14 @@ import { createClient as createSessionClient } from "@/lib/supabase/server";
 import type { Tables } from "@/types/supabase.generated";
 
 type OrderRow = Tables<"orders">;
+type PaymentRow = Tables<"payments">;
 type SiteSettingRow = Tables<"site_settings">;
 
 type ReportsOrderRow = Pick<OrderRow, "event_date" | "id" | "status" | "total_amount">;
+type ReportsPaymentRow = Pick<
+  PaymentRow,
+  "amount" | "created_at" | "order_id" | "paid_at" | "payment_type" | "status"
+>;
 
 export async function getDashboardFinanceSetting() {
   const supabase = await createSessionClient();
@@ -40,23 +45,45 @@ export async function getReportsAdminData(now = new Date()): Promise<ReportsSumm
     throw new Error("Supabase is not configured for admin reports.");
   }
 
-  const { data, error } = await supabase
-    .from("orders")
-    .select("id, status, event_date, total_amount")
-    .order("event_date", { ascending: true });
+  const [ordersRes, paymentsRes] = await Promise.all([
+    supabase
+      .from("orders")
+      .select("id, status, event_date, total_amount")
+      .order("event_date", { ascending: true }),
+    supabase
+      .from("payments")
+      .select("order_id, amount, payment_type, status, paid_at, created_at"),
+  ]);
 
-  if (error) {
-    throw error;
+  if (ordersRes.error) {
+    throw ordersRes.error;
   }
 
-  const orders = ((data ?? []) as ReportsOrderRow[]).map((order) => ({
+  if (paymentsRes.error) {
+    throw paymentsRes.error;
+  }
+
+  const orderRows = (ordersRes.data ?? []) as ReportsOrderRow[];
+  const eventDateByOrderId = new Map(orderRows.map((o) => [o.id, o.event_date]));
+
+  const orders = orderRows.map((order) => ({
     eventDate: order.event_date,
     status: order.status,
     totalAmount: order.total_amount,
   }));
 
+  const payments = ((paymentsRes.data ?? []) as ReportsPaymentRow[]).map((payment) => ({
+    amount: payment.amount,
+    createdAt: payment.created_at,
+    orderEventDate: eventDateByOrderId.get(payment.order_id) ?? null,
+    paidAt: payment.paid_at,
+    paymentType: payment.payment_type,
+    status: payment.status,
+  }));
+
   return buildReportsSummary({
     now: now.toISOString(),
     orders,
+    payments,
   });
 }
