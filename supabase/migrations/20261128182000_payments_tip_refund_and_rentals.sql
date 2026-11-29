@@ -5,15 +5,16 @@ alter type public.payment_type add value if not exists 'tip';
 alter type public.payment_method add value if not exists 'venmo';
 alter type public.payment_method add value if not exists 'check';
 
+-- Drop old amount > 0 constraint FIRST so existing refund rows can be converted to negative amounts
+alter table public.payments
+  drop constraint if exists payments_amount_positive;
+
 -- Safe, idempotent backfill: store existing refund amounts as negative values
 update public.payments
 set amount = -abs(amount)
 where payment_type = 'refund' and amount > 0;
 
--- Replace amount > 0 constraint so refunds are strictly negative and other payments strictly positive
-alter table public.payments
-  drop constraint if exists payments_amount_positive;
-
+-- Enforce signed amounts: refunds are strictly negative, all other payment types strictly positive
 do $$
 begin
   if not exists (
