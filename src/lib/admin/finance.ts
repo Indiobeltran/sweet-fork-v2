@@ -106,7 +106,9 @@ export function buildDashboardFinanceSummary({
   today: string;
 }): DashboardFinanceSummary {
   const bookedAheadOrders = orders.filter(
-    (order) => order.status === "confirmed" && order.eventDate >= today,
+    (order) =>
+      (order.status === "confirmed" || order.status === "in-production") &&
+      order.eventDate >= today,
   );
   const bookedAheadValue = bookedAheadOrders.reduce(
     (sum, order) => sum + order.totalAmount,

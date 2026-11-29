@@ -146,7 +146,7 @@ export function getOrderLoadDistribution(
   order: Pick<CapacityOrder, "eventDate" | "id" | "items" | "status">,
   productLookup: ReturnType<typeof buildProductPointLookup>
 ): Array<{ dateKey: string; points: number; isDue: boolean }> {
-  if (order.status !== "confirmed") {
+  if (order.status !== "confirmed" && order.status !== "in-production") {
     return [];
   }
 

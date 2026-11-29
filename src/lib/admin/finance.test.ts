@@ -14,7 +14,7 @@ describe("dashboard finance summary", () => {
       ],
       orders: [
         { eventDate: "2026-07-08", status: "confirmed", totalAmount: 1200 },
-        { eventDate: "2026-07-09", status: "confirmed", totalAmount: 800 },
+        { eventDate: "2026-07-09", status: "in-production", totalAmount: 800 },
         { eventDate: "2026-07-10", status: "quoted", totalAmount: 300 },
         { eventDate: "2026-06-30", status: "confirmed", totalAmount: 500 },
       ],
