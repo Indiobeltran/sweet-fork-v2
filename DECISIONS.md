@@ -2,6 +2,36 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-11-28 - Studio Admin Hardening Suite: Idempotent Square Sync, Multi-Order Inquiries, Signed Refunds/Tips, Rentals, Net Collected Revenue, And SECURITY DEFINER Grant Tightening
+
+### Status
+
+Implemented on branch `antigravity/studio-admin-hardening-suite` for owner PR review (migrations written as new idempotent SQL files, not yet applied to production).
+
+### Context
+
+A comprehensive admin audit identified critical operational and data-integrity gaps affecting Melissa's phone-first workflow: Square sync re-added refunded payments via delta math; `"On Skylight"` showed false positives without Google Calendar event IDs and used hardcoded `17:00Z` timestamps; Lock Baking fell back to `estimated_max`; inquiries were constrained to a single order (preventing tasting/rental orders alongside main orders); server actions silently ignored Supabase errors; closing/completing lacked delivery wording, balance warnings, close reasons, and deposit/Square/Calendar cleanup; payments lacked `tip` and negative-amount `refund` semantics; unmatched manual Square invoices were silently skipped; capacity/calendar missed `in-production` or included `cancelled` orders; order/inquiry details drifted; reports summed `orders.total_amount` and `estimated_max`; and `SECURITY DEFINER` helpers retained broad `EXECUTE` grants while internal `inquiry.submitted.web` logs piled up as `pending`.
+
+### Options Considered
+
+- Patch only UI symptoms without schema constraints.
+- Implement additive, idempotent Supabase migrations with strict database invariants paired with pure, unit-tested business logic and mobile-friendly inline UI workflows.
+
+### Decision
+
+1. **Idempotent Square Payment Sync (`20261128180000_square_payment_idempotency.sql`)**: Record each Square payment strictly by its Square tender/payment ID (`sq-pay:<id>`, fallback `sq-req:<invoiceId>:<uid>`) backed by a unique partial index on `(provider_name, provider_intent_id)`. Never infer payments from balance deltas, always store Square's `paid_at`, and flag orders containing refunds (`metadata.squareSyncNeedsReview`) for manual review instead of auto-adjusting.
+2. **Accurate Skylight / Google Calendar Sync**: Base `"On Skylight"` strictly on `[gcal:<id>]` markers in `calendar_entries.notes`, convert pickup/delivery windows in `America/Denver` (`buildOrderCalendarTimestamps`), and invoke `pushOrderToGoogleCalendar` automatically on Lock Baking and Square promotion.
+3. **Multi-Order Inquiries & Tasting Credits (`20261128181000_order_kind_and_credits.sql`)**: Add `order_kind` (`main`, `tasting`, `rental`, `other`) with a partial unique index limiting only active `main` orders to one per inquiry (`orders_one_main_per_inquiry_idx`), keep inquiries visible on the Board until an active `main` order exists, and support `credit_toward_order_id` + `credit_amount` to apply tasting payments toward a later main order.
+4. **Signed Refunds, Separate Tips & Rentals (`20261128182000_payments_tip_refund_and_rentals.sql`)**: Add `tip` to `payment_type`, `venmo`/`check` to `payment_method`, enforce signed amounts (`payments_amount_signed_by_type` where `refund < 0` and all other types `> 0`) with idempotent backfill of legacy positive refunds, and add rental tracking columns (`rental_item`, `rental_deposit_amount`, `rental_return_by`, `rental_returned`) to `orders`.
+5. **Unmatched Square Invoices & Daily Scheduled Sync**: Persist unmatched active Square invoices in `site_settings` (`square.unmatched-invoices`) for 1-tap Create/Link on the Board, and add a fail-closed `/api/cron/square-sync` route (`CRON_SECRET` Bearer auth) invoked daily by `netlify/functions/daily-square-sync.mts`.
+6. **Actual Net Collected Revenue & Honest Pipeline Estimates**: Calculate Reports and Studio revenue strictly from recorded payments minus refunds (with tips tracked separately) and replace sum-of-max pending value with estimate ranges or finalized quoted order totals.
+7. **Notification Log & `SECURITY DEFINER` Hardening (`20261128183000_cleanup_notifications_and_security_definer_grants.sql`)**: Record new internal `inquiry.submitted.web` logs as `sent` (and mark legacy `pending` ones `skipped`), revoke `EXECUTE` on `public.current_admin_role()` from `public, anon, authenticated` (invoked only inside `SECURITY DEFINER` `is_admin()`/`is_owner()`), revoke `EXECUTE` on `is_admin()` and `is_owner()` from `public, anon` while preserving `authenticated` for RLS policies, and safely revoke `EXECUTE` on `public.rls_auto_enable()` from `public, anon, authenticated`.
+
+### Consequences
+
+- All four new migrations are additive and idempotent, preserving existing migrations and live data integrity.
+- Operators must apply the four migrations in timestamp order, set `CRON_SECRET` in Netlify env vars for automated daily Square sync, and enable Leaked Password Protection in Supabase Auth → Attack Protection.
+
 ## 2026-11-28 - Google Places API (New) Review Sync And Calendar Month Grid Isolation
 
 ### Status
