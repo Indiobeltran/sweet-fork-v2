@@ -59,9 +59,11 @@ import {
   buildSmsActionHref,
   STUDIO_BOARD_STAGES,
   STUDIO_RECIPE_PRESETS,
+  ticketNeedsReply,
   type StudioBoardPageData,
   type StudioBoardStage,
   type StudioBoardTicket,
+  type StudioRecipePreset,
 } from "@/lib/admin/studio-board";
 
 type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
@@ -205,7 +207,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const filteredTickets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return tickets.filter((ticket) => {
-      if (quickFilter === "needs-reply" && ticket.intakeReview.missingFlags.length === 0) {
+      if (quickFilter === "needs-reply" && !ticketNeedsReply(ticket)) {
         return false;
       }
       if (quickFilter === "vip" && !ticket.vip.isReturningVip) {
@@ -976,6 +978,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             ),
           );
         }}
+        recipePresets={initialData.recipePresets ?? STUDIO_RECIPE_PRESETS}
         squareConfigured={initialData.squareConfigured}
         ticket={selectedTicket}
       />
@@ -1357,6 +1360,7 @@ function TicketInspectorDialog({
   onNotify,
   onRemoveTicket,
   onToggleReviewedLocal,
+  recipePresets,
   squareConfigured,
   ticket,
 }: {
@@ -1367,6 +1371,7 @@ function TicketInspectorDialog({
   onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
   onRemoveTicket: (ticketId: string) => void;
   onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
+  recipePresets: ReadonlyArray<StudioRecipePreset>;
   squareConfigured: boolean;
   ticket: StudioBoardTicket | null;
 }) {
@@ -2424,7 +2429,7 @@ function TicketInspectorDialog({
                 </summary>
 
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {STUDIO_RECIPE_PRESETS.map((preset) => (
+                  {recipePresets.map((preset) => (
                     <button
                       className="flex items-center justify-between rounded-xl p-2.5 text-left transition-transform active:scale-98"
                       key={preset.id}

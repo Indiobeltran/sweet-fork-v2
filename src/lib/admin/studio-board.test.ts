@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, getLockBakingBlockers, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -655,5 +655,114 @@ describe("Picked Up cleanup and manual review linking", () => {
 
     assert.equal(tickets[0]?.intakeReview.missingFlags.length, 0);
     assert.equal(tickets[0]?.intakeReview.status, "ready");
+  });
+
+  it("hides completed orders 30 days after completed_at rather than 30 days after event_date", () => {
+    // Event date was 45 days ago, but marked completed 5 days ago -> stays visible
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        completedAt: "2026-11-23T18:00:00.000Z",
+        eventDate: "2026-10-14",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      false,
+    );
+
+    // Completed 35 days ago -> hidden even if event_date was later
+    assert.equal(
+      shouldHidePickedUpOrderFromBoard({
+        completedAt: "2026-10-20T18:00:00.000Z",
+        eventDate: "2026-11-15",
+        metadata: {},
+        todayKey: "2026-11-28",
+      }),
+      true,
+    );
+  });
+
+  it("maps product_prices rows into quote presets and falls back when empty", () => {
+    const fallback = mapProductPricesToPresets([]);
+    assert.equal(fallback.length, STUDIO_RECIPE_PRESETS.length);
+
+    const mapped = mapProductPricesToPresets([
+      {
+        id: "pp-2",
+        is_active: true,
+        label: "2 Dozen Cupcakes",
+        maximum_amount: 110,
+        minimum_amount: 92,
+        notes: "Custom buttercream swirl",
+        products: {
+          display_order: 2,
+          is_active: true,
+          name: "Cupcakes",
+          product_type: "cupcakes",
+        },
+        unit_label: "2 dozen",
+      },
+      {
+        id: "pp-1",
+        is_active: true,
+        label: "6-Inch Signature Cake",
+        maximum_amount: null,
+        minimum_amount: 135,
+        notes: "3-layer buttercream",
+        products: {
+          display_order: 1,
+          is_active: true,
+          name: "Custom Cake",
+          product_type: "custom-cake",
+        },
+        unit_label: null,
+      },
+      {
+        id: "pp-inactive",
+        is_active: false,
+        label: "Old Price",
+        maximum_amount: null,
+        minimum_amount: 50,
+        notes: null,
+        products: {
+          display_order: 0,
+          is_active: true,
+          name: "Old",
+          product_type: "custom-cake",
+        },
+        unit_label: null,
+      },
+    ]);
+
+    assert.equal(mapped.length, 2);
+    assert.equal(mapped[0]?.id, "pp-1");
+    assert.equal(mapped[0]?.basePrice, 135);
+    assert.equal(mapped[1]?.id, "pp-2");
+    assert.equal(mapped[1]?.basePrice, 92);
+  });
+
+  it("excludes missing time windows from Needs Reply on baking and picked-up orders", () => {
+    const missingWindowOnly = {
+      attentionNotes: [],
+      missingFlags: ["Pickup time window needed"],
+      reviewedBy: "instant-rules" as const,
+      status: "needs_follow_up" as const,
+    };
+
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "inquiries" }), true);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "quoted" }), true);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "baking" }), false);
+    assert.equal(ticketNeedsReply({ intakeReview: missingWindowOnly, stage: "picked-up" }), false);
+
+    // Other missing flags (e.g., flavor) still show up if genuinely missing
+    assert.equal(
+      ticketNeedsReply({
+        intakeReview: {
+          ...missingWindowOnly,
+          missingFlags: ["Pickup time window needed", "Flavor selection needed"],
+        },
+        stage: "baking",
+      }),
+      true,
+    );
   });
 });

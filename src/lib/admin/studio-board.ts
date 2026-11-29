@@ -322,8 +322,10 @@ export type StudioBoardOrderSource = Pick<
   | "venue_address"
   | "venue_name"
 > & {
+  completed_at?: string | null;
   credit_amount?: number | null;
   credit_toward_order_id?: string | null;
+  fulfilled_at?: string | null;
   order_kind?: Enums<"order_kind"> | null;
   rental_deposit_amount?: number | null;
   rental_item?: string | null;
@@ -381,12 +383,87 @@ export type StudioBoardCalendarEntryRow = Pick<
 export type StudioBoardPageData = {
   countsByStage: Record<StudioBoardStage, number>;
   googleReviewUrl: string;
+  recipePresets?: StudioRecipePreset[];
   squareConfigured: boolean;
   tickets: StudioBoardTicket[];
   todayKey: string;
   unmatchedSquareInvoices?: UnmatchedSquareInvoice[];
   weekendTally: WeekendBakeSheetTally;
 };
+
+export type ProductPricePresetSource = {
+  id: string;
+  is_active: boolean;
+  label: string;
+  maximum_amount: number | null;
+  minimum_amount: number;
+  notes: string | null;
+  products: {
+    display_order: number;
+    is_active: boolean;
+    name: string;
+    product_type: Enums<"product_type">;
+  } | null;
+  unit_label: string | null;
+};
+
+export function mapProductPricesToPresets(
+  rows: ProductPricePresetSource[],
+): StudioRecipePreset[] {
+  const validRows = rows
+    .filter(
+      (row) =>
+        row.is_active &&
+        row.minimum_amount > 0 &&
+        row.products &&
+        row.products.is_active,
+    )
+    .sort((a, b) => {
+      const orderDiff = (a.products?.display_order ?? 0) - (b.products?.display_order ?? 0);
+      if (orderDiff !== 0) {
+        return orderDiff;
+      }
+      return a.minimum_amount - b.minimum_amount;
+    });
+
+  if (validRows.length === 0) {
+    return [...STUDIO_RECIPE_PRESETS];
+  }
+
+  return validRows.map((row) => {
+    const product = row.products!;
+    const descriptionParts = [
+      row.notes?.trim() || null,
+      row.unit_label?.trim() ? `per ${row.unit_label.trim()}` : null,
+      row.maximum_amount && row.maximum_amount > row.minimum_amount
+        ? `up to ${formatWholeCurrency(row.maximum_amount)}`
+        : null,
+    ].filter(Boolean);
+
+    return {
+      basePrice: Math.round(row.minimum_amount),
+      description: descriptionParts.join(" · ") || product.name,
+      id: row.id,
+      label: row.label.trim() || product.name,
+      productType: product.product_type,
+    };
+  });
+}
+
+export function ticketNeedsReply(ticket: {
+  intakeReview: Pick<StudioTicketIntakeReview, "missingFlags">;
+  stage: StudioBoardStage;
+}): boolean {
+  const flags = ticket.intakeReview.missingFlags;
+  if (flags.length === 0) {
+    return false;
+  }
+  // Already baking or completed orders shouldn't trigger "Needs Reply" over a missing time window
+  if (ticket.stage === "baking" || ticket.stage === "picked-up") {
+    return flags.some((flag) => !/time window/i.test(flag));
+  }
+  return true;
+}
 
 const BUSINESS_TIME_ZONE = "America/Denver";
 const DEFAULT_GOOGLE_REVIEW_URL = "https://www.google.com/search?q=The+Sweet+Fork+Centerville+Utah+reviews";
@@ -995,7 +1072,9 @@ export function getLockBakingBlockers(input: {
 }
 
 export function shouldHidePickedUpOrderFromBoard(params: {
+  completedAt?: string | null;
   eventDate: string;
+  fulfilledAt?: string | null;
   metadata: Json | null | undefined;
   todayKey: string;
   windowDays?: number;
@@ -1006,8 +1085,14 @@ export function shouldHidePickedUpOrderFromBoard(params: {
     return true;
   }
 
+  const completionTimestamp =
+    readTrimmedString(params.completedAt) ?? readTrimmedString(params.fulfilledAt);
+  const referenceDateKey = completionTimestamp
+    ? completionTimestamp.slice(0, 10)
+    : params.eventDate;
+
   const cutoffKey = shiftDateKey(params.todayKey, -windowDays);
-  return params.eventDate < cutoffKey;
+  return referenceDateKey < cutoffKey;
 }
 
 export function buildStudioBoardTickets(params: {
@@ -1244,7 +1329,9 @@ export function buildStudioBoardTickets(params: {
       stage === "picked-up" &&
       !(order.rental_item && !order.rental_returned) &&
       shouldHidePickedUpOrderFromBoard({
+        completedAt: order.completed_at,
         eventDate: order.event_date,
+        fulfilledAt: order.fulfilled_at,
         metadata: order.metadata,
         todayKey: params.todayKey,
       })
@@ -1682,6 +1769,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         quoted: 0,
       },
       googleReviewUrl: process.env.NEXT_PUBLIC_GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL,
+      recipePresets: [...STUDIO_RECIPE_PRESETS],
       squareConfigured,
       tickets: [],
       todayKey,
@@ -1696,6 +1784,9 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     },
   });
 
+  const recentOrderCutoffKey = shiftDateKey(todayKey, -(PICKED_UP_BOARD_WINDOW_DAYS + 14));
+  const recentOrderCutoffIso = `${recentOrderCutoffKey}T00:00:00.000Z`;
+
   const [
     inquiriesRes,
     ordersRes,
@@ -1703,6 +1794,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     calendarRes,
     testimonialsRes,
     settingsRes,
+    productPricesRes,
   ] = await Promise.all([
     supabase
       .from("inquiries")
@@ -1711,27 +1803,26 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
       )
       .in("status", ["new", "reviewing", "quoted", "approved"])
       .is("archived_at", null)
-      .order("event_date", { ascending: true })
-      .limit(250),
+      .order("event_date", { ascending: true }),
     supabase
       .from("orders")
       .select(
-        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
+        "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)",
       )
       .neq("status", "cancelled")
-      .order("event_date", { ascending: true })
-      .limit(300),
+      .or(
+        `status.in.(draft,quoted,confirmed,in-production),completed_at.gte.${recentOrderCutoffIso},fulfilled_at.gte.${recentOrderCutoffIso},event_date.gte.${recentOrderCutoffKey},rental_returned.eq.false`,
+      )
+      .order("event_date", { ascending: true }),
     supabase
       .from("customers")
       .select(
         "id, full_name, email, phone, notes, orders(id, status, total_amount, order_items(flavor_notes, product_label))",
-      )
-      .limit(400),
+      ),
     supabase
       .from("calendar_entries")
       .select("id, entry_type, title, starts_at, order_id, inquiry_id, notes")
-      .gte("starts_at", `${shiftDateKey(todayKey, -90)}T00:00:00.000Z`)
-      .limit(400),
+      .gte("starts_at", `${shiftDateKey(todayKey, -90)}T00:00:00.000Z`),
     supabase
       .from("testimonials")
       .select("id, customer_id, attribution_name"),
@@ -1744,6 +1835,12 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
         MANUAL_REVIEWED_CLIENTS_KEY,
         UNMATCHED_SQUARE_INVOICES_KEY,
       ]),
+    supabase
+      .from("product_prices")
+      .select(
+        "id, label, minimum_amount, maximum_amount, unit_label, notes, is_active, products(name, product_type, display_order, is_active)",
+      )
+      .eq("is_active", true),
   ]);
 
   const reviewedCustomerIds = new Set<string>();
@@ -1888,10 +1985,14 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
   }
 
   const weekendTally = buildWeekendBakeSheetTally(tickets, todayKey);
+  const recipePresets = mapProductPricesToPresets(
+    (productPricesRes.data ?? []) as unknown as ProductPricePresetSource[],
+  );
 
   return {
     countsByStage,
     googleReviewUrl,
+    recipePresets,
     squareConfigured,
     tickets,
     todayKey,
