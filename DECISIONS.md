@@ -2,6 +2,63 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-04 - Studio Board Ticket Sheet: Overview First, Everything From The Website In One Place
+
+### Status
+
+Implemented and verified locally on `claude/confident-meitner-ho6ngs`. Not merged.
+
+### Context
+
+The owner's wife (who runs the bakery) reported that tapping a Board card opened a sheet where the inquiry was hard to read. Inquiries with a missing detail opened on the reply tab. The details sat in edit boxes that clipped long notes, and the event date field overflowed on iPhone. She was going back to the Netlify notification email to see a submission in one place.
+
+A lifecycle review of the Board (inquiry, quoted, baking, picked up, close out) also found these problems:
+
+- The v4 wizard folds the customer's preferred time, delivery address and allergy note into `additional_notes` lines. The Board never read them, so it flagged "pickup time window needed" and drafted a text asking the customer for something they had already given.
+- Saving the sheet wrote every item's flavor and design notes, joined together, into the first item only. With no item design notes, it also copied the customer's free-text notes into that item's design notes.
+- The sheet showed the wizard's internal summary ("SF-… submitted from the Start Order wizard … Budget … Signals …") as the pinned kitchen note. The first save turned it into a real pinned note.
+- When an untouched web inquiry was priced or locked, the Board copied that same internal summary into `orders.internal_summary`. Square uses that field for the invoice description and the line-item note, so budget and internal "signals" could reach the customer's invoice.
+- Saving the sheet overwrote `internal_summary` with a bare item label, which wiped the wizard summary on inquiries and any hand-written order summary.
+- Pricing an inquiry turned it into an order with a new ticket id, so the sheet silently closed.
+- Un-priced inquiry cards showed the top of the website estimate (for example "$300") as if it were a quote.
+- Customer drafts used raw ISO dates ("for 2026-12-23").
+
+### Options Considered
+
+- Restyle the existing edit form only, with bigger text areas.
+- Add a read-only Overview tab as the default and keep editing in its own tab. Also fix the data bugs found in the review.
+- Change the public submit path to store time, venue and allergy in their own columns.
+
+### Decision
+
+- The sheet always opens on a read-only **Overview** tab. Tabs are now Overview, Price, Reply and Edit. The tab bar stays pinned while scrolling.
+- Overview has:
+  - A stage-aware **Next step** card: reply, set price, wait for the deposit, lock baking, mark picked up or delivered, record the balance, rental return, thank-you text, clear.
+  - An allergy callout.
+  - The event, including the customer's preferred time or address with a one-tap confirm.
+  - Each item with size, tiers, shape, icing, flavor, design, colors, topper and inspiration.
+  - The customer's own notes, colors and inspiration links.
+  - Budget, estimate and payments.
+  - Tappable contact details, Instagram, how they found us, submitted time and reference.
+  - Kitchen notes.
+- The Overview is a superset of the Netlify notification email.
+- `src/lib/inquiries/wizard-readback.ts` reads the wizard's structured note lines back out (a round-trip test ties it to `wizard-v4-helpers.ts`). A customer-given time or address no longer raises a "needed" flag. Lock Baking still requires it to be confirmed onto the order.
+- `saveStudioTicketEditsAction` takes per-item edits (`items[]`) and updates each item row on its own, plus `summaryLabel` for tickets with no items. The wizard's inquiry summary is left intact. The order's `internal_summary` is refreshed from the items only when it was auto-generated, so a hand-written summary is kept.
+- The wizard's internal summary is never a kitchen note. `customerSafeSummary()` keeps it off Square: the bridge, the copy-for-Square text, the invoice description and the line-item note.
+- The sheet follows an inquiry to its new order ticket instead of closing.
+- Un-priced cards show the estimate range labeled "Estimate".
+- An allergy badge shows on cards.
+- Board drafts say "Wednesday, December 23".
+- The public submit path was not changed.
+
+### Consequences
+
+- The Board query selects a few more inquiry and item columns.
+- Inspiration links load in a separate `inquiry_assets` query. If that query fails, only the links are hidden.
+- Existing orders that already carry the wizard text in `internal_summary` stop sending it to Square on the next push. Their stored value only changes on the next sheet save.
+- Pinned notes created earlier from the wizard summary stay as they are.
+- Storing time, venue and allergy in their own columns at submit time remains a possible follow-up.
+
 ## 2026-12-04 - Slim Footer On The v4 Inquiry Wizard And Clearer Color Wording
 
 ### Status

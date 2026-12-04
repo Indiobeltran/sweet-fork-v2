@@ -119,6 +119,10 @@ const {
   validateWizardV4Step,
   // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 } = await import("./wizard-v4-helpers.ts");
+const {
+  parseCustomerAdditionalNotes,
+  // @ts-expect-error Node's strip-types test runner needs the .ts extension.
+} = await import("../../lib/inquiries/wizard-readback.ts");
 
 const referenceDate = new Date("2026-08-01T18:00:00.000Z");
 
@@ -254,6 +258,26 @@ function runAnalyticsFlagProbe(flagValue: string | undefined) {
     v3FormVersionKept: string | null;
   };
 }
+
+describe("Studio readback of v4 additional notes", () => {
+  it("reads every structured line the wizard writes back out for Studio", () => {
+    const composed = composeAdditionalNotes(
+      {
+        allergyNotes: "Tree nut allergy",
+        timeWindow: "afternoon",
+        venueAddress: "Eldredge Manor, Centerville",
+      },
+      "delivery",
+      "Instead of kits, could I just get the icing?",
+    );
+    const parsed = parseCustomerAdditionalNotes(composed.value);
+
+    assert.equal(parsed.preferredTime, "Afternoon (3 to 6 p.m.)");
+    assert.equal(parsed.venueAddress, "Eldredge Manor, Centerville");
+    assert.equal(parsed.allergyNotes, "Tree nut allergy");
+    assert.equal(parsed.freeText, "Instead of kits, could I just get the icing?");
+  });
+});
 
 describe("Phase 1B composeAdditionalNotes and parseAdditionalNotesToLogistics", () => {
   it("returns undefined when logistics and free text are both empty", () => {

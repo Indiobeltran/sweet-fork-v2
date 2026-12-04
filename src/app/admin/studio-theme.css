@@ -452,6 +452,24 @@
   resize: vertical;
 }
 
+/* Date fields: iOS Safari sizes them from their own content (overflowing the
+   sheet) and centers the value. Keep them inside their row, left-aligned. */
+:where(.studio-root) input[type="date"].field-input {
+  display: block;
+  text-align: left;
+}
+
+:where(.studio-root) input[type="date"].field-input::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+@supports (-webkit-touch-callout: none) {
+  :where(.studio-root) input[type="date"].field-input {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}
+
 @media (pointer: coarse) {
   :where(.studio-root) :where(input, select, textarea) {
     font-size: 1rem;

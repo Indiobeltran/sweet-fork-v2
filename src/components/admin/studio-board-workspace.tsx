@@ -4,12 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useTransition,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type TextareaHTMLAttributes,
 } from "react";
 import {
   AlertCircle,
@@ -67,7 +70,7 @@ import {
 } from "@/lib/admin/studio-board";
 
 type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
-type InspectorTabKey = "details" | "square" | "reply";
+type InspectorTabKey = "overview" | "square" | "reply" | "edit";
 
 function runViewTransition(update: () => void) {
   if (
@@ -162,7 +165,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey>("all");
   const [activeMobileStage, setActiveMobileStage] = useState<StudioBoardStage>("inquiries");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<InspectorTabKey>("details");
+  const [activeTab, setActiveTab] = useState<InspectorTabKey>("overview");
   const [weekendOpenFallback, setWeekendOpenFallback] = useState(false);
   const [supportsPopover, setSupportsPopover] = useState(true);
   const [toastBanner, setToastBanner] = useState<{
@@ -259,10 +262,26 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     return grouped;
   }, [filteredTickets]);
 
-  const selectedTicket = useMemo(
-    () => tickets.find((t) => t.id === selectedTicketId) ?? null,
-    [selectedTicketId, tickets],
-  );
+  const selectedTicket = useMemo(() => {
+    if (!selectedTicketId) {
+      return null;
+    }
+    const direct = tickets.find((t) => t.id === selectedTicketId);
+    if (direct) {
+      return direct;
+    }
+    // Pricing or locking an inquiry turns it into an order with a new ticket id.
+    // Follow it so the sheet stays open on the same customer instead of vanishing.
+    if (selectedTicketId.startsWith("inq:")) {
+      const inquiryId = selectedTicketId.slice("inq:".length);
+      return (
+        tickets.find(
+          (t) => t.kind === "order" && t.inquiryId === inquiryId && t.orderKind === "main",
+        ) ?? null
+      );
+    }
+    return null;
+  }, [selectedTicketId, tickets]);
 
   function handleSelectMobileStage(stage: StudioBoardStage) {
     setActiveMobileStage(stage);
@@ -311,7 +330,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
     // Warn and require confirmation when completing an order that still has an unpaid balance
     if (targetStage === "picked-up" && ticket.balanceDueAmount > 0.01) {
-      setActiveTab("square");
+      setActiveTab("overview");
       setSelectedTicketId(ticket.id);
       setToastBanner({
         message: `${ticket.clientName} still owes ${formatMoney(ticket.balanceDueAmount)}. Record final payment or confirm completion in the sheet.`,
@@ -448,14 +467,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   }
 
   function openInspector(ticket: StudioBoardTicket, defaultTab?: InspectorTabKey) {
-    const tabToOpen: InspectorTabKey =
-      defaultTab ??
-      (ticket.intakeReview.missingFlags.length > 0 && ticket.stage === "inquiries"
-        ? "reply"
-        : ticket.stage === "quoted"
-          ? "square"
-          : "details");
-    setActiveTab(tabToOpen);
+    // Every ticket opens on Overview (all details plus the next step) unless a
+    // card shortcut asks for a specific tab.
+    setActiveTab(defaultTab ?? "overview");
     setSelectedTicketId(ticket.id);
   }
 
@@ -1101,13 +1115,17 @@ function OrderPassCard({
   const showMissingAlert =
     missingCount > 0 && (ticket.stage === "inquiries" || ticket.stage === "quoted");
 
-  const priceHeadline =
-    ticket.totalAmount > 0
-      ? formatMoney(ticket.totalAmount)
-      : ticket.estimatedRangeLabel ?? "Quote needed";
+  // Before a price is set, an inquiry's total is only the website estimate: say so.
+  const isPriced = !ticket.lockBakingBlockers.includes("Quote needed") && ticket.totalAmount > 0;
+  const priceHeadline = isPriced
+    ? formatMoney(ticket.totalAmount)
+    : ticket.estimatedRangeLabel ?? "Quote needed";
 
-  const paymentSublabel =
-    ticket.paymentStatus === "paid"
+  const paymentSublabel = !isPriced
+    ? ticket.estimatedRangeLabel
+      ? "Estimate"
+      : ticket.relativeDateLabel
+    : ticket.paymentStatus === "paid"
       ? "Paid in full"
       : ticket.paymentStatus === "deposit-paid"
         ? `50% paid · ${formatMoney(ticket.balanceDueAmount)} left`
@@ -1168,7 +1186,6 @@ function OrderPassCard({
               style={{ color: "var(--ink-secondary)" }}
             >
               <span>{ticket.eventType}</span>
-              <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 {ticket.fulfillmentMethod === "delivery" ? (
                   <Truck className="h-3 w-3" strokeWidth={1.75} />
@@ -1239,6 +1256,20 @@ function OrderPassCard({
           >
             <Award className="h-3 w-3" strokeWidth={1.75} />
             <span>VIP · {ticket.vip.badgeLabel}</span>
+          </span>
+        ) : null}
+
+        {ticket.request.allergyNotes && ticket.stage !== "picked-up" ? (
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              background: "var(--brand-rose-soft)",
+              color: "var(--brand-rose-deep)",
+            }}
+            title={ticket.request.allergyNotes}
+          >
+            <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+            <span>Allergy note</span>
           </span>
         ) : null}
 
@@ -1382,7 +1413,7 @@ function OrderPassCard({
                 event.stopPropagation();
                 onOpen(
                   ticket,
-                  ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
+                  ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "edit",
                 );
               }}
               style={{
@@ -1467,6 +1498,282 @@ function OrderPassCard({
   );
 }
 
+type ItemDraft = {
+  designNotes: string;
+  flavorNotes: string;
+  id: string;
+  label: string;
+};
+
+/** Textarea that grows with its content so long customer notes are never clipped. */
+function AutoGrowTextarea({
+  className,
+  minRows = 2,
+  onKeyDown,
+  singleLine = false,
+  style,
+  value,
+  ...rest
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "rows" | "value"> & {
+  minRows?: number;
+  singleLine?: boolean;
+  value: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      return;
+    }
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value]);
+
+  return (
+    <textarea
+      {...rest}
+      className={className}
+      onKeyDown={(event) => {
+        if (singleLine && event.key === "Enter") {
+          event.preventDefault();
+        }
+        onKeyDown?.(event);
+      }}
+      ref={ref}
+      rows={minRows}
+      style={{ ...style, overflow: "hidden", resize: "none" }}
+      value={value}
+    />
+  );
+}
+
+function formatLongEventDate(dateKey: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    return dateKey || "Date not set";
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+    weekday: "long",
+    year: "numeric",
+  }).format(new Date(`${dateKey}T12:00:00.000Z`));
+}
+
+function formatSubmittedAt(iso: string | null): string | null {
+  if (!iso) {
+    return null;
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    month: "short",
+    timeZone: "America/Denver",
+    year: "numeric",
+  }).format(date);
+}
+
+function formatPhoneDisplay(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  const local = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (local.length === 10) {
+    return `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}`;
+  }
+  return phone;
+}
+
+function friendlyRelativeLabel(label: string): string {
+  const ahead = /^In (\d+)d$/.exec(label);
+  if (ahead) {
+    return `in ${ahead[1]} days`;
+  }
+  const past = /^(\d+)d past date$/.exec(label);
+  if (past) {
+    return `${past[1]} days ago`;
+  }
+  return label.toLowerCase();
+}
+
+function describePreferredContact(preference: StudioBoardTicket["preferredContact"]): string {
+  switch (preference) {
+    case "text":
+      return "Text message";
+    case "phone":
+      return "Phone call";
+    case "email":
+      return "Email";
+    default:
+      return preference;
+  }
+}
+
+function normalizeInstagramHandle(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const handle = raw
+    .trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .replace(/^@/, "")
+    .replace(/[/?#].*$/, "");
+  return /^[A-Za-z0-9._]{1,30}$/.test(handle) ? handle : null;
+}
+
+/** "round" → "Round", "semi-naked" → "Semi naked" for stored option codes. */
+function formatOptionLabel(value: string | null): string | null {
+  const clean = value?.trim().replace(/[-_]+/g, " ");
+  return clean ? `${clean.charAt(0).toUpperCase()}${clean.slice(1)}` : null;
+}
+
+function shortLinkLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname;
+    const label = `${parsed.hostname.replace(/^www\./, "")}${path}`;
+    return label.length > 44 ? `${label.slice(0, 43)}…` : label;
+  } catch {
+    return url;
+  }
+}
+
+function SheetSection({
+  action,
+  children,
+  title,
+}: {
+  action?: ReactNode;
+  children: ReactNode;
+  title: string;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h3
+          className="text-xs font-semibold uppercase tracking-[0.08em]"
+          style={{ color: "var(--ink-secondary)" }}
+        >
+          {title}
+        </h3>
+        {action}
+      </div>
+      <div
+        className="divide-y divide-[color:var(--hairline)] rounded-2xl px-4"
+        style={{ background: "var(--bg-inset)", border: "1px solid var(--hairline)" }}
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function DetailRow({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <div className="grid grid-cols-[5.75rem_minmax(0,1fr)] gap-3 py-3">
+      <dt className="pt-px text-[13px] font-medium" style={{ color: "var(--ink-secondary)" }}>
+        {label}
+      </dt>
+      <dd
+        className="m-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed"
+        style={{ color: "var(--ink-primary)" }}
+      >
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+function ItemNote({ label, value }: { label: string; value: string | null }) {
+  if (!value?.trim()) {
+    return null;
+  }
+  return (
+    <div>
+      <div className="text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
+        {label}
+      </div>
+      <p
+        className="mt-0.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed"
+        style={{ color: "var(--ink-primary)" }}
+      >
+        {value.trim()}
+      </p>
+    </div>
+  );
+}
+
+function NextStepCard({
+  actionLabel,
+  children,
+  detail,
+  disabled,
+  href,
+  onAction,
+  title,
+  tone,
+}: {
+  actionLabel?: string;
+  children?: ReactNode;
+  detail?: string;
+  disabled?: boolean;
+  href?: string;
+  onAction?: () => void;
+  title: string;
+  tone: "action" | "waiting" | "done";
+}) {
+  return (
+    <section
+      aria-label="Next step"
+      className="space-y-3 rounded-2xl p-4"
+      style={{
+        background:
+          tone === "action"
+            ? "var(--brand-gold-soft)"
+            : tone === "done"
+              ? "var(--brand-sage-soft)"
+              : "var(--bg-inset)",
+        border: "1px solid var(--hairline)",
+      }}
+    >
+      <div>
+        <div
+          className="text-xs font-semibold uppercase tracking-[0.08em]"
+          style={{ color: tone === "done" ? "var(--brand-sage)" : "var(--brand-gold-deep)" }}
+        >
+          Next step
+        </div>
+        <p className="studio-h3 mt-1">{title}</p>
+        {detail ? (
+          <p className="mt-0.5 text-sm leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+            {detail}
+          </p>
+        ) : null}
+      </div>
+      {children}
+      {actionLabel && href ? (
+        <a className="btn-island" href={href} rel="noreferrer" target="_blank">
+          <span className="btn-island-circle">
+            <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} />
+          </span>
+          <span>{actionLabel}</span>
+        </a>
+      ) : actionLabel && onAction ? (
+        <button className="btn-island" disabled={disabled} onClick={onAction} type="button">
+          <span className="btn-island-circle">
+            <ArrowRight className="h-4 w-4" strokeWidth={2} />
+          </span>
+          <span>{actionLabel}</span>
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 function TicketInspectorDialog({
   activeTab,
   allOrderTickets,
@@ -1494,7 +1801,7 @@ function TicketInspectorDialog({
   const dragStartYRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
-  // Editable Details & Kitchen fields
+  // Editable fields (Edit tab). Customer-given time and venue prefill empty fields.
   const [clientName, setClientName] = useState(ticket?.clientName ?? "");
   const [clientPhone, setClientPhone] = useState(ticket?.clientPhone ?? "");
   const [clientEmail, setClientEmail] = useState(ticket?.clientEmail ?? "");
@@ -1506,14 +1813,26 @@ function TicketInspectorDialog({
   const [fulfillmentMethod, setFulfillmentMethod] = useState<"pickup" | "delivery">(
     ticket?.fulfillmentMethod ?? "pickup",
   );
-  const [timeWindow, setTimeWindow] = useState(ticket?.timeWindow ?? "");
-  const [venueName, setVenueName] = useState(ticket?.venueName ?? "");
-  const [venueAddress, setVenueAddress] = useState(ticket?.venueAddress ?? "");
-  const [itemLabel, setItemLabel] = useState(
-    ticket?.items[0]?.label ?? ticket?.itemConciseSummary ?? "",
+  const [timeWindow, setTimeWindow] = useState(
+    ticket?.timeWindow || ticket?.request.requestedTimeWindow || "",
   );
-  const [flavorSummary, setFlavorSummary] = useState(ticket?.flavorSummary ?? "");
-  const [designNotes, setDesignNotes] = useState(ticket?.designNotes ?? "");
+  const [venueName, setVenueName] = useState(ticket?.venueName ?? "");
+  const [venueAddress, setVenueAddress] = useState(
+    ticket?.venueAddress ||
+      (ticket && ticket.fulfillmentMethod === "delivery" && !ticket.venueName
+        ? ticket.request.requestedVenue
+        : "") ||
+      "",
+  );
+  const [itemDrafts, setItemDrafts] = useState<ItemDraft[]>(() =>
+    (ticket?.items ?? []).map((item) => ({
+      designNotes: item.designNotes ?? "",
+      flavorNotes: item.flavorNotes ?? "",
+      id: item.id,
+      label: item.label,
+    })),
+  );
+  const [summaryLabel, setSummaryLabel] = useState(ticket?.itemConciseSummary ?? "");
   const [kitchenNotes, setKitchenNotes] = useState(ticket?.kitchenNotes ?? "");
   const [rentalItem, setRentalItem] = useState(ticket?.rentalItem ?? "");
   const [rentalDepositInput, setRentalDepositInput] = useState(
@@ -1592,12 +1911,38 @@ function TicketInspectorDialog({
     : roundMoney(parsedTotal * 0.5);
   const computedBalance = Math.max(roundMoney(parsedTotal - parsedDeposit), 0);
 
+  const request = ticket.request;
+  const firstName = ticket.clientName.trim().split(/\s+/)[0] || "the client";
+  const isDelivery = ticket.fulfillmentMethod === "delivery";
+  const fulfillmentWord = isDelivery ? "Delivery" : "Pickup";
+  const hasQuote = !ticket.lockBakingBlockers.includes("Quote needed");
+  const depositCovered =
+    ticket.paymentStatus === "deposit-paid" || ticket.paymentStatus === "paid";
+  const needsTimeConfirmed = !ticket.timeWindow.trim() && Boolean(request.requestedTimeWindow);
+  const venueFromWebsiteOnly =
+    isDelivery && !ticket.venueAddress.trim() && !ticket.venueName.trim() && Boolean(request.requestedVenue);
+  const displayVenueAddress = ticket.venueAddress || (venueFromWebsiteOnly ? request.requestedVenue : "");
+  const instagramHandle = normalizeInstagramHandle(request.instagramHandle);
+  const submittedLabel = formatSubmittedAt(request.submittedAt);
+  const missingSummary = ticket.intakeReview.missingFlags
+    .map((flag) => flag.replace(/ needed$/i, "").toLowerCase())
+    .join(", ");
+  const otherBakingBlockers = ticket.lockBakingBlockers.filter(
+    (blocker) => blocker !== "Quote needed",
+  );
+
   function handleTotalChange(nextValue: string) {
     setTotalInput(nextValue);
     if (!depositManuallyEdited) {
       const numeric = Number(nextValue.replace(/[$,\s]/g, "")) || 0;
       setDepositInput(numeric > 0 ? String(roundMoney(numeric * 0.5)) : "");
     }
+  }
+
+  function updateItemDraft(itemId: string, patch: Partial<ItemDraft>) {
+    setItemDrafts((current) =>
+      current.map((draft) => (draft.id === itemId ? { ...draft, ...patch } : draft)),
+    );
   }
 
   // Safari backdrop click light-dismiss fallback (when clicking ::backdrop directly on <dialog>)
@@ -1643,22 +1988,20 @@ function TicketInspectorDialog({
         clientName,
         clientPhone,
         contactUpdateScope: ticket.kind === "order" ? contactUpdateScope : "customer_everywhere",
-        designNotes,
         eventDate,
         eventType,
-        flavorSummary,
         fulfillmentMethod,
         inquiryId: ticket.inquiryId,
-        itemLabel,
+        items: itemDrafts,
         kind: ticket.kind,
         kitchenNotes,
         orderId: ticket.orderId,
         pinnedNoteId: ticket.pinnedNoteId,
-        primaryItemId: ticket.primaryItemId,
         rentalDepositAmount: Number(rentalDepositInput) || 0,
         rentalItem,
         rentalReturnBy,
         rentalReturned,
+        summaryLabel: ticket.items.length === 0 ? summaryLabel : undefined,
         timeWindow,
         venueAddress,
         venueName,
@@ -1707,7 +2050,7 @@ function TicketInspectorDialog({
       eventDate,
       eventType,
       fulfillmentMethod,
-      itemSummary: itemLabel || ticket.itemConciseSummary,
+      itemSummary: ticket.itemConciseSummary,
       timeWindow,
       totalAmount: parsedTotal || ticket.totalAmount,
     });
@@ -1729,9 +2072,7 @@ function TicketInspectorDialog({
         `Cannot lock Baking yet: ${ticket.lockBakingBlockers.join(", ")}.`,
         "warning",
       );
-      onChangeTab(
-        ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "details",
-      );
+      onChangeTab(ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "edit");
       return;
     }
     if (
@@ -1851,6 +2192,167 @@ function TicketInspectorDialog({
   const liveSmsHref = buildSmsActionHref(clientPhone, replyDraft);
   const liveMailtoHref = buildMailtoActionHref(clientEmail, emailSubject, replyDraft);
   const liveReviewSmsHref = buildSmsActionHref(clientPhone, reviewDraft);
+  const contactPhoneHref = ticket.clientPhone.replace(/[^\d+]/g, "");
+  const contactSmsHref = buildSmsActionHref(ticket.clientPhone, "");
+
+  // One clear "what now" per stage, so every phase starts from the same place.
+  function renderNextStep() {
+    if (!ticket) {
+      return null;
+    }
+
+    if (ticket.stage === "inquiries") {
+      if (ticket.intakeReview.missingFlags.length > 0) {
+        return (
+          <NextStepCard
+            actionLabel="Write reply"
+            detail={`Still need: ${missingSummary}.`}
+            onAction={() => onChangeTab("reply")}
+            title={`Reply to ${firstName}`}
+            tone="action"
+          />
+        );
+      }
+      return (
+        <NextStepCard
+          actionLabel="Set price"
+          detail={
+            ticket.estimatedRangeLabel
+              ? `Everything needed for a quote is here. Website estimate: ${ticket.estimatedRangeLabel}.`
+              : "Everything needed for a quote is here."
+          }
+          onAction={() => onChangeTab("square")}
+          title="Ready to price"
+          tone="action"
+        />
+      );
+    }
+
+    if (ticket.stage === "quoted") {
+      if (!hasQuote) {
+        return (
+          <NextStepCard
+            actionLabel="Set price"
+            detail={
+              ticket.estimatedRangeLabel
+                ? `Website estimate: ${ticket.estimatedRangeLabel}.`
+                : "Add a total so the deposit invoice can go out."
+            }
+            onAction={() => onChangeTab("square")}
+            title="Set the price"
+            tone="action"
+          />
+        );
+      }
+      if (depositCovered) {
+        return otherBakingBlockers.length > 0 ? (
+          <NextStepCard
+            actionLabel={otherBakingBlockers[0]}
+            detail={`Before baking: ${otherBakingBlockers.join(" · ").toLowerCase()}.`}
+            onAction={() => onChangeTab("edit")}
+            title="Deposit paid"
+            tone="action"
+          />
+        ) : (
+          <NextStepCard
+            actionLabel="Lock Baking"
+            detail={`${formatMoney(ticket.totalPaidAmount)} paid of ${formatMoney(ticket.totalAmount)}.`}
+            disabled={isPending}
+            onAction={() => handleStageJump("baking")}
+            title="Deposit paid, ready to bake"
+            tone="action"
+          />
+        );
+      }
+      return (
+        <NextStepCard
+          actionLabel={ticket.squareInvoiceUrl ? "Open in Square" : "Price & Square"}
+          detail={`${formatMoney(ticket.depositDueAmount)} deposit on a ${formatMoney(ticket.totalAmount)} order${
+            ticket.squareInvoiceNumber ? ` · Square #${ticket.squareInvoiceNumber}` : ""
+          }${otherBakingBlockers.length > 0 ? `. Before baking: ${otherBakingBlockers.join(" · ").toLowerCase()}.` : "."}`}
+          href={ticket.squareInvoiceUrl ?? undefined}
+          onAction={ticket.squareInvoiceUrl ? undefined : () => onChangeTab("square")}
+          title="Waiting on the deposit"
+          tone="waiting"
+        />
+      );
+    }
+
+    if (ticket.stage === "baking") {
+      return (
+        <NextStepCard
+          actionLabel={isDelivery ? "Mark Delivered" : "Mark Picked Up"}
+          detail={
+            ticket.balanceDueAmount > 0.01
+              ? `Collect the ${formatMoney(ticket.balanceDueAmount)} balance.`
+              : "Paid in full."
+          }
+          disabled={isPending}
+          onAction={() => handleStageJump("picked-up")}
+          title={`${fulfillmentWord} ${friendlyRelativeLabel(ticket.relativeDateLabel)}${
+            ticket.timeWindow ? ` · ${ticket.timeWindow}` : ""
+          }`}
+          tone="action"
+        />
+      );
+    }
+
+    if (ticket.balanceDueAmount > 0.01 && ticket.orderId) {
+      return (
+        <NextStepCard
+          detail={`${formatMoney(ticket.balanceDueAmount)} isn't recorded as paid yet.`}
+          title="Balance still open"
+          tone="action"
+        >
+          <Link className="btn-island" href={`/admin/orders/${ticket.orderId}#payments`}>
+            <span className="btn-island-circle">
+              <ArrowRight className="h-4 w-4" strokeWidth={2} />
+            </span>
+            <span>Record payment</span>
+          </Link>
+        </NextStepCard>
+      );
+    }
+    if (ticket.rentalItem && !ticket.rentalReturned) {
+      return (
+        <NextStepCard
+          actionLabel="Update rental"
+          detail={`${ticket.rentalItem}${ticket.rentalReturnBy ? ` · due back ${ticket.rentalReturnBy}` : ""}.`}
+          onAction={() => onChangeTab("edit")}
+          title={ticket.isRentalOverdue ? "Rental is overdue" : "Rental still out"}
+          tone={ticket.isRentalOverdue ? "action" : "waiting"}
+        />
+      );
+    }
+    if (!ticket.hasLeftReview) {
+      return (
+        <NextStepCard
+          actionLabel="Thank-you text"
+          detail="Ask for a Google review while it's fresh."
+          onAction={() => onChangeTab("reply")}
+          title={`Thank ${firstName}`}
+          tone="action"
+        />
+      );
+    }
+    return (
+      <NextStepCard
+        actionLabel={ticket.orderId ? "Clear from Board" : undefined}
+        detail="Reviewed and paid. History stays in the Client Book."
+        disabled={isPending}
+        onAction={ticket.orderId ? handleClearPickedUp : undefined}
+        title="All wrapped up"
+        tone="done"
+      />
+    );
+  }
+
+  const inspectorTabs: ReadonlyArray<{ badge?: number; key: InspectorTabKey; label: string }> = [
+    { key: "overview", label: "Overview" },
+    { key: "square", label: "Price" },
+    { badge: ticket.intakeReview.missingFlags.length, key: "reply", label: "Reply" },
+    { key: "edit", label: "Edit" },
+  ];
 
   return (
     <dialog
@@ -1885,11 +2387,8 @@ function TicketInspectorDialog({
           />
         </div>
 
-        {/* Sticky Sheet Header */}
-        <header
-          className="px-5 pb-3.5 pt-1"
-          style={{ borderBottom: "1px solid var(--hairline)" }}
-        >
+        {/* Sheet Header */}
+        <header className="px-5 pb-3 pt-1">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <div
@@ -1915,15 +2414,15 @@ function TicketInspectorDialog({
 
               <div className="min-w-0">
                 <h2 className="studio-h2 truncate" id="studio-ticket-sheet-title">
-                  {clientName || ticket.clientName}
+                  {ticket.clientName}
                 </h2>
                 <div
-                  className="mt-0.5 flex flex-wrap items-center gap-2 text-xs"
+                  className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
                   style={{ color: "var(--ink-secondary)" }}
                 >
-                  <span className="mono-num">{ticket.referenceCode}</span>
+                  <span>{ticket.eventType}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{ticket.itemConciseSummary}</span>
+                  <span className="mono-num">{ticket.referenceCode}</span>
                 </div>
               </div>
             </div>
@@ -1939,13 +2438,11 @@ function TicketInspectorDialog({
           </div>
 
           {/* 1-Tap Stage Stepper Row */}
-          <div className="mt-3 grid grid-cols-4 gap-1.5">
+          <div aria-label="Move to stage" className="mt-3 grid grid-cols-4 gap-1.5" role="group">
             {STUDIO_BOARD_STAGES.map((st) => {
               const current = ticket.stage === st.key;
               const stageButtonLabel =
-                st.key === "picked-up" && ticket.fulfillmentMethod === "delivery"
-                  ? "Delivered"
-                  : st.shortLabel;
+                st.key === "picked-up" && isDelivery ? "Delivered" : st.shortLabel;
               return (
                 <button
                   aria-pressed={current}
@@ -1967,6 +2464,7 @@ function TicketInspectorDialog({
           {confirmingCompleteBalance ? (
             <div
               className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3"
+              role="alert"
               style={{
                 background: "var(--brand-gold-soft)",
                 border: "1px solid var(--hairline)",
@@ -1978,7 +2476,7 @@ function TicketInspectorDialog({
                 </p>
                 <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
                   Record the final payment first, or confirm marking this order{" "}
-                  {ticket.fulfillmentMethod === "delivery" ? "Delivered" : "Picked Up"} anyway.
+                  {isDelivery ? "Delivered" : "Picked Up"} anyway.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2016,41 +2514,43 @@ function TicketInspectorDialog({
           {(ticket.stage === "inquiries" || ticket.stage === "quoted") &&
           ticket.lockBakingBlockers.length > 0 ? (
             <p
-              className="mt-2 flex items-center gap-1.5 text-xs font-medium"
+              className="mt-2 flex items-start gap-1.5 text-xs font-medium"
               style={{ color: "var(--brand-rose-deep)" }}
             >
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span>
                 Needed before Lock Baking: {ticket.lockBakingBlockers.join(" · ")}
               </span>
             </p>
           ) : null}
+        </header>
 
-          {/* 3 Segmented Inspector Tabs */}
+        {/* Sticky tabs: always reachable while scrolling long details */}
+        <div
+          className="sticky top-0 z-10 px-5 py-2.5"
+          style={{
+            background: "var(--bg-card)",
+            borderBottom: "1px solid var(--hairline)",
+            borderTop: "1px solid var(--hairline)",
+          }}
+        >
           <div
-            className="mt-3 grid grid-cols-3 gap-1 rounded-full p-1"
+            aria-label="Ticket sections"
+            className="grid grid-cols-4 gap-1 rounded-full p-1"
             role="tablist"
             style={{
               background: "var(--bg-well)",
               border: "1px solid var(--hairline)",
             }}
           >
-            {(
-              [
-                { key: "details", label: "Details & Kitchen" },
-                { key: "square", label: "Square & Price" },
-                {
-                  badge: ticket.intakeReview.missingFlags.length,
-                  key: "reply",
-                  label: "Client & Reply",
-                },
-              ] as const
-            ).map((tab) => {
+            {inspectorTabs.map((tab) => {
               const selected = activeTab === tab.key;
               return (
                 <button
+                  aria-controls="studio-ticket-tabpanel"
                   aria-selected={selected}
-                  className="flex items-center justify-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-semibold transition-all"
+                  className="flex min-w-0 items-center justify-center gap-1 rounded-full px-1.5 py-2 text-xs font-semibold transition-all"
+                  id={`studio-ticket-tab-${tab.key}`}
                   key={tab.key}
                   onClick={() => onChangeTab(tab.key)}
                   role="tab"
@@ -2062,9 +2562,10 @@ function TicketInspectorDialog({
                   type="button"
                 >
                   <span className="truncate">{tab.label}</span>
-                  {"badge" in tab && tab.badge > 0 ? (
+                  {tab.badge && tab.badge > 0 ? (
                     <span
-                      className="mono-num rounded-full px-1.5 py-0.2 text-[10px]"
+                      aria-label={`${tab.badge} to confirm`}
+                      className="mono-num rounded-full px-1.5 text-[10px]"
                       style={{
                         background: "var(--brand-rose-soft)",
                         color: "var(--brand-rose-deep)",
@@ -2077,14 +2578,385 @@ function TicketInspectorDialog({
               );
             })}
           </div>
-        </header>
+        </div>
 
         {/* Sheet Body */}
-        <div className="space-y-4 p-5">
-          {activeTab === "details" ? (
+        <div
+          aria-labelledby={`studio-ticket-tab-${activeTab}`}
+          className="space-y-4 p-5"
+          id="studio-ticket-tabpanel"
+          role="tabpanel"
+        >
+          {activeTab === "overview" ? (
+            <div className="space-y-5">
+              {renderNextStep()}
+
+              {request.allergyNotes ? (
+                <div
+                  className="flex items-start gap-2.5 rounded-2xl p-4"
+                  role="note"
+                  style={{
+                    background: "var(--brand-rose-soft)",
+                    border: "1px solid var(--hairline)",
+                  }}
+                >
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    strokeWidth={1.75}
+                    style={{ color: "var(--brand-rose-deep)" }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold" style={{ color: "var(--brand-rose-deep)" }}>
+                      Allergy or dietary note
+                    </div>
+                    <p
+                      className="mt-0.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed"
+                      style={{ color: "var(--ink-primary)" }}
+                    >
+                      {request.allergyNotes}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              <SheetSection title="Event">
+                <dl className="m-0 divide-y divide-[color:var(--hairline)]">
+                  <DetailRow label="Date">
+                    {formatLongEventDate(ticket.eventDate)}
+                    <span style={{ color: "var(--ink-secondary)" }}>
+                      {" "}
+                      · {friendlyRelativeLabel(ticket.relativeDateLabel)}
+                    </span>
+                  </DetailRow>
+                  <DetailRow label="Occasion">{ticket.eventType || "Not given"}</DetailRow>
+                  {request.guestCount ? (
+                    <DetailRow label="Guests">{request.guestCount.toLocaleString("en-US")}</DetailRow>
+                  ) : null}
+                  <DetailRow label={fulfillmentWord}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {isDelivery ? (
+                        <Truck className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                      ) : (
+                        <MapPin className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                      )}
+                      {isDelivery ? "Delivery" : "Centerville pickup"}
+                    </span>
+                    {"\n"}
+                    {ticket.timeWindow ? (
+                      ticket.timeWindow
+                    ) : request.requestedTimeWindow ? (
+                      <span>
+                        Prefers {request.requestedTimeWindow}
+                        <span className="block text-[13px]" style={{ color: "var(--brand-rose-deep)" }}>
+                          Not confirmed yet
+                        </span>
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--brand-rose-deep)" }}>Time not set yet</span>
+                    )}
+                    {needsTimeConfirmed ? (
+                      <span className="mt-2 block">
+                        <button
+                          className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                          disabled={isPending}
+                          onClick={handleSaveDetails}
+                          type="button"
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          <span>{isPending ? "Saving…" : "Confirm this time"}</span>
+                        </button>
+                      </span>
+                    ) : null}
+                  </DetailRow>
+                  {isDelivery ? (
+                    <DetailRow label="Address">
+                      {ticket.venueName ? `${ticket.venueName}\n` : ""}
+                      {displayVenueAddress ? (
+                        <a
+                          className="underline decoration-[color:var(--hairline-strong)] underline-offset-2"
+                          href={`https://maps.apple.com/?q=${encodeURIComponent(displayVenueAddress)}`}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          {displayVenueAddress}
+                        </a>
+                      ) : !ticket.venueName ? (
+                        <span style={{ color: "var(--brand-rose-deep)" }}>No address yet</span>
+                      ) : null}
+                      {request.deliveryZip ? `\nZIP ${request.deliveryZip}` : ""}
+                      {venueFromWebsiteOnly ? (
+                        <span className="mt-1 block">
+                          <span className="block text-[13px]" style={{ color: "var(--brand-rose-deep)" }}>
+                            From the website, not confirmed yet
+                          </span>
+                          <span className="mt-2 block">
+                            <button
+                              className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                              disabled={isPending}
+                              onClick={handleSaveDetails}
+                              type="button"
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              <span>{isPending ? "Saving…" : "Confirm this address"}</span>
+                            </button>
+                          </span>
+                        </span>
+                      ) : null}
+                    </DetailRow>
+                  ) : null}
+                </dl>
+              </SheetSection>
+
+              <SheetSection title={ticket.items.length > 1 ? `What they ordered (${ticket.items.length})` : "What they ordered"}>
+                {ticket.items.length === 0 ? (
+                  <p className="py-3.5 text-[15px] leading-relaxed">{ticket.itemConciseSummary}</p>
+                ) : (
+                  ticket.items.map((item) => {
+                    const specs = [
+                      item.sizeLabel,
+                      item.tiers ? `${item.tiers} tier${item.tiers === 1 ? "" : "s"}` : null,
+                      formatOptionLabel(item.shape),
+                      formatOptionLabel(item.icingStyle),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <div className="space-y-2.5 py-3.5" key={item.id}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="text-[15px] font-semibold leading-snug">{item.label}</div>
+                          <span
+                            className="mono-num shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                            style={{
+                              background: "var(--brand-gold-soft)",
+                              color: "var(--brand-gold-deep)",
+                            }}
+                          >
+                            {item.quantityLabel}
+                          </span>
+                        </div>
+                        {specs ? (
+                          <p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
+                            {specs}
+                          </p>
+                        ) : null}
+                        <ItemNote label="Flavor" value={item.flavorNotes} />
+                        <ItemNote label="Design" value={item.designNotes} />
+                        <ItemNote label="Colors" value={item.colorPalette} />
+                        <ItemNote label="Topper or message" value={item.topperText} />
+                        <ItemNote label="Inspiration" value={item.inspirationNotes} />
+                        {!item.flavorNotes?.trim() && !item.designNotes?.trim() ? (
+                          <p className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
+                            No flavor or design notes for this item.
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </SheetSection>
+
+              {request.customerNotes ||
+              request.colorPalette ||
+              request.inspirationText ||
+              request.inspirationLinks.length > 0 ? (
+                <SheetSection title={`${firstName}'s notes`}>
+                  <dl className="m-0 divide-y divide-[color:var(--hairline)]">
+                    {request.customerNotes ? (
+                      <DetailRow label="In their words">{request.customerNotes}</DetailRow>
+                    ) : null}
+                    {request.colorPalette ? (
+                      <DetailRow label="Colors">{request.colorPalette}</DetailRow>
+                    ) : null}
+                    {request.inspirationText ? (
+                      <DetailRow label="Inspiration">{request.inspirationText}</DetailRow>
+                    ) : null}
+                    {request.inspirationLinks.length > 0 ? (
+                      <DetailRow label="Links">
+                        <span className="flex flex-col gap-1.5">
+                          {request.inspirationLinks.map((link) => (
+                            <a
+                              className="inline-flex items-center gap-1 underline decoration-[color:var(--hairline-strong)] underline-offset-2"
+                              href={link}
+                              key={link}
+                              rel="noreferrer noopener"
+                              style={{ color: "var(--brand-gold-deep)" }}
+                              target="_blank"
+                            >
+                              <span className="break-all">{shortLinkLabel(link)}</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                            </a>
+                          ))}
+                        </span>
+                      </DetailRow>
+                    ) : null}
+                  </dl>
+                </SheetSection>
+              ) : null}
+
+              <SheetSection title="Budget & payment">
+                <dl className="m-0 divide-y divide-[color:var(--hairline)]">
+                  <DetailRow label="Budget">{request.budgetLabel ?? "Not given"}</DetailRow>
+                  {ticket.estimatedRangeLabel ? (
+                    <DetailRow label="Estimate">{ticket.estimatedRangeLabel} (website)</DetailRow>
+                  ) : null}
+                  <DetailRow label="Quote">
+                    {hasQuote && ticket.totalAmount > 0 ? (
+                      <span className="mono-num">{formatMoney(ticket.totalAmount)}</span>
+                    ) : (
+                      <span style={{ color: "var(--ink-secondary)" }}>Not priced yet</span>
+                    )}
+                  </DetailRow>
+                  {ticket.kind === "order" && hasQuote ? (
+                    <>
+                      <DetailRow label="Deposit">
+                        <span className="mono-num">{formatMoney(ticket.depositDueAmount)}</span>
+                      </DetailRow>
+                      <DetailRow label="Paid">
+                        <span className="mono-num">{formatMoney(ticket.totalPaidAmount)}</span>
+                        {ticket.squareInvoiceNumber
+                          ? ` · Square #${ticket.squareInvoiceNumber}${ticket.squareStatus ? ` (${ticket.squareStatus.toLowerCase()})` : ""}`
+                          : ""}
+                      </DetailRow>
+                      <DetailRow label="Balance">
+                        <span
+                          className="mono-num font-semibold"
+                          style={{
+                            color:
+                              ticket.balanceDueAmount > 0.01
+                                ? "var(--ink-primary)"
+                                : "var(--brand-sage)",
+                          }}
+                        >
+                          {ticket.balanceDueAmount > 0.01
+                            ? formatMoney(ticket.balanceDueAmount)
+                            : "Paid in full"}
+                        </span>
+                        {ticket.appliedCreditsTotal > 0
+                          ? ` · ${formatMoney(ticket.appliedCreditsTotal)} credit applied`
+                          : ""}
+                      </DetailRow>
+                    </>
+                  ) : null}
+                </dl>
+              </SheetSection>
+
+              <SheetSection title="Contact">
+                <dl className="m-0 divide-y divide-[color:var(--hairline)]">
+                  <DetailRow label="Name">{ticket.clientName}</DetailRow>
+                  <DetailRow label="Phone">
+                    {ticket.clientPhone ? (
+                      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <a className="mono-num underline underline-offset-2" href={`tel:${contactPhoneHref}`}>
+                          {formatPhoneDisplay(ticket.clientPhone)}
+                        </a>
+                        {contactSmsHref ? (
+                          <a
+                            className="inline-flex items-center gap-1 text-[13px] font-semibold"
+                            href={contactSmsHref}
+                            style={{ color: "var(--brand-gold-deep)" }}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            Text
+                          </a>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--ink-secondary)" }}>Not given</span>
+                    )}
+                  </DetailRow>
+                  <DetailRow label="Email">
+                    {ticket.clientEmail ? (
+                      <a className="break-all underline underline-offset-2" href={`mailto:${ticket.clientEmail}`}>
+                        {ticket.clientEmail}
+                      </a>
+                    ) : (
+                      <span style={{ color: "var(--ink-secondary)" }}>Not given</span>
+                    )}
+                  </DetailRow>
+                  <DetailRow label="Prefers">{describePreferredContact(ticket.preferredContact)}</DetailRow>
+                  {instagramHandle ? (
+                    <DetailRow label="Instagram">
+                      <a
+                        className="underline underline-offset-2"
+                        href={`https://www.instagram.com/${instagramHandle}/`}
+                        rel="noreferrer noopener"
+                        target="_blank"
+                      >
+                        @{instagramHandle}
+                      </a>
+                    </DetailRow>
+                  ) : null}
+                  {request.howDidYouHear ? (
+                    <DetailRow label="Found us">{request.howDidYouHear}</DetailRow>
+                  ) : null}
+                  {ticket.vip.isReturningVip ? (
+                    <DetailRow label="History">
+                      Returning client · {ticket.vip.badgeLabel}
+                      {ticket.vip.pastFlavorNotes.length > 0
+                        ? `\nPast favorites: ${ticket.vip.pastFlavorNotes.join(" · ")}`
+                        : ""}
+                      {ticket.vip.customerNotes ? `\nNote: ${ticket.vip.customerNotes}` : ""}
+                    </DetailRow>
+                  ) : null}
+                  {submittedLabel ? (
+                    <DetailRow label="Submitted">{submittedLabel}</DetailRow>
+                  ) : null}
+                  <DetailRow label="Reference">
+                    <span className="mono-num">{ticket.referenceCode}</span>
+                  </DetailRow>
+                </dl>
+              </SheetSection>
+
+              <SheetSection
+                action={
+                  <button
+                    className="text-xs font-semibold underline underline-offset-2"
+                    onClick={() => onChangeTab("edit")}
+                    style={{ color: "var(--brand-gold-deep)" }}
+                    type="button"
+                  >
+                    {ticket.kitchenNotes ? "Edit" : "Add note"}
+                  </button>
+                }
+                title="Kitchen notes"
+              >
+                <p
+                  className="whitespace-pre-wrap break-words py-3.5 text-[15px] leading-relaxed"
+                  style={{ color: ticket.kitchenNotes ? "var(--ink-primary)" : "var(--ink-secondary)" }}
+                >
+                  {ticket.kitchenNotes || "No kitchen notes yet."}
+                </p>
+              </SheetSection>
+
+              {ticket.kind === "order" && ticket.rentalItem ? (
+                <SheetSection title="Rental">
+                  <dl className="m-0 divide-y divide-[color:var(--hairline)]">
+                    <DetailRow label="Item">{ticket.rentalItem}</DetailRow>
+                    <DetailRow label="Status">
+                      {ticket.rentalReturned
+                        ? "Returned"
+                        : ticket.isRentalOverdue
+                          ? `Overdue (due ${ticket.rentalReturnBy})`
+                          : ticket.rentalReturnBy
+                            ? `Out · due back ${ticket.rentalReturnBy}`
+                            : "Out"}
+                    </DetailRow>
+                    {ticket.rentalDepositAmount > 0 ? (
+                      <DetailRow label="Deposit">{formatMoney(ticket.rentalDepositAmount)}</DetailRow>
+                    ) : null}
+                  </dl>
+                </SheetSection>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === "edit" ? (
             <div className="space-y-4">
+              <p className="px-1 text-xs leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+                Changes here update the order. The customer&apos;s original notes stay on Overview.
+              </p>
               <div className="field-group">
-                <div className="grid sm:grid-cols-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2">
                   <div className="field-row">
                     <label className="field-label" htmlFor="studio-edit-date">
                       Event Date
@@ -2115,10 +2987,19 @@ function TicketInspectorDialog({
                   </div>
                 </div>
 
-                <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2"
+                  style={{ borderTop: "1px solid var(--hairline)" }}
+                >
                   <div className="field-row">
-                    <span className="field-label">Fulfillment</span>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <span className="field-label" id="studio-edit-fulfillment-label">
+                      Fulfillment
+                    </span>
+                    <div
+                      aria-labelledby="studio-edit-fulfillment-label"
+                      className="grid grid-cols-2 gap-1.5"
+                      role="group"
+                    >
                       {(["pickup", "delivery"] as const).map((method) => {
                         const active = fulfillmentMethod === method;
                         return (
@@ -2142,9 +3023,12 @@ function TicketInspectorDialog({
                   </div>
                   <div className="field-row">
                     <label className="field-label" htmlFor="studio-edit-window">
-                      {fulfillmentMethod === "delivery" ? "Delivery Time Window" : "Pickup Time Window"}
+                      {fulfillmentMethod === "delivery" ? "Delivery Time" : "Pickup Time"}
                     </label>
                     <input
+                      aria-describedby={
+                        request.requestedTimeWindow ? "studio-edit-window-hint" : undefined
+                      }
                       className="field-input"
                       id="studio-edit-window"
                       onChange={(e) => setTimeWindow(e.target.value)}
@@ -2152,11 +3036,23 @@ function TicketInspectorDialog({
                       type="text"
                       value={timeWindow}
                     />
+                    {request.requestedTimeWindow ? (
+                      <p
+                        className="text-xs"
+                        id="studio-edit-window-hint"
+                        style={{ color: "var(--ink-secondary)" }}
+                      >
+                        Customer picked: {request.requestedTimeWindow}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
                 {fulfillmentMethod === "delivery" ? (
-                  <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                  <div
+                    className="grid grid-cols-1 sm:grid-cols-2"
+                    style={{ borderTop: "1px solid var(--hairline)" }}
+                  >
                     <div className="field-row">
                       <label className="field-label" htmlFor="studio-edit-venue">
                         Venue Name
@@ -2174,12 +3070,12 @@ function TicketInspectorDialog({
                       <label className="field-label" htmlFor="studio-edit-address">
                         Venue / Delivery Address
                       </label>
-                      <input
-                        className="field-input"
+                      <AutoGrowTextarea
+                        className="field-input !min-h-[2.625rem]"
                         id="studio-edit-address"
+                        minRows={1}
                         onChange={(e) => setVenueAddress(e.target.value)}
                         placeholder="Street, City, ZIP"
-                        type="text"
                         value={venueAddress}
                       />
                     </div>
@@ -2187,51 +3083,94 @@ function TicketInspectorDialog({
                 ) : null}
               </div>
 
-              {/* Bakery Specs & Kitchen Notes */}
+              {/* Per-item specs: each item saves to its own row */}
+              {itemDrafts.length === 0 ? (
+                <div className="field-group">
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="studio-edit-summary">
+                      Order Summary
+                    </label>
+                    <AutoGrowTextarea
+                      className="field-input !min-h-[2.625rem]"
+                      id="studio-edit-summary"
+                      minRows={1}
+                      onChange={(e) => setSummaryLabel(e.target.value)}
+                      placeholder="e.g. 8-inch Custom Cake + 2 doz Cupcakes"
+                      value={summaryLabel}
+                    />
+                  </div>
+                </div>
+              ) : (
+                itemDrafts.map((draft, index) => {
+                  const sourceItem = ticket.items.find((item) => item.id === draft.id);
+                  const fieldPrefix = `studio-edit-item-${index}`;
+                  return (
+                    <div className="field-group" key={draft.id}>
+                      <div
+                        className="flex items-center justify-between gap-2 px-[0.9375rem] pt-3 text-xs font-semibold"
+                        style={{ color: "var(--ink-secondary)" }}
+                      >
+                        <span>
+                          {itemDrafts.length > 1
+                            ? `Item ${index + 1} of ${itemDrafts.length}`
+                            : "Item"}
+                        </span>
+                        {sourceItem ? (
+                          <span className="mono-num">{sourceItem.quantityLabel}</span>
+                        ) : null}
+                      </div>
+                      <div className="field-row">
+                        <label className="field-label" htmlFor={`${fieldPrefix}-label`}>
+                          Item Name
+                        </label>
+                        <input
+                          className="field-input"
+                          id={`${fieldPrefix}-label`}
+                          onChange={(e) => updateItemDraft(draft.id, { label: e.target.value })}
+                          type="text"
+                          value={draft.label}
+                        />
+                      </div>
+                      <div className="field-row">
+                        <label className="field-label" htmlFor={`${fieldPrefix}-flavor`}>
+                          Flavors &amp; Filling
+                        </label>
+                        <AutoGrowTextarea
+                          className="field-input !min-h-[2.625rem]"
+                          id={`${fieldPrefix}-flavor`}
+                          minRows={1}
+                          onChange={(e) =>
+                            updateItemDraft(draft.id, { flavorNotes: e.target.value })
+                          }
+                          placeholder="e.g. Almond cake, raspberry compote, vanilla bean buttercream"
+                          value={draft.flavorNotes}
+                        />
+                      </div>
+                      <div className="field-row">
+                        <label className="field-label" htmlFor={`${fieldPrefix}-design`}>
+                          Design &amp; Colors
+                        </label>
+                        <AutoGrowTextarea
+                          className="field-input !min-h-[4.25rem]"
+                          id={`${fieldPrefix}-design`}
+                          onChange={(e) =>
+                            updateItemDraft(draft.id, { designNotes: e.target.value })
+                          }
+                          placeholder="Piping style, florals, topper wording, palette…"
+                          value={draft.designNotes}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
               <div className="field-group">
                 <div className="field-row">
-                  <label className="field-label" htmlFor="studio-edit-item">
-                    Dessert / Item Summary
-                  </label>
-                  <input
-                    className="field-input"
-                    id="studio-edit-item"
-                    onChange={(e) => setItemLabel(e.target.value)}
-                    placeholder="e.g. 8-inch Custom Cake + 2 doz Cupcakes"
-                    type="text"
-                    value={itemLabel}
-                  />
-                </div>
-                <div className="field-row">
-                  <label className="field-label" htmlFor="studio-edit-flavor">
-                    Cake &amp; Filling Flavors
-                  </label>
-                  <input
-                    className="field-input"
-                    id="studio-edit-flavor"
-                    onChange={(e) => setFlavorSummary(e.target.value)}
-                    placeholder="e.g. Almond cake, raspberry compote, vanilla bean buttercream"
-                    type="text"
-                    value={flavorSummary}
-                  />
-                </div>
-                <div className="field-row">
-                  <label className="field-label" htmlFor="studio-edit-design">
-                    Design &amp; Color Palette Notes
-                  </label>
-                  <textarea
-                    className="field-input !min-h-[4.25rem]"
-                    id="studio-edit-design"
-                    onChange={(e) => setDesignNotes(e.target.value)}
-                    placeholder="Piping style, florals, topper wording, palette…"
-                    value={designNotes}
-                  />
-                </div>
-                <div className="field-row">
                   <label className="field-label" htmlFor="studio-edit-kitchen">
-                    Pinned Kitchen &amp; Prep Notes
+                    Kitchen &amp; Prep Notes (private)
                   </label>
-                  <textarea
+                  <AutoGrowTextarea
                     className="field-input !min-h-[4.25rem]"
                     id="studio-edit-kitchen"
                     onChange={(e) => setKitchenNotes(e.target.value)}
@@ -2248,6 +3187,7 @@ function TicketInspectorDialog({
                     Client Full Name
                   </label>
                   <input
+                    autoComplete="off"
                     className="field-input"
                     id="studio-edit-name"
                     onChange={(e) => setClientName(e.target.value)}
@@ -2255,12 +3195,16 @@ function TicketInspectorDialog({
                     value={clientName}
                   />
                 </div>
-                <div className="grid sm:grid-cols-2" style={{ borderTop: "1px solid var(--hairline)" }}>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2"
+                  style={{ borderTop: "1px solid var(--hairline)" }}
+                >
                   <div className="field-row">
                     <label className="field-label" htmlFor="studio-edit-phone">
                       Mobile Phone
                     </label>
                     <input
+                      autoComplete="off"
                       className="field-input mono-num"
                       id="studio-edit-phone"
                       onChange={(e) => setClientPhone(e.target.value)}
@@ -2273,6 +3217,7 @@ function TicketInspectorDialog({
                       Email Address
                     </label>
                     <input
+                      autoComplete="off"
                       className="field-input"
                       id="studio-edit-email"
                       onChange={(e) => setClientEmail(e.target.value)}
@@ -2332,7 +3277,7 @@ function TicketInspectorDialog({
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
                     <span>Rental Stand / Display Return</span>
-                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
                       {rentalItem
                         ? rentalReturned
                           ? "Returned"
@@ -2409,7 +3354,6 @@ function TicketInspectorDialog({
               </div>
             </div>
           ) : null}
-
           {activeTab === "square" ? (
             <div className="space-y-4">
               {ticket.squareSyncNeedsReview ? (
@@ -2476,7 +3420,7 @@ function TicketInspectorDialog({
 
               {/* Quick Price + Live 50% Deposit / Balance Split */}
               <div className="field-group">
-                <div className="grid sm:grid-cols-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2">
                   <div className="field-row">
                     <label className="field-label" htmlFor="studio-quick-total">
                       Order Total ($)
@@ -2910,11 +3854,12 @@ function TicketInspectorDialog({
                   <label className="field-label" htmlFor="studio-reply-subject">
                     Email Subject
                   </label>
-                  <input
-                    className="field-input"
+                  <AutoGrowTextarea
+                    className="field-input !min-h-[2.625rem]"
                     id="studio-reply-subject"
-                    onChange={(e) => setEmailSubject(e.target.value)}
-                    type="text"
+                    minRows={1}
+                    onChange={(e) => setEmailSubject(e.target.value.replace(/\s*\n\s*/g, " "))}
+                    singleLine
                     value={emailSubject}
                   />
                 </div>
@@ -2922,9 +3867,10 @@ function TicketInspectorDialog({
                   <label className="field-label" htmlFor="studio-reply-body">
                     Personal Text / Email Message
                   </label>
-                  <textarea
+                  <AutoGrowTextarea
                     className="field-input !min-h-[6rem]"
                     id="studio-reply-body"
+                    minRows={4}
                     onChange={(e) => setReplyDraft(e.target.value)}
                     value={replyDraft}
                   />
@@ -2999,9 +3945,10 @@ function TicketInspectorDialog({
                     </span>
                   </div>
 
-                  <textarea
+                  <AutoGrowTextarea
                     aria-label="Google review thank-you text"
                     className="field-input !min-h-[4.75rem]"
+                    minRows={3}
                     onChange={(e) => setReviewDraft(e.target.value)}
                     value={reviewDraft}
                   />

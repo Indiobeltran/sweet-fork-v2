@@ -4,6 +4,47 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Studio Board Ticket Sheet Readability & Lifecycle Review — 2026-12-04
+
+- **Branch:** `claude/confident-meitner-ho6ngs`, from `main` at `fc22e4b`.
+- **Objective:** the owner's wife could not read inquiry details in the Board sheet on her phone and was using the Netlify email instead. Clean up the sheet and review the Board from inquiry to close-out.
+- **Completed:** see the DECISIONS.md entry of the same date. In short:
+  - The sheet opens on a read-only Overview with a Next step card. It covers everything the notification email had, and more.
+  - Tabs are Overview, Price, Reply and Edit, pinned while scrolling.
+  - Text areas grow to fit their content. The iOS date field no longer overflows.
+  - Per-item editing replaces the bug that wrote all items' notes into item 1.
+  - The wizard's internal summary is kept out of kitchen notes and off Square invoices.
+  - The customer's preferred time, address and allergy note are read from the v4 note lines, with one-tap confirm.
+  - The sheet stays open when an inquiry becomes an order.
+  - Un-priced cards show "Estimate".
+  - Customer drafts use friendly dates.
+- **Files:**
+  - `src/components/admin/studio-board-workspace.tsx`
+  - `src/lib/admin/studio-board.ts` (+ tests)
+  - `src/app/admin/(protected)/board-actions.ts`
+  - `src/lib/admin/square-integration.ts`
+  - `src/lib/inquiries/wizard-readback.ts` (+ tests)
+  - `src/components/inquiry/wizard-v4-helpers.test.ts` (round-trip test)
+  - `src/app/admin/studio-theme.css`
+  - `package.json` (test list)
+- **Commands run:**
+  - `npm test`: 451 + 27 pass.
+  - `npm run typecheck`: passed.
+  - `npm run lint`: passed.
+  - `npm run build`: passed.
+  - Playwright, iPhone 13 and 1280px desktop: the real workspace rendered from a temporary local preview route with mock tickets. The route was deleted before commit. Covered Overview, Edit, Reply, a Baking order and a two-item wedding. No console errors.
+- **Not verified:**
+  - Server actions against a real Supabase. Save, price, stage moves and the inquiry-to-order follow have only been type-checked and reasoned through.
+  - Real iOS Safari. Playwright uses Chromium with iPhone emulation.
+- **Next exact task:** after deploy, have the owner open a real web inquiry on her phone. Check:
+  - The Overview matches the Netlify email.
+  - "Confirm this time" clears the time blocker.
+  - Saving a two-item order keeps each item's notes separate.
+  - Pricing an inquiry keeps the sheet open on the new order.
+- **Known issues and open decisions:**
+  - Clearing the kitchen-notes box does not delete an existing pinned note. This was already the behavior.
+  - A possible follow-up is to store the preferred time, venue and allergy in their own columns at submit time. The public path was untouched on purpose.
+
 ## v4 Wizard Slim Footer & Color Wording — 2026-12-04
 
 - **Branch:** `claude/kind-heisenberg-y5vgsn`, restarted from `main` at `5c170eb` after PR #21 merged.

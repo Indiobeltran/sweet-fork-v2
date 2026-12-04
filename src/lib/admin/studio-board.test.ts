@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildStudioBoardTickets, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, formatFriendlyEventDate, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -797,5 +797,251 @@ describe("Picked Up cleanup and manual review linking", () => {
     assert.equal(taraTicket?.squareSyncNeedsReview, true);
     assert.ok(taraTicket?.squareSyncReviewReason);
     assert.equal(cleanTicket?.squareSyncNeedsReview, false);
+  });
+});
+
+describe("Studio ticket sheet: customer request details", () => {
+  const v4Notes = [
+    "Preferred time: Morning (9 a.m. to 12 p.m.)",
+    "Allergy or ingredient notes: One guest has a tree nut allergy",
+    "",
+    "Instead of kits, could I just get the icing for 12 kits?",
+  ].join("\n");
+  const wizardSummary =
+    "SF-36376648 submitted from the Start Order wizard. Holiday gathering on 2026-12-23 via pickup. Budget: $150 to $300 (Some flexibility). Signals: clarity medium, priority standard, urgency standard.";
+
+  it("reads everything the notification email carried onto the ticket", () => {
+    const inquiry = makeInquiry({
+      additional_notes: v4Notes,
+      fulfillment_method: "pickup",
+      how_did_you_hear: "Instagram",
+      id: "inq-erika",
+      inquiry_items: [
+        {
+          color_palette: "Red and green",
+          cookie_count: null,
+          cupcake_count: null,
+          design_notes: "Snowflakes",
+          flavor_notes: "Buttercream frosting",
+          id: "ii-kit",
+          kit_count: 12,
+          macaron_count: null,
+          product_label: "DIY Kits",
+          product_type: "diy-kit",
+          quantity: 12,
+          servings: null,
+          shape: null,
+          size_label: null,
+          sort_order: 1,
+          tiers: null,
+          topper_text: null,
+          wedding_servings: null,
+        },
+      ],
+      instagram_handle: "@erika.bakes",
+      internal_summary: wizardSummary,
+      metadata: {
+        budgetFlexibilityLabel: "Some flexibility",
+        budgetRangeLabel: "$150 to $300",
+        deliveryZip: null,
+        referenceCode: "SF-36376648",
+      },
+    });
+
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [inquiry],
+      inquiryReferenceLinks: new Map([["inq-erika", ["https://pinterest.com/pin/1"]]]),
+      orders: [],
+      todayKey: "2026-12-04",
+    });
+
+    assert.ok(ticket);
+    assert.equal(ticket.request.budgetLabel, "$150 to $300 · Some flexibility");
+    assert.equal(ticket.request.requestedTimeWindow, "Morning (9 a.m. to 12 p.m.)");
+    assert.equal(ticket.request.allergyNotes, "One guest has a tree nut allergy");
+    assert.equal(
+      ticket.request.customerNotes,
+      "Instead of kits, could I just get the icing for 12 kits?",
+    );
+    assert.equal(ticket.request.instagramHandle, "@erika.bakes");
+    assert.equal(ticket.request.howDidYouHear, "Instagram");
+    assert.equal(ticket.request.guestCount, 24);
+    assert.equal(ticket.request.colorPalette, "Ivory & champagne gold");
+    assert.equal(ticket.request.submittedAt, "2026-11-27T18:00:00.000Z");
+    assert.deepEqual(ticket.request.inspirationLinks, ["https://pinterest.com/pin/1"]);
+    assert.equal(ticket.items[0]?.colorPalette, "Red and green");
+    assert.equal(ticket.itemConciseSummary, "DIY Kits (12 kits)");
+
+    // The customer already picked a time: don't ask them again.
+    assert.equal(ticket.intakeReview.missingFlags.includes("Pickup time window needed"), false);
+    // Locking Baking still waits for Melissa to confirm the time.
+    assert.equal(ticket.lockBakingBlockers.includes("Add pickup time"), true);
+    // The wizard's Studio-only summary is not a kitchen note.
+    assert.equal(ticket.kitchenNotes, "");
+  });
+
+  it("does not ask for a delivery address the customer already typed", () => {
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [
+        makeInquiry({
+          additional_notes: "Delivery address or venue: Eldredge Manor, Centerville",
+          fulfillment_method: "delivery",
+        }),
+      ],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticket?.request.requestedVenue, "Eldredge Manor, Centerville");
+    assert.equal(
+      ticket?.intakeReview.missingFlags.includes("Delivery venue or address needed"),
+      false,
+    );
+  });
+
+  it("keeps customer notes out of item design notes", () => {
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [
+        makeInquiry({
+          inquiry_items: [
+            {
+              cookie_count: null,
+              cupcake_count: null,
+              design_notes: null,
+              flavor_notes: "Vanilla",
+              id: "ii-plain",
+              kit_count: null,
+              macaron_count: null,
+              product_label: "Custom Cake",
+              product_type: "custom-cake",
+              quantity: 1,
+              servings: 24,
+              size_label: "8-inch",
+              sort_order: 1,
+              tiers: 1,
+              wedding_servings: null,
+            },
+          ],
+        }),
+      ],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticket?.designNotes, "");
+    assert.equal(ticket?.request.customerNotes, "Gluten-free question for one guest");
+  });
+
+  it("reads request details for orders from the linked inquiry", () => {
+    const order = makeOrder({
+      id: "ord-linked",
+      inquiries: {
+        additional_notes: "Allergy or ingredient notes: No sesame\nPlease add a gold topper",
+        budget_max: 400,
+        budget_min: 300,
+        dietary_notes: null,
+        guest_count: 40,
+        id: "inq-linked",
+        metadata: { budgetRangeLabel: "$300 to $400", referenceCode: "SF-LINKED01" },
+        submitted_at: "2026-11-01T17:00:00.000Z",
+      },
+      inquiry_id: "inq-linked",
+      status: "confirmed",
+    });
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [order],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticket?.request.allergyNotes, "No sesame");
+    assert.equal(ticket?.request.customerNotes, "Please add a gold topper");
+    assert.equal(ticket?.request.guestCount, 40);
+    assert.equal(ticket?.request.budgetLabel, "$300 to $400");
+
+    // internal_summary is the Square summary, not a kitchen note.
+    const [unnotedTicket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [],
+      orders: [
+        makeOrder({
+          id: "ord-no-notes",
+          order_items: [],
+          order_notes: [],
+          production_notes: null,
+          status: "confirmed",
+        }),
+      ],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(unnotedTicket?.kitchenNotes, "");
+  });
+
+  it("falls back to a numeric budget label and hides the wizard summary as an item fallback", () => {
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [
+        makeInquiry({ inquiry_items: [], internal_summary: wizardSummary, metadata: null }),
+      ],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+    assert.equal(ticket?.request.budgetLabel, "$150 to $300");
+    assert.equal(ticket?.itemConciseSummary, "Custom bakery request");
+  });
+
+  it("builds the customer-safe item summary used on Square invoices", () => {
+    assert.equal(
+      buildCustomerItemSummary([
+        {
+          cookie_count: null,
+          cupcake_count: null,
+          kit_count: null,
+          macaron_count: null,
+          product_label: "Custom Cake",
+          product_type: "custom-cake",
+          quantity: 1,
+          servings: 24,
+          size_label: "8-inch",
+          wedding_servings: null,
+        },
+        {
+          cookie_count: null,
+          cupcake_count: 24,
+          kit_count: null,
+          macaron_count: null,
+          product_label: null,
+          product_type: "cupcakes",
+          quantity: 2,
+          servings: null,
+          size_label: null,
+          wedding_servings: null,
+        },
+      ]),
+      "8-inch Custom Cake (24 servings) + Cupcakes (24 cupcakes)",
+    );
+    assert.equal(buildCustomerItemSummary([]), "");
+  });
+
+  it("writes friendly dates in customer reply drafts", () => {
+    assert.equal(formatFriendlyEventDate("2026-12-23"), "Wednesday, December 23");
+    assert.equal(formatFriendlyEventDate("not-a-date"), "not-a-date");
+
+    const [ticket] = buildStudioBoardTickets({
+      calendarEntries: [],
+      customerHistories: [],
+      inquiries: [makeInquiry({ event_date: "2026-12-23", metadata: null })],
+      orders: [],
+      todayKey: "2026-11-28",
+    });
+    assert.match(ticket?.intakeReview.smsDraft ?? "", /for Wednesday, December 23!/);
+    assert.doesNotMatch(ticket?.intakeReview.smsDraft ?? "", /2026-12-23/);
   });
 });

@@ -31,9 +31,11 @@ import {
 } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
+  buildCustomerItemSummary,
   getLockBakingBlockers,
   type StudioBoardStage,
 } from "@/lib/admin/studio-board";
+import { customerSafeSummary, isStartOrderWizardSummary } from "@/lib/inquiries/wizard-readback";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Enums, Json, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
 
@@ -347,8 +349,8 @@ async function autoBridgeInquiryToOrder(params: {
       eventType: inquiry.event_type,
       fulfillmentMethod: inquiry.fulfillment_method,
       itemSummary:
-        (inquiryItems ?? []).map((item) => item.product_label).join(" + ") ||
-        inquiry.internal_summary ||
+        buildCustomerItemSummary(inquiryItems ?? []) ||
+        customerSafeSummary(inquiry.internal_summary) ||
         inquiry.event_type,
       orderId: existingOrder.id,
       timeWindow: inquiry.delivery_window ?? "",
@@ -438,8 +440,12 @@ async function autoBridgeInquiryToOrder(params: {
     fulfillment_method: inquiry.fulfillment_method,
     fulfillment_window: inquiry.delivery_window,
     inquiry_id: inquiry.id,
+    // Square shows this on the customer's invoice: never copy the wizard's Studio-only summary.
     internal_summary:
-      inquiry.internal_summary ?? currentQuote?.customer_scope ?? inquiry.additional_notes,
+      buildCustomerItemSummary(inquiryItems ?? []) ||
+      customerSafeSummary(currentQuote?.customer_scope) ||
+      customerSafeSummary(inquiry.internal_summary) ||
+      null,
     metadata: metadataBase,
     order_kind: "main",
     payment_status: "unpaid",
@@ -497,7 +503,8 @@ async function autoBridgeInquiryToOrder(params: {
     const { error: fallbackItemErr } = await supabase.from("order_items").insert({
       line_total: resolvedTotal,
       order_id: newOrder.id,
-      product_label: inquiry.internal_summary || `Custom ${inquiry.event_type} Cake`,
+      product_label:
+        customerSafeSummary(inquiry.internal_summary) || `Custom ${inquiry.event_type} Cake`,
       product_type: "custom-cake",
       quantity: 1,
       sort_order: 1,
@@ -552,8 +559,8 @@ async function autoBridgeInquiryToOrder(params: {
     eventType: inquiry.event_type,
     fulfillmentMethod: inquiry.fulfillment_method,
     itemSummary:
-      itemsList.map((item) => item.product_label).join(" + ") ||
-      inquiry.internal_summary ||
+      buildCustomerItemSummary(itemsList) ||
+      customerSafeSummary(inquiry.internal_summary) ||
       inquiry.event_type,
     orderId: newOrder.id,
     timeWindow: inquiry.delivery_window ?? "",
@@ -561,28 +568,60 @@ async function autoBridgeInquiryToOrder(params: {
   };
 }
 
+export type StudioTicketItemEdit = {
+  designNotes: string;
+  flavorNotes: string;
+  id: string;
+  label: string;
+};
+
+const MAX_EDITABLE_ITEMS = 25;
+
+function normalizeItemEdits(items: StudioTicketItemEdit[] | undefined): Array<{
+  designNotes: string | null;
+  flavorNotes: string | null;
+  id: string;
+  label: string | null;
+}> {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items
+    .slice(0, MAX_EDITABLE_ITEMS)
+    .filter((item) => typeof item?.id === "string" && item.id.trim().length > 0)
+    .map((item) => ({
+      designNotes: normalizeText(item.designNotes),
+      flavorNotes: normalizeText(item.flavorNotes),
+      id: item.id.trim(),
+      label: normalizeText(item.label),
+    }));
+}
+
+const ORDER_ITEM_SUMMARY_COLUMNS =
+  "product_type, product_label, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, sort_order";
+
 export async function saveStudioTicketEditsAction(input: {
   clientEmail: string;
   clientId: string | null;
   clientName: string;
   clientPhone: string;
   contactUpdateScope?: "order_only" | "customer_everywhere";
-  designNotes: string;
   eventDate: string;
   eventType: string;
-  flavorSummary: string;
   fulfillmentMethod: Enums<"fulfillment_method">;
   inquiryId: string | null;
-  itemLabel: string;
+  /** One entry per line item, edited separately so items never overwrite each other. */
+  items: StudioTicketItemEdit[];
   kind: "inquiry" | "order";
   kitchenNotes: string;
   orderId: string | null;
   pinnedNoteId: string | null;
-  primaryItemId: string | null;
   rentalDepositAmount?: number | null;
   rentalItem?: string | null;
   rentalReturnBy?: string | null;
   rentalReturned?: boolean;
+  /** Order summary text, used only when the ticket has no line items. */
+  summaryLabel?: string;
   timeWindow: string;
   venueAddress: string;
   venueName: string;
@@ -606,9 +645,13 @@ export async function saveStudioTicketEditsAction(input: {
   const timeWindow = normalizeText(input.timeWindow);
   const venueName = normalizeText(input.venueName);
   const venueAddress = normalizeText(input.venueAddress);
-  const itemLabel = normalizeText(input.itemLabel);
-  const flavorSummary = normalizeText(input.flavorSummary);
-  const designNotes = normalizeText(input.designNotes);
+  const itemEdits = normalizeItemEdits(input.items);
+  const summaryLabel = normalizeText(input.summaryLabel);
+  const joinedDesignNotes =
+    itemEdits
+      .map((item) => item.designNotes)
+      .filter(Boolean)
+      .join(" · ") || null;
   const kitchenNotes = normalizeText(input.kitchenNotes);
   const clientEmail = normalizeText(input.clientEmail);
   const clientPhone = normalizeText(input.clientPhone);
@@ -617,7 +660,9 @@ export async function saveStudioTicketEditsAction(input: {
     if (input.kind === "order" && input.orderId) {
       const { data: currentOrder, error: orderLoadError } = await supabase
         .from("orders")
-        .select("id, customer_id, inquiry_id, order_kind, metadata, status")
+        .select(
+          `id, customer_id, inquiry_id, order_kind, metadata, status, internal_summary, order_items(${ORDER_ITEM_SUMMARY_COLUMNS})`,
+        )
         .eq("id", input.orderId)
         .maybeSingle();
 
@@ -626,9 +671,22 @@ export async function saveStudioTicketEditsAction(input: {
         return { message: "Order could not be found.", ok: false };
       }
 
+      // internal_summary is what Square shows the customer. Refresh it from the items only
+      // when it was auto-generated (empty, the wizard's Studio-only text, the previous item
+      // summary, or a bare item label from older Board saves); keep a hand-written one.
+      const itemsBefore = [...(currentOrder.order_items ?? [])].sort(
+        (a, b) => a.sort_order - b.sort_order,
+      );
+      const currentSummary = currentOrder.internal_summary?.trim() ?? "";
+      const summaryWasAutoGenerated =
+        !currentSummary ||
+        isStartOrderWizardSummary(currentSummary) ||
+        currentSummary === buildCustomerItemSummary(itemsBefore) ||
+        itemsBefore.some((item) => item.product_label?.trim() === currentSummary);
+
       const contactScope = input.contactUpdateScope ?? "customer_everywhere";
       const baseNextMeta = mergeOrderWorkflowMetadata(currentOrder.metadata, {
-        designNotes,
+        designNotes: joinedDesignNotes,
       });
       const metaObj =
         baseNextMeta && typeof baseNextMeta === "object" && !Array.isArray(baseNextMeta)
@@ -666,7 +724,9 @@ export async function saveStudioTicketEditsAction(input: {
           event_type: eventType,
           fulfillment_method: fulfillmentMethod,
           fulfillment_window: timeWindow,
-          internal_summary: itemLabel,
+          ...(itemEdits.length === 0 && input.summaryLabel !== undefined
+            ? { internal_summary: summaryLabel }
+            : {}),
           metadata: metaObj,
           production_notes: kitchenNotes,
           ...(input.rentalItem !== undefined
@@ -695,22 +755,52 @@ export async function saveStudioTicketEditsAction(input: {
         assertSupabaseOk(customerUpdateError, "Could not update client contact info");
       }
 
-      let linkedInquiryItemId: string | null = null;
-      if (input.primaryItemId) {
+      const linkedInquiryItemEdits: Array<{
+        designNotes: string | null;
+        flavorNotes: string | null;
+        inquiryItemId: string;
+        label: string | null;
+      }> = [];
+      for (const [index, item] of itemEdits.entries()) {
         const { data: updatedItem, error: itemUpdateError } = await supabase
           .from("order_items")
           .update({
-            design_notes: designNotes,
-            flavor_notes: flavorSummary,
-            kitchen_notes: kitchenNotes,
-            ...(itemLabel ? { product_label: itemLabel } : {}),
+            design_notes: item.designNotes,
+            flavor_notes: item.flavorNotes,
+            // Kitchen notes stay on the first item, as before.
+            ...(index === 0 ? { kitchen_notes: kitchenNotes } : {}),
+            ...(item.label ? { product_label: item.label } : {}),
           })
-          .eq("id", input.primaryItemId)
+          .eq("id", item.id)
           .eq("order_id", currentOrder.id)
           .select("inquiry_item_id")
           .maybeSingle();
         assertSupabaseOk(itemUpdateError, "Could not save order item details");
-        linkedInquiryItemId = updatedItem?.inquiry_item_id ?? null;
+        if (updatedItem?.inquiry_item_id) {
+          linkedInquiryItemEdits.push({
+            designNotes: item.designNotes,
+            flavorNotes: item.flavorNotes,
+            inquiryItemId: updatedItem.inquiry_item_id,
+            label: item.label,
+          });
+        }
+      }
+
+      if (itemEdits.length > 0 && summaryWasAutoGenerated) {
+        const { data: itemsAfter, error: itemsReloadError } = await supabase
+          .from("order_items")
+          .select(ORDER_ITEM_SUMMARY_COLUMNS)
+          .eq("order_id", currentOrder.id)
+          .order("sort_order", { ascending: true });
+        assertSupabaseOk(itemsReloadError, "Order saved, but its summary could not refresh");
+        const refreshedSummary = buildCustomerItemSummary(itemsAfter ?? []);
+        if (refreshedSummary && refreshedSummary !== currentSummary) {
+          const { error: summaryUpdateError } = await supabase
+            .from("orders")
+            .update({ internal_summary: refreshedSummary })
+            .eq("id", currentOrder.id);
+          assertSupabaseOk(summaryUpdateError, "Order saved, but its summary could not refresh");
+        }
       }
 
       // Keep linked inquiry in sync when editing a main order's event/address/window/items
@@ -729,22 +819,21 @@ export async function saveStudioTicketEditsAction(input: {
             event_date: eventDate,
             event_type: eventType,
             fulfillment_method: fulfillmentMethod,
-            internal_summary: itemLabel,
             venue_address: venueAddress,
             venue_name: venueName,
           })
           .eq("id", currentOrder.inquiry_id);
         assertSupabaseOk(inqSyncErr, "Order saved, but linked inquiry could not sync");
 
-        if (linkedInquiryItemId) {
+        for (const linked of linkedInquiryItemEdits) {
           const { error: inqItemSyncErr } = await supabase
             .from("inquiry_items")
             .update({
-              design_notes: designNotes,
-              flavor_notes: flavorSummary,
-              ...(itemLabel ? { product_label: itemLabel } : {}),
+              design_notes: linked.designNotes,
+              flavor_notes: linked.flavorNotes,
+              ...(linked.label ? { product_label: linked.label } : {}),
             })
-            .eq("id", linkedInquiryItemId);
+            .eq("id", linked.inquiryItemId);
           assertSupabaseOk(inqItemSyncErr, "Order item saved, but linked inquiry item could not sync");
         }
       }
@@ -754,7 +843,8 @@ export async function saveStudioTicketEditsAction(input: {
           const { error: noteUpdateError } = await supabase
             .from("order_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
-            .eq("id", input.pinnedNoteId);
+            .eq("id", input.pinnedNoteId)
+            .eq("order_id", currentOrder.id);
           assertSupabaseOk(noteUpdateError, "Could not update kitchen note");
         } else {
           const { error: noteInsertError } = await supabase.from("order_notes").insert({
@@ -802,22 +892,25 @@ export async function saveStudioTicketEditsAction(input: {
           event_date: eventDate,
           event_type: eventType,
           fulfillment_method: fulfillmentMethod,
-          internal_summary: itemLabel,
+          // The wizard's internal summary stays intact when the inquiry has items.
+          ...(itemEdits.length === 0 && input.summaryLabel !== undefined
+            ? { internal_summary: summaryLabel }
+            : {}),
           venue_address: venueAddress,
           venue_name: venueName,
         })
         .eq("id", input.inquiryId);
       assertSupabaseOk(inquiryUpdateError, "Could not save inquiry details");
 
-      if (input.primaryItemId) {
+      for (const item of itemEdits) {
         const { error: itemUpdateError } = await supabase
           .from("inquiry_items")
           .update({
-            design_notes: designNotes,
-            flavor_notes: flavorSummary,
-            ...(itemLabel ? { product_label: itemLabel } : {}),
+            design_notes: item.designNotes,
+            flavor_notes: item.flavorNotes,
+            ...(item.label ? { product_label: item.label } : {}),
           })
-          .eq("id", input.primaryItemId)
+          .eq("id", item.id)
           .eq("inquiry_id", input.inquiryId);
         assertSupabaseOk(itemUpdateError, "Could not save inquiry item details");
       }
@@ -827,7 +920,8 @@ export async function saveStudioTicketEditsAction(input: {
           const { error: noteUpdateError } = await supabase
             .from("inquiry_notes")
             .update({ is_pinned: true, note_body: kitchenNotes })
-            .eq("id", input.pinnedNoteId);
+            .eq("id", input.pinnedNoteId)
+            .eq("inquiry_id", input.inquiryId);
           assertSupabaseOk(noteUpdateError, "Could not update inquiry note");
         } else {
           const { error: noteInsertError } = await supabase.from("inquiry_notes").insert({
@@ -970,7 +1064,7 @@ export async function quickPriceAndPushSquareAction(input: {
         eventDate: orderRow.event_date,
         eventType: orderRow.event_type,
         fulfillmentMethod: orderRow.fulfillment_method,
-        itemSummary: orderRow.internal_summary ?? orderRow.event_type,
+        itemSummary: customerSafeSummary(orderRow.internal_summary) ?? orderRow.event_type,
         timeWindow: orderRow.fulfillment_window ?? "",
         totalAmount: resolvedTotals.totalAmount,
       });

@@ -4,6 +4,8 @@ import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import type { Database, Enums, Json, Tables } from "@/types/supabase.generated";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension for shared pure helpers.
 import { calculateOrderPaymentSnapshot } from "./order-payments.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension for shared pure helpers.
+import { customerSafeSummary, parseCustomerAdditionalNotes } from "../inquiries/wizard-readback.ts";
 
 const MANUAL_REVIEWED_CLIENTS_KEY = "studio.manual-reviewed-clients";
 const UNMATCHED_SQUARE_INVOICES_KEY = "square.unmatched-invoices";
@@ -73,11 +75,14 @@ export type StudioTicketIntakeReview = {
 };
 
 export type StudioTicketItemSummary = {
+  colorPalette: string | null;
   cookieCount: number | null;
   cupcakeCount: number | null;
   designNotes: string | null;
   flavorNotes: string | null;
+  icingStyle: string | null;
   id: string;
+  inspirationNotes: string | null;
   kitCount: number | null;
   label: string;
   macaronCount: number | null;
@@ -85,9 +90,38 @@ export type StudioTicketItemSummary = {
   quantity: number;
   quantityLabel: string;
   servings: number | null;
+  shape: string | null;
   sizeLabel: string | null;
   tiers: number | null;
+  topperText: string | null;
   weddingServings: number | null;
+};
+
+/**
+ * What the customer asked for, read-only, as submitted on the website.
+ * Everything the inquiry notification email carries lives here or on the
+ * ticket, so Studio never needs the email to see an inquiry.
+ */
+export type StudioTicketRequestDetails = {
+  /** Allergy or dietary note (wizard allergy line and the legacy dietary_notes column). */
+  allergyNotes: string;
+  /** "$150 to $300 · Some flexibility" when the customer gave a budget. */
+  budgetLabel: string | null;
+  colorPalette: string;
+  /** The customer's own words from "anything else", without the structured wizard lines. */
+  customerNotes: string;
+  deliveryZip: string | null;
+  guestCount: number | null;
+  howDidYouHear: string | null;
+  inspirationLinks: string[];
+  inspirationText: string;
+  instagramHandle: string | null;
+  /** Pickup or delivery time the customer picked on the website (not yet confirmed). */
+  requestedTimeWindow: string;
+  /** Delivery venue or address the customer typed on the website. */
+  requestedVenue: string;
+  /** ISO timestamp of the website submission. */
+  submittedAt: string | null;
 };
 
 export type StudioTicketVipInfo = {
@@ -139,6 +173,7 @@ export type StudioBoardTicket = {
   rawStatus: string;
   referenceCode: string;
   relativeDateLabel: string;
+  request: StudioTicketRequestDetails;
   rentalDepositAmount: number;
   rentalItem: string;
   rentalReturnBy: string;
@@ -295,7 +330,13 @@ export type StudioBoardInquirySource = Pick<
       | "sort_order"
       | "tiers"
       | "wedding_servings"
-    >
+    > &
+      Partial<
+        Pick<
+          InquiryItemRow,
+          "color_palette" | "icing_style" | "inspiration_notes" | "shape" | "topper_text"
+        >
+      >
   > | null;
   inquiry_notes: Array<
     Pick<InquiryNoteRow, "created_at" | "id" | "is_pinned" | "note_body">
@@ -303,7 +344,7 @@ export type StudioBoardInquirySource = Pick<
   inquiry_quotes: Array<
     Pick<InquiryQuoteRow, "deposit_amount" | "final_price" | "id" | "is_current" | "status">
   > | null;
-};
+} & Partial<Pick<InquiryRow, "how_did_you_hear" | "inspiration_text" | "instagram_handle">>;
 
 export type StudioBoardOrderSource = Pick<
   OrderRow,
@@ -335,11 +376,25 @@ export type StudioBoardOrderSource = Pick<
   rental_item?: string | null;
   rental_return_by?: string | null;
   rental_returned?: boolean | null;
-  customers: Pick<
+  customers: (Pick<
     CustomerRow,
     "email" | "full_name" | "id" | "notes" | "phone" | "preferred_contact"
-  > | null;
-  inquiries: Pick<InquiryRow, "additional_notes" | "dietary_notes" | "id" | "metadata"> | null;
+  > &
+    Partial<Pick<CustomerRow, "instagram_handle">>) | null;
+  inquiries: (Pick<InquiryRow, "additional_notes" | "dietary_notes" | "id" | "metadata"> &
+    Partial<
+      Pick<
+        InquiryRow,
+        | "budget_max"
+        | "budget_min"
+        | "color_palette"
+        | "guest_count"
+        | "how_did_you_hear"
+        | "inspiration_text"
+        | "instagram_handle"
+        | "submitted_at"
+      >
+    >) | null;
   order_items: Array<
     Pick<
       OrderItemRow,
@@ -360,7 +415,8 @@ export type StudioBoardOrderSource = Pick<
       | "sort_order"
       | "tiers"
       | "wedding_servings"
-    >
+    > &
+      Partial<Pick<OrderItemRow, "color_palette" | "icing_style" | "shape" | "topper_text">>
   > | null;
   order_notes: Array<
     Pick<OrderNoteRow, "created_at" | "id" | "is_pinned" | "note_body">
@@ -565,6 +621,20 @@ function getDateBadgeParts(eventDate: string): { day: string; month: string } {
   return { day, month };
 }
 
+/** "Wednesday, December 23" for customer-facing drafts; the raw value if it isn't a date. */
+export function formatFriendlyEventDate(eventDate: string): string {
+  const date = parseDateOnlyUtc(eventDate);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(eventDate) || Number.isNaN(date.getTime())) {
+    return eventDate;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+    weekday: "long",
+  }).format(date);
+}
+
 function computeRelativeDateLabel(eventDate: string, todayKey: string, status?: string): string {
   if (status === "completed" || status === "fulfilled") {
     return "Completed";
@@ -678,9 +748,150 @@ function formatItemQuantityLabel(item: {
   }
 }
 
+type TicketItemSourceRow = {
+  color_palette?: string | null;
+  cookie_count: number | null;
+  cupcake_count: number | null;
+  design_notes: string | null;
+  flavor_notes: string | null;
+  icing_style?: string | null;
+  id: string;
+  inspiration_notes?: string | null;
+  kit_count: number | null;
+  macaron_count: number | null;
+  product_label: string | null;
+  product_type: Enums<"product_type">;
+  quantity: number;
+  servings: number | null;
+  shape?: string | null;
+  size_label: string | null;
+  tiers: number | null;
+  topper_text?: string | null;
+  wedding_servings: number | null;
+};
+
+function mapTicketItem(item: TicketItemSourceRow): StudioTicketItemSummary {
+  return {
+    colorPalette: readTrimmedString(item.color_palette),
+    cookieCount: item.cookie_count,
+    cupcakeCount: item.cupcake_count,
+    designNotes: item.design_notes,
+    flavorNotes: item.flavor_notes,
+    icingStyle: readTrimmedString(item.icing_style),
+    id: item.id,
+    inspirationNotes: readTrimmedString(item.inspiration_notes),
+    kitCount: item.kit_count,
+    label: getProductDisplayName(item.product_type, item.product_label),
+    macaronCount: item.macaron_count,
+    productType: item.product_type,
+    quantity: item.quantity,
+    quantityLabel: formatItemQuantityLabel(item),
+    servings: item.servings,
+    shape: readTrimmedString(item.shape),
+    sizeLabel: item.size_label,
+    tiers: item.tiers,
+    topperText: readTrimmedString(item.topper_text),
+    weddingServings: item.wedding_servings,
+  };
+}
+
+/**
+ * Customer-safe one-line item summary ("8-inch Custom Cake (24 servings) + Cupcakes (24 cupcakes)").
+ * Used for the order summary that Square shows on invoices.
+ */
+export function buildCustomerItemSummary(
+  rows: ReadonlyArray<
+    Pick<
+      TicketItemSourceRow,
+      | "cookie_count"
+      | "cupcake_count"
+      | "kit_count"
+      | "macaron_count"
+      | "product_label"
+      | "product_type"
+      | "quantity"
+      | "servings"
+      | "size_label"
+      | "wedding_servings"
+    >
+  >,
+): string {
+  return rows
+    .map((row) => {
+      const sizePrefix = row.size_label?.trim() ? `${row.size_label.trim()} ` : "";
+      return `${sizePrefix}${getProductDisplayName(row.product_type, row.product_label)} (${formatItemQuantityLabel(row)})`;
+    })
+    .join(" + ");
+}
+
+function formatBudgetLabel(
+  meta: Record<string, Json> | null,
+  budgetMin: number | null | undefined,
+  budgetMax: number | null | undefined,
+): string | null {
+  let rangeLabel = meta ? readTrimmedString(meta.budgetRangeLabel) : null;
+  const flexibilityLabel = meta ? readTrimmedString(meta.budgetFlexibilityLabel) : null;
+
+  if (!rangeLabel) {
+    const min = typeof budgetMin === "number" && budgetMin > 0 ? budgetMin : null;
+    const max = typeof budgetMax === "number" && budgetMax > 0 ? budgetMax : null;
+    if (min !== null && max !== null) {
+      rangeLabel = `${formatWholeCurrency(min)} to ${formatWholeCurrency(max)}`;
+    } else if (min !== null) {
+      rangeLabel = `${formatWholeCurrency(min)}+`;
+    } else if (max !== null) {
+      rangeLabel = `Up to ${formatWholeCurrency(max)}`;
+    }
+  }
+
+  if (!rangeLabel) {
+    return null;
+  }
+  return flexibilityLabel ? `${rangeLabel} · ${flexibilityLabel}` : rangeLabel;
+}
+
+export function buildTicketRequestDetails(params: {
+  additionalNotes: string | null | undefined;
+  budgetMax?: number | null;
+  budgetMin?: number | null;
+  colorPalette?: string | null;
+  dietaryNotes: string | null | undefined;
+  guestCount?: number | null;
+  howDidYouHear?: string | null;
+  inspirationLinks?: string[];
+  inspirationText?: string | null;
+  instagramHandle?: string | null;
+  metadata: Json | null | undefined;
+  submittedAt?: string | null;
+}): StudioTicketRequestDetails {
+  const meta = isJsonRecord(params.metadata) ? params.metadata : null;
+  const parsedNotes = parseCustomerAdditionalNotes(params.additionalNotes);
+  const legacyDietary = readTrimmedString(params.dietaryNotes);
+  const allergyParts = [parsedNotes.allergyNotes, legacyDietary].filter(
+    (part, index, all): part is string => Boolean(part) && all.indexOf(part) === index,
+  );
+
+  return {
+    allergyNotes: allergyParts.join(" · "),
+    budgetLabel: formatBudgetLabel(meta, params.budgetMin, params.budgetMax),
+    colorPalette: readTrimmedString(params.colorPalette) ?? "",
+    customerNotes: parsedNotes.freeText,
+    deliveryZip: meta ? readTrimmedString(meta.deliveryZip) : null,
+    guestCount:
+      typeof params.guestCount === "number" && params.guestCount > 0 ? params.guestCount : null,
+    howDidYouHear: readTrimmedString(params.howDidYouHear),
+    inspirationLinks: params.inspirationLinks ?? [],
+    inspirationText: readTrimmedString(params.inspirationText) ?? "",
+    instagramHandle: readTrimmedString(params.instagramHandle),
+    requestedTimeWindow: parsedNotes.preferredTime ?? "",
+    requestedVenue: parsedNotes.venueAddress ?? "",
+    submittedAt: readTrimmedString(params.submittedAt),
+  };
+}
+
 function buildConciseItemSummary(items: StudioTicketItemSummary[], fallbackSummary: string | null): string {
   if (items.length === 0) {
-    return fallbackSummary?.trim() || "Custom bakery request";
+    return customerSafeSummary(fallbackSummary) || "Custom bakery request";
   }
 
   return items
@@ -784,6 +995,10 @@ export function buildFallbackIntakeReview(params: {
   eventType: string;
   fulfillmentMethod: Enums<"fulfillment_method">;
   items: StudioTicketItemSummary[];
+  /** Time the customer already picked on the website; when present, don't ask again. */
+  requestedTimeWindow?: string;
+  /** Venue or address the customer already typed on the website; when present, don't ask again. */
+  requestedVenue?: string;
   storedMetadata: Json | null | undefined;
   timeWindow: string;
   todayKey: string;
@@ -817,12 +1032,13 @@ export function buildFallbackIntakeReview(params: {
   if (
     params.fulfillmentMethod === "delivery" &&
     !params.venueName.trim() &&
-    !params.venueAddress.trim()
+    !params.venueAddress.trim() &&
+    !params.requestedVenue?.trim()
   ) {
     missingFlags.push("Delivery venue or address needed");
   }
 
-  if (!params.timeWindow.trim()) {
+  if (!params.timeWindow.trim() && !params.requestedTimeWindow?.trim()) {
     missingFlags.push(
       params.fulfillmentMethod === "delivery"
         ? "Delivery time window needed"
@@ -845,6 +1061,7 @@ export function buildFallbackIntakeReview(params: {
   }
 
   const firstName = params.clientName.trim().split(/\s+/)[0] || "there";
+  const friendlyDate = formatFriendlyEventDate(params.eventDate);
   const askQuestions =
     missingFlags.length > 0
       ? ` Could you share a quick note on: ${missingFlags
@@ -860,16 +1077,16 @@ export function buildFallbackIntakeReview(params: {
 
   const smsDraft =
     (storedFlagsMatchLive ? readTrimmedString(storedIntake?.smsDraft) : null) ??
-    `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${params.eventDate}!${askQuestions}`;
+    `Hi ${firstName}! This is Melissa with The Sweet Fork. So excited about your ${params.eventType.toLowerCase()} order for ${friendlyDate}!${askQuestions}`;
   const emailSubject =
     (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailSubject) : null) ??
-    `The Sweet Fork · ${params.eventType} on ${params.eventDate}`;
+    `The Sweet Fork · ${params.eventType} on ${friendlyDate}`;
   const emailBody =
     (storedFlagsMatchLive ? readTrimmedString(storedIntake?.emailBody) : null) ??
     [
       `Hi ${firstName},`,
       "",
-      `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${params.eventDate}!`,
+      `Thank you so much for reaching out to The Sweet Fork for your ${params.eventType.toLowerCase()} on ${friendlyDate}!`,
       missingFlags.length > 0
         ? `Before I send over your Square quote, could you confirm:\n${missingFlags.map((flag) => `- ${flag}`).join("\n")}`
         : "I have all the details I need to prepare your custom quote and Square deposit invoice.",
@@ -1081,6 +1298,8 @@ export function buildStudioBoardTickets(params: {
   customerHistories: StudioBoardCustomerHistoryRow[];
   googleReviewUrl?: string;
   inquiries: StudioBoardInquirySource[];
+  /** Inspiration links the customer submitted, keyed by inquiry id. */
+  inquiryReferenceLinks?: ReadonlyMap<string, string[]>;
   orders: StudioBoardOrderSource[];
   reviewedCustomerIds?: Set<string>;
   reviewedNamesLower?: Set<string>;
@@ -1136,23 +1355,7 @@ export function buildStudioBoardTickets(params: {
     const sortedItems = [...(inquiry.inquiry_items ?? [])].sort(
       (a, b) => a.sort_order - b.sort_order,
     );
-    const mappedItems: StudioTicketItemSummary[] = sortedItems.map((item) => ({
-      cookieCount: item.cookie_count,
-      cupcakeCount: item.cupcake_count,
-      designNotes: item.design_notes,
-      flavorNotes: item.flavor_notes,
-      id: item.id,
-      kitCount: item.kit_count,
-      label: getProductDisplayName(item.product_type, item.product_label),
-      macaronCount: item.macaron_count,
-      productType: item.product_type,
-      quantity: item.quantity,
-      quantityLabel: formatItemQuantityLabel(item),
-      servings: item.servings,
-      sizeLabel: item.size_label,
-      tiers: item.tiers,
-      weddingServings: item.wedding_servings,
-    }));
+    const mappedItems: StudioTicketItemSummary[] = sortedItems.map(mapTicketItem);
 
     const currentQuote = (inquiry.inquiry_quotes ?? []).find(
       (q) => q.is_current && q.status === "finalized",
@@ -1179,6 +1382,20 @@ export function buildStudioBoardTickets(params: {
     const timeWindow = inquiry.delivery_window ?? inquiry.event_time ?? "";
     const venueName = inquiry.venue_name ?? "";
     const venueAddress = inquiry.venue_address ?? "";
+    const request = buildTicketRequestDetails({
+      additionalNotes: inquiry.additional_notes,
+      budgetMax: inquiry.budget_max,
+      budgetMin: inquiry.budget_min,
+      colorPalette: inquiry.color_palette,
+      dietaryNotes: inquiry.dietary_notes,
+      guestCount: inquiry.guest_count,
+      howDidYouHear: inquiry.how_did_you_hear,
+      inspirationLinks: params.inquiryReferenceLinks?.get(inquiry.id) ?? [],
+      inspirationText: inquiry.inspiration_text,
+      instagramHandle: inquiry.instagram_handle,
+      metadata: inquiry.metadata,
+      submittedAt: inquiry.submitted_at,
+    });
 
     const intakeReview = buildFallbackIntakeReview({
       additionalNotes: inquiry.additional_notes,
@@ -1190,6 +1407,8 @@ export function buildStudioBoardTickets(params: {
       eventType: inquiry.event_type,
       fulfillmentMethod: inquiry.fulfillment_method,
       items: mappedItems,
+      requestedTimeWindow: request.requestedTimeWindow,
+      requestedVenue: request.requestedVenue,
       storedMetadata: inquiry.metadata,
       timeWindow,
       todayKey: params.todayKey,
@@ -1237,9 +1456,7 @@ export function buildStudioBoardTickets(params: {
         mappedItems
           .map((item) => item.designNotes)
           .filter(Boolean)
-          .join(" · ") ||
-        inquiry.additional_notes ||
-        "",
+          .join(" · ") || "",
       estimatedRangeLabel,
       eventDate: inquiry.event_date,
       eventType: inquiry.event_type,
@@ -1260,7 +1477,8 @@ export function buildStudioBoardTickets(params: {
       itemConciseSummary: buildConciseItemSummary(mappedItems, inquiry.internal_summary),
       items: mappedItems,
       kind: "inquiry",
-      kitchenNotes: pinnedNote?.note_body ?? inquiry.internal_summary ?? "",
+      // Only Studio-written notes; the wizard's auto summary is not a kitchen note.
+      kitchenNotes: pinnedNote?.note_body ?? "",
       lockBakingBlockers: getLockBakingBlockers({
         finalizedPrice: currentQuote?.final_price ?? 0,
         fulfillmentMethod: inquiry.fulfillment_method,
@@ -1279,6 +1497,7 @@ export function buildStudioBoardTickets(params: {
       referenceCode,
       relativeDateLabel: computeRelativeDateLabel(inquiry.event_date, params.todayKey),
       rentalDepositAmount: 0,
+      request,
       rentalItem: "",
       rentalReturnBy: "",
       rentalReturned: false,
@@ -1325,23 +1544,7 @@ export function buildStudioBoardTickets(params: {
     const sortedItems = [...(order.order_items ?? [])].sort(
       (a, b) => a.sort_order - b.sort_order,
     );
-    const mappedItems: StudioTicketItemSummary[] = sortedItems.map((item) => ({
-      cookieCount: item.cookie_count,
-      cupcakeCount: item.cupcake_count,
-      designNotes: item.design_notes,
-      flavorNotes: item.flavor_notes,
-      id: item.id,
-      kitCount: item.kit_count,
-      label: getProductDisplayName(item.product_type, item.product_label),
-      macaronCount: item.macaron_count,
-      productType: item.product_type,
-      quantity: item.quantity,
-      quantityLabel: formatItemQuantityLabel(item),
-      servings: item.servings,
-      sizeLabel: item.size_label,
-      tiers: item.tiers,
-      weddingServings: item.wedding_servings,
-    }));
+    const mappedItems: StudioTicketItemSummary[] = sortedItems.map(mapTicketItem);
 
     const effectiveDeposit =
       order.deposit_due_amount > 0
@@ -1384,6 +1587,23 @@ export function buildStudioBoardTickets(params: {
     const timeWindow = order.fulfillment_window ?? "";
     const venueName = order.venue_name ?? "";
     const venueAddress = order.venue_address ?? order.delivery_address ?? "";
+    const linkedInquiry = order.inquiries;
+    const request = buildTicketRequestDetails({
+      additionalNotes: linkedInquiry?.additional_notes ?? null,
+      budgetMax: linkedInquiry?.budget_max,
+      budgetMin: linkedInquiry?.budget_min,
+      colorPalette: linkedInquiry?.color_palette,
+      dietaryNotes: linkedInquiry?.dietary_notes ?? null,
+      guestCount: linkedInquiry?.guest_count,
+      howDidYouHear: linkedInquiry?.how_did_you_hear,
+      inspirationLinks: order.inquiry_id
+        ? (params.inquiryReferenceLinks?.get(order.inquiry_id) ?? [])
+        : [],
+      inspirationText: linkedInquiry?.inspiration_text,
+      instagramHandle: linkedInquiry?.instagram_handle ?? order.customers?.instagram_handle,
+      metadata: linkedInquiry?.metadata ?? null,
+      submittedAt: linkedInquiry?.submitted_at,
+    });
 
     const intakeReview = buildFallbackIntakeReview({
       additionalNotes: order.inquiries?.additional_notes ?? null,
@@ -1395,6 +1615,8 @@ export function buildStudioBoardTickets(params: {
       eventType: order.event_type,
       fulfillmentMethod: order.fulfillment_method,
       items: mappedItems,
+      requestedTimeWindow: request.requestedTimeWindow,
+      requestedVenue: request.requestedVenue,
       storedMetadata: order.inquiries?.metadata ?? null,
       timeWindow,
       todayKey: params.todayKey,
@@ -1491,11 +1713,11 @@ export function buildStudioBoardTickets(params: {
       itemConciseSummary: buildConciseItemSummary(mappedItems, order.internal_summary),
       items: mappedItems,
       kind: "order",
+      // internal_summary is the customer-facing Square summary, not a kitchen note.
       kitchenNotes:
         pinnedNote?.note_body ??
         order.production_notes ??
         sortedItems[0]?.kitchen_notes ??
-        order.internal_summary ??
         "",
       lockBakingBlockers: getLockBakingBlockers({
         finalizedPrice: order.total_amount,
@@ -1519,6 +1741,7 @@ export function buildStudioBoardTickets(params: {
         order.status,
       ),
       rentalDepositAmount: roundMoney(order.rental_deposit_amount ?? 0),
+      request,
       rentalItem,
       rentalReturnBy,
       rentalReturned,
@@ -1784,10 +2007,10 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
   const recentOrderCutoffIso = `${recentOrderCutoffKey}T00:00:00.000Z`;
 
   const ordersSelectModern =
-    "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+    "id, customer_id, inquiry_id, order_kind, credit_toward_order_id, credit_amount, rental_item, rental_deposit_amount, rental_return_by, rental_returned, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes, instagram_handle), inquiries(id, metadata, additional_notes, dietary_notes, guest_count, budget_min, budget_max, color_palette, inspiration_text, instagram_handle, how_did_you_hear, submitted_at), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, shape, icing_style, topper_text, color_palette, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
 
   const ordersSelectLegacy =
-    "id, customer_id, inquiry_id, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes), inquiries(id, metadata, additional_notes, dietary_notes), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
+    "id, customer_id, inquiry_id, completed_at, fulfilled_at, event_date, event_type, fulfillment_method, fulfillment_window, venue_name, venue_address, delivery_address, total_amount, deposit_due_amount, balance_due_amount, payment_status, status, internal_summary, production_notes, metadata, customers(id, full_name, email, phone, preferred_contact, notes, instagram_handle), inquiries(id, metadata, additional_notes, dietary_notes, guest_count, budget_min, budget_max, color_palette, inspiration_text, instagram_handle, how_did_you_hear, submitted_at), order_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, shape, icing_style, topper_text, color_palette, flavor_notes, design_notes, kitchen_notes, line_total, sort_order), order_notes(id, note_body, is_pinned, created_at), payments(amount, payment_type, status)";
 
   const [
     inquiriesRes,
@@ -1801,7 +2024,7 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     supabase
       .from("inquiries")
       .select(
-        "id, customer_id, customer_name, customer_email, customer_phone, preferred_contact, event_date, event_time, event_type, fulfillment_method, delivery_window, venue_name, venue_address, guest_count, budget_min, budget_max, estimated_min, estimated_max, color_palette, dietary_notes, additional_notes, internal_summary, metadata, status, submitted_at, archived_at, inquiry_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, flavor_notes, design_notes, sort_order), inquiry_notes(id, note_body, is_pinned, created_at), inquiry_quotes(id, final_price, deposit_amount, is_current, status)",
+        "id, customer_id, customer_name, customer_email, customer_phone, preferred_contact, instagram_handle, how_did_you_hear, event_date, event_time, event_type, fulfillment_method, delivery_window, venue_name, venue_address, guest_count, budget_min, budget_max, estimated_min, estimated_max, color_palette, dietary_notes, additional_notes, inspiration_text, internal_summary, metadata, status, submitted_at, archived_at, inquiry_items(id, product_label, product_type, quantity, servings, wedding_servings, cupcake_count, cookie_count, macaron_count, kit_count, size_label, tiers, shape, icing_style, topper_text, color_palette, inspiration_notes, flavor_notes, design_notes, sort_order), inquiry_notes(id, note_body, is_pinned, created_at), inquiry_quotes(id, final_price, deposit_amount, is_current, status)",
       )
       .in("status", ["new", "reviewing", "quoted", "approved"])
       .is("archived_at", null)
@@ -2015,12 +2238,45 @@ export async function getStudioBoardPageData(): Promise<StudioBoardPageData> {
     }
   }
 
+  const inquiryRows = (inquiriesRes.data ?? []) as unknown as StudioBoardInquirySource[];
+  const orderRows = ordersData as unknown as StudioBoardOrderSource[];
+
+  // Inspiration links live in inquiry_assets. Loaded separately and non-fatal:
+  // a failure here only hides links, never the Board.
+  const inquiryReferenceLinks = new Map<string, string[]>();
+  const linkedInquiryIds = Array.from(
+    new Set([
+      ...inquiryRows.map((row) => row.id),
+      ...orderRows.map((row) => row.inquiry_id).filter((id): id is string => Boolean(id)),
+    ]),
+  );
+  if (linkedInquiryIds.length > 0) {
+    const { data: assetRows, error: assetsError } = await supabase
+      .from("inquiry_assets")
+      .select("inquiry_id, external_url, sort_order")
+      .eq("asset_type", "reference-link")
+      .in("inquiry_id", linkedInquiryIds)
+      .order("sort_order", { ascending: true });
+    if (!assetsError) {
+      for (const asset of assetRows ?? []) {
+        const url = readTrimmedString(asset.external_url);
+        if (!url || !/^https?:\/\//i.test(url)) {
+          continue;
+        }
+        const list = inquiryReferenceLinks.get(asset.inquiry_id) ?? [];
+        list.push(url);
+        inquiryReferenceLinks.set(asset.inquiry_id, list);
+      }
+    }
+  }
+
   const tickets = buildStudioBoardTickets({
     calendarEntries: (calendarRes.data ?? []) as unknown as StudioBoardCalendarEntryRow[],
     customerHistories: (customersRes.data ?? []) as unknown as StudioBoardCustomerHistoryRow[],
     googleReviewUrl,
-    inquiries: (inquiriesRes.data ?? []) as unknown as StudioBoardInquirySource[],
-    orders: ordersData as unknown as StudioBoardOrderSource[],
+    inquiries: inquiryRows,
+    inquiryReferenceLinks,
+    orders: orderRows,
     reviewedCustomerIds,
     reviewedNamesLower,
     reviewedOrderIds,

@@ -7,6 +7,8 @@ import { buildOrderCalendarTimestamps } from "../business-time.ts";
 import { isGoogleCalendarConfigured, pushOrderToGoogleCalendar } from "./google-calendar-sync.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { calculateOrderPaymentSnapshot } from "./order-payments.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { customerSafeSummary } from "../inquiries/wizard-readback.ts";
 import type { Database, Enums, Json, Tables, TablesInsert, TablesUpdate } from "@/types/supabase.generated";
 
 type OrderRow = Tables<"orders">;
@@ -788,7 +790,9 @@ function buildSquareOrderLineItems(order: SquareOrderBundle): Array<Record<strin
           currency: "USD",
         },
         name: `Custom ${order.event_type} Order`,
-        ...(order.internal_summary ? { note: order.internal_summary } : {}),
+        ...(customerSafeSummary(order.internal_summary)
+          ? { note: customerSafeSummary(order.internal_summary) }
+          : {}),
         quantity: "1",
       },
     ];
@@ -1000,7 +1004,8 @@ export async function pushOrderDraftToSquare(
           description: [
             `${order.event_type} · ${order.event_date}`,
             fulfillmentSummary,
-            order.internal_summary,
+            // Never send the wizard's Studio-only summary (budget, signals) to the customer.
+            customerSafeSummary(order.internal_summary),
           ]
             .filter(Boolean)
             .join(" — "),
