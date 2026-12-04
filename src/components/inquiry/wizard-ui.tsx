@@ -104,7 +104,7 @@ export function StepAlert({ message }: { message?: string }) {
   return (
     <div
       role="alert"
-      className="rounded-[1.4rem] border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+      className="mb-4 rounded-[1.4rem] border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:mb-6"
     >
       {message}
     </div>

@@ -2,6 +2,34 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-03 - Apex HTTPS Edge Redirects, Root Canonical Trailing-Slash Alignment, HSTS `includeSubDomains`, And Step 1 Mobile Compaction
+
+### Status
+
+Accepted by explicit owner authorization on branch `antigravity/seo-redirects-step1-mobile` (PR against `main`).
+
+### Context
+
+Search Console and mobile conversion review surfaced three focused public-site opportunities: (1) product and homepage meta titles/descriptions lacked consistent starting-price / made-to-order positioning and quote CTAs, and `/pricing` used "investment guide" jargon; (2) non-canonical `http://` / `www.` variants could hit Next.js middleware before redirecting or emit multi-hop redirects on trailing-slash URLs, HSTS omitted `includeSubDomains`, and `sitemap.xml` emitted `https://thesweetfork.com/` while Next.js rendered `<link rel="canonical" href="https://thesweetfork.com">`; (3) `/start-order` Step 1 pushed the first input below the `844px` mobile fold (`919px`) and stretched to `2,868px` due to stacked header chrome, a redundant intro card, 7 tall budget cards, and 3 expanded budget-flexibility cards.
+
+### Options Considered
+
+- Leave `www`/HTTP redirects solely in `next.config.ts` and change Next.js `trailingSlash` globally.
+- Move Budget flexibility to Step 5 (Review) vs. keeping it on Step 1 behind a compact disclosure.
+- Add Netlify edge 301 redirects, build middleware 308 redirects against `https://thesweetfork.com`, align `buildCanonicalUrl("/")` with Next.js's no-trailing-slash root canonical (`https://thesweetfork.com`), upgrade HSTS to `max-age=31536000; includeSubDomains`, and compact Step 1 purely via visual/layout refinements while keeping Budget flexibility on Step 1 behind a disclosure defaulted to `moderate`.
+
+### Decision
+
+1. Tighten `title` and `description` across `/`, `/custom-cakes`, `/sugar-cookies`, `/cupcakes`, `/macarons`, `/wedding-cakes`, `/diy-kits`, and `/pricing` (syncing `routeTitleOverrides["/pricing"]` in `src/lib/seo.ts`) to lead with product, starting price / made-to-order pre-order positioning, and `Request a quote.` without claiming walk-in hours or off-menu items.
+2. Add explicit one-hop `301` (`force = true`) redirects in `netlify.toml` for `http://www.thesweetfork.com/*`, `https://www.thesweetfork.com/*`, and `http://thesweetfork.com/*` -> `https://thesweetfork.com/:splat`, keep the `next.config.ts` `www` fallback redirect, update HSTS to `max-age=31536000; includeSubDomains`, build `src/middleware.ts` 308 trailing-slash redirects against `canonicalSiteUrl` via `buildCanonicalTrailingSlashRedirectUrl()`, and align `buildCanonicalUrl("/")` + `buildRootMetadata()` to emit `https://thesweetfork.com` so homepage canonical, `og:url`, and `sitemap.xml` match identically.
+3. Reduce `/start-order` Step 1 mobile height (`firstInputTopY` `919px -> 463px`, wizard card height `2,868px -> 1,520px` at `390x844`) by surfacing mobile reassurance (`Takes ~2 minutes · 5 short steps`), compacting mobile step chrome, hiding the redundant Step 1 intro card on `< sm`, labeling `Guest count (optional)`, converting Budget range to a compact chip grid with a single selected-option note, and tucking Budget flexibility behind a compact disclosure defaulted to `moderate`. Preserve all 5 steps, payload contracts, validation schemas, admin behavior, and GA4 events unchanged.
+
+### Consequences
+
+- Single-hop apex HTTPS normalization happens at Netlify's edge before Next.js middleware executes, and middleware trailing-slash redirects never emit non-canonical `http://` or `www.` intermediate hops.
+- Homepage `<link rel="canonical">`, `og:url`, and `sitemap.xml` all emit the exact same root URL (`https://thesweetfork.com`).
+- No Supabase schema, inquiry API contract, validation rule, admin screen, or GA4 event name/version changes.
+
 ## 2026-11-28 - Studio Admin Hardening Suite: Idempotent Square Sync, Multi-Order Inquiries, Signed Refunds/Tips, Rentals, Net Collected Revenue, And SECURITY DEFINER Grant Tightening
 
 ### Status

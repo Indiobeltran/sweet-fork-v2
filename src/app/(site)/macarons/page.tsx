@@ -8,9 +8,9 @@ const slug = "macarons";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Macarons in Centerville, Utah",
+    title: "Custom Macarons, Made to Order | From $30/Dozen",
     description:
-      "Custom macarons for gifting, dessert tables, and events in Centerville, Utah. Starting at $30 per dozen.",
+      "Custom macarons for gifting, dessert tables, and events in Centerville, Utah. Starting at $30 per dozen. Request a quote.",
     path: "/macarons",
   });
 }

@@ -8,9 +8,9 @@ const slug = "diy-kits";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "DIY Decorating Kits in Centerville, Utah",
+    title: "DIY Cookie & Cake Decorating Kits | From $25",
     description:
-      "DIY decorating kits for parties, gifting, classrooms, and family activities in Centerville, Utah. Starting at $25.",
+      "DIY decorating kits for parties, gifting, classrooms, and family activities in Centerville, Utah. Starting at $25. Request a quote.",
     path: "/diy-kits",
   });
 }

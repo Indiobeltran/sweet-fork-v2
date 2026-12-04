@@ -8,9 +8,9 @@ const slug = "wedding-cakes";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Wedding Cakes in Davis County, Utah",
+    title: "Wedding Cakes in Davis County, UT | From $300",
     description:
-      "Custom wedding cakes for Bountiful, Farmington, Kaysville and Davis County celebrations. From $300, with Centerville pickup and select delivery.",
+      "Custom wedding cakes for Bountiful, Farmington, Kaysville, and Davis County. From $300, with Centerville pickup and select delivery. Request a quote.",
     path: "/wedding-cakes",
   });
 }

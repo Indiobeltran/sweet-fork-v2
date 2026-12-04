@@ -478,4 +478,25 @@ describe("start-order wizard source contracts", () => {
     assert.match(source, /detail\.items\.map[\s\S]+className="min-w-0 max-w-full rounded-\[1\.6rem\]/);
     assert.match(source, /xl:grid-cols-\[minmax\(0,1\.18fr\)_minmax\(0,0\.82fr\)\]/);
   });
+
+  it("keeps Step 1 mobile compacting accessible without dangling ARIA or focus-loss disclosure collapse", async () => {
+    const [wizardSource, wizardUiSource] = await Promise.all([
+      readFile(new URL("./start-order-wizard.tsx", import.meta.url), "utf8"),
+      readFile(new URL("./wizard-ui.tsx", import.meta.url), "utf8"),
+    ]);
+
+    assert.match(wizardSource, /Takes ~2 minutes · 5 short steps/);
+    assert.match(wizardSource, /Guest count[\s\S]*?\(optional\)/);
+    assert.match(wizardSource, /flex flex-col gap-4 sm:gap-8/);
+    assert.match(wizardSource, /aria-controls="budget-flexibility-panel"/);
+    assert.match(
+      wizardSource,
+      /id="budget-flexibility-panel"\s+hidden=\{!isBudgetFlexibilityOpen\}/,
+    );
+    assert.match(
+      wizardSource,
+      /setShowBudgetFlexibility\(true\);\s*setFieldValue\("budgetFlexibility", option\.value\);/,
+    );
+    assert.match(wizardUiSource, /mb-4 rounded-\[1\.4rem\] border border-rose-200/);
+  });
 });

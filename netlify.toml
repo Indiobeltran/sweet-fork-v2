@@ -1,3 +1,21 @@
 [build]
   command = "npm run build"
   publish = ".next"
+
+[[redirects]]
+  from = "http://www.thesweetfork.com/*"
+  to = "https://thesweetfork.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://www.thesweetfork.com/*"
+  to = "https://thesweetfork.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "http://thesweetfork.com/*"
+  to = "https://thesweetfork.com/:splat"
+  status = 301
+  force = true

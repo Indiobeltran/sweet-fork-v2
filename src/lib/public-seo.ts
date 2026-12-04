@@ -19,7 +19,18 @@ export function buildCanonicalUrl(path: string) {
   // Assign the pathname without parsing it as a relative URL: a leading // in
   // a managed path must not be interpreted as a different host.
   canonical.pathname = source.pathname;
-  return canonical.toString();
+  return canonical.pathname === "/" ? canonical.origin : canonical.toString();
+}
+
+export function buildCanonicalTrailingSlashRedirectUrl(
+  pathname: string,
+  search = "",
+) {
+  const canonical = new URL(canonicalSiteUrl);
+  const trimmedPath = pathname.replace(/\/+$/, "");
+  canonical.pathname = trimmedPath.length > 0 ? trimmedPath : "/";
+  canonical.search = search;
+  return canonical;
 }
 
 export function buildBrandedTitle(title: string, suffix: string) {
