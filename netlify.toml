@@ -19,3 +19,26 @@
   to = "https://thesweetfork.com/:splat"
   status = 301
   force = true
+
+# Production default Netlify address only. Deploy previews
+# (deploy-preview-*--sweet-fork-v2.netlify.app) and branch deploys
+# (<branch>--sweet-fork-v2.netlify.app) use different hosts and are untouched.
+[[redirects]]
+  from = "https://sweet-fork-v2.netlify.app/*"
+  to = "https://thesweetfork.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "http://sweet-fork-v2.netlify.app/*"
+  to = "https://thesweetfork.com/:splat"
+  status = 301
+  force = true
+
+[context.deploy-preview.environment]
+  NEXT_PUBLIC_DEPLOY_CONTEXT = "deploy-preview"
+  NEXT_PUBLIC_GA_DEBUG_MODE = "true"
+
+[context.branch-deploy.environment]
+  NEXT_PUBLIC_DEPLOY_CONTEXT = "branch-deploy"
+  NEXT_PUBLIC_GA_DEBUG_MODE = "true"

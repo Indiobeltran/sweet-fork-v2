@@ -1,14 +1,24 @@
 "use client";
 
 import { ArrowUp } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
 export function BackToTopButton() {
+  const pathname = usePathname();
   const [isVisible, setIsVisible] = useState(false);
+  const shouldHide =
+    process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true" &&
+    pathname === "/start-order";
 
   useEffect(() => {
+    if (shouldHide) {
+      setIsVisible(false);
+      return;
+    }
+
     const updateVisibility = () => {
       setIsVisible(window.scrollY > Math.max(window.innerHeight * 1.6, 640));
     };
@@ -21,7 +31,11 @@ export function BackToTopButton() {
       window.removeEventListener("scroll", updateVisibility);
       window.removeEventListener("resize", updateVisibility);
     };
-  }, []);
+  }, [shouldHide]);
+
+  if (shouldHide) {
+    return null;
+  }
 
   return (
     <button

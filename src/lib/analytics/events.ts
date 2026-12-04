@@ -1,6 +1,9 @@
 import type { BudgetRangeValue, ProductType } from "@/types/domain";
 
-export const INQUIRY_FORM_VERSION = "inquiry_wizard_v3" as const;
+export const INQUIRY_FORM_VERSION =
+  process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true"
+    ? "inquiry_wizard_v4"
+    : "inquiry_wizard_v3";
 
 export const inquiryAnalyticsSteps = [
   { id: "event_details", name: "Event Details" },
@@ -10,7 +13,16 @@ export const inquiryAnalyticsSteps = [
   { id: "review_submit", name: "Review & Submit" },
 ] as const;
 
+export const inquiryAnalyticsStepsV4 = [
+  { id: "select_desserts", name: "Select Desserts", stepNumber: 1 },
+  { id: "event_details", name: "Event Details", stepNumber: 2 },
+  { id: "customize_items", name: "Customize Items", stepNumber: 3 },
+  { id: "style_inspiration", name: "Style & Inspiration", stepNumber: 4 },
+  { id: "review_submit", name: "Review & Submit", stepNumber: 5 },
+] as const;
+
 export type InquiryStepId = (typeof inquiryAnalyticsSteps)[number]["id"];
+export type InquiryAnalyticsStepId = InquiryStepId;
 export type InquiryStepName = (typeof inquiryAnalyticsSteps)[number]["name"];
 
 export const inquiryValidationErrorCodes = [
@@ -122,6 +134,7 @@ export type AnalyticsRuntimeInput = {
   measurementId: string | undefined;
   nodeEnv: string | undefined;
   pathname: string;
+  previewDebugMode?: boolean;
 };
 
 // This queue is document-local; no analytics payload is persisted to storage.
@@ -134,9 +147,18 @@ type AnalyticsEventPayload = {
 };
 
 export type AnalyticsRuntimeState =
-  | { enabled: true; reason: "enabled" }
+  | { enabled: true; reason: "enabled"; debugMode?: false }
+  | {
+      enabled: true;
+      reason: "preview_debug_mode";
+      debugMode: true;
+      measurementId: string;
+      hostname: string;
+      pathname: string;
+    }
   | {
       enabled: false;
+      debugMode?: false;
       reason:
         | "admin_path"
         | "local_host"
@@ -239,6 +261,17 @@ export function isAnalyticsEventName(value: string): value is AnalyticsEventName
 
 export function getInquiryAnalyticsStep(stepIndex: number) {
   return inquiryAnalyticsSteps[stepIndex] ?? inquiryAnalyticsSteps[0];
+}
+
+export function getInquiryAnalyticsStepV4(stepIndex: number) {
+  return inquiryAnalyticsStepsV4[stepIndex] ?? inquiryAnalyticsStepsV4[0];
+}
+
+export function getInquiryAnalyticsStepByIdV4(stepId: InquiryAnalyticsStepId) {
+  return (
+    inquiryAnalyticsStepsV4.find((step) => step.id === stepId) ??
+    inquiryAnalyticsStepsV4[0]
+  );
 }
 
 export function createInquiryAnalyticsSession(): InquiryAnalyticsSession {
@@ -409,8 +442,11 @@ export function getAnalyticsRuntimeState({
   measurementId,
   nodeEnv,
   pathname,
+  previewDebugMode = false,
 }: AnalyticsRuntimeInput): AnalyticsRuntimeState {
-  if (!measurementId?.trim()) {
+  const trimmedMeasurementId = measurementId?.trim();
+
+  if (!trimmedMeasurementId) {
     return { enabled: false, reason: "missing_measurement_id" };
   }
 
@@ -432,11 +468,26 @@ export function getAnalyticsRuntimeState({
     return { enabled: false, reason: "local_host" };
   }
 
-  if (!canonicalProductionHosts.has(normalizedHost)) {
-    return { enabled: false, reason: "preview_or_temporary_host" };
+  if (canonicalProductionHosts.has(normalizedHost)) {
+    return { enabled: true, reason: "enabled" };
   }
 
-  return { enabled: true, reason: "enabled" };
+  if (
+    previewDebugMode === true &&
+    normalizedHost.length > ".netlify.app".length &&
+    normalizedHost.endsWith(".netlify.app")
+  ) {
+    return {
+      enabled: true,
+      reason: "preview_debug_mode",
+      debugMode: true,
+      measurementId: trimmedMeasurementId,
+      hostname: normalizedHost,
+      pathname,
+    };
+  }
+
+  return { enabled: false, reason: "preview_or_temporary_host" };
 }
 
 function getPageViewStore() {
@@ -455,13 +506,21 @@ export function normalizeAnalyticsPagePath(path: string) {
   }
 }
 
-export function getGoogleAnalyticsInitScript(measurementId: string) {
+export function getGoogleAnalyticsInitScript(
+  measurementId: string,
+  options?: { debugMode?: boolean },
+) {
+  const configLine =
+    options?.debugMode === true
+      ? `gtag('config', '${measurementId}', { send_page_view: false, debug_mode: true, traffic_type: 'internal' });`
+      : `gtag('config', '${measurementId}', { send_page_view: false });`;
+
   return `
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
           window.gtag = window.gtag || gtag;
           gtag('js', new Date());
-          gtag('config', '${measurementId}', { send_page_view: false });
+          ${configLine}
         `;
 }
 

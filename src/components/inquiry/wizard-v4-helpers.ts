@@ -1,0 +1,1526 @@
+import type { AnalyticsParams } from "@/lib/analytics/events";
+import { getBudgetBucket, getLeadTimeBucket } from "@/lib/analytics/events";
+import { getBusinessDateKey } from "@/lib/business-time";
+import {
+  faqItems,
+  pricingMatrix,
+  productPageContent,
+  productTypesForForms,
+  siteConfig,
+} from "@/lib/content/site-content";
+import {
+  INQUIRY_STEP_ORDER_V4,
+  buildV4DessertCardDetails,
+  extractV4FlavorChipsForProduct,
+  type InquiryWizardV4StepId,
+  type V4DessertCardDetails,
+} from "@/lib/inquiries/config";
+import type { InquirySubmissionResponse } from "@/lib/inquiries/types";
+import {
+  createEmptyInquiryValues,
+  inquiryContactSchema,
+  inquiryEventDetailsSchema,
+  inquiryInspirationSchema,
+  inquiryItemSchema,
+  inquirySchema,
+  inquirySelectionSchema,
+  normalizeInquiryFormValues,
+  type InquiryFormValues,
+} from "@/lib/validations/inquiry";
+import {
+  MAX_INSPIRATION_NOTES_LENGTH,
+  MAX_ITEM_COLOR_PALETTE_LENGTH,
+} from "@/lib/validations/inquiry-limits";
+import { normalizeInspirationLinks } from "@/lib/validations/inspiration-links";
+import { sanitizeOptionalTextValue } from "@/lib/validations/text";
+import {
+  budgetFlexibilityValues,
+  budgetRangeValues,
+  productTypes,
+  type FulfillmentMethod,
+  type ProductType,
+} from "@/types/domain";
+import { flattenIssues, type ErrorMap } from "@/components/inquiry/wizard-helpers";
+import { parseWizardDraft, wizardDraftStorageKey } from "@/components/inquiry/wizard-state";
+
+export const TIME_WINDOW_OPTIONS = [
+  { value: "morning", label: "Morning (9 a.m. to 12 p.m.)" },
+  { value: "midday", label: "Midday (12 to 3 p.m.)" },
+  { value: "afternoon", label: "Afternoon (3 to 6 p.m.)" },
+  { value: "evening", label: "Evening (after 6 p.m.)" },
+] as const;
+
+export type TimeWindowValue = (typeof TIME_WINDOW_OPTIONS)[number]["value"];
+
+export const DIETARY_CHIP_OPTIONS = [
+  "Gluten-free",
+  "Nut-free",
+  "Dairy-free",
+  "Egg-free",
+  "Vegan",
+  "Other",
+] as const;
+
+export type DietaryChipOption = (typeof DIETARY_CHIP_OPTIONS)[number];
+
+export const MAX_VENUE_ADDRESS_LENGTH = 200;
+export const MAX_DIETARY_OTHER_LENGTH = 80;
+export const MAX_ADDITIONAL_NOTES_LENGTH = 2000;
+export const MAX_FLAVOR_NOTES_LENGTH = 600;
+
+export const WIZARD_DRAFT_V2_STORAGE_KEY = `${wizardDraftStorageKey}:v2`;
+export const WIZARD_DRAFT_V2_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const WIZARD_DRAFT_V2_VERSION = 2 as const;
+
+export type WizardV4Logistics = {
+  timeWindow?: TimeWindowValue;
+  venueAddress?: string;
+  dietaryChips?: DietaryChipOption[];
+  dietaryOther?: string;
+};
+
+export type LeadTimeNotice = {
+  primaryMessage: string;
+  urgentLine?: string;
+};
+
+export type WizardDraftV2 = {
+  version: typeof WIZARD_DRAFT_V2_VERSION;
+  savedAt: string;
+  currentStepId: InquiryWizardV4StepId;
+  activeItemType: ProductType | null;
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  freeTextNote?: string;
+};
+
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const PREFERRED_TIME_PREFIX = "Preferred time: ";
+const DELIVERY_VENUE_PREFIX = "Delivery address or venue: ";
+const DIETARY_NEEDS_PREFIX = "Dietary needs: ";
+
+const dateKeyPattern = /^(\d{4})-(\d{2})-(\d{2})$/;
+const countFieldPattern =
+  /^orderItems\.(\d+)\.(servings|weddingServings|cupcakeCount|cookieCount|macaronCount|kitCount)$/;
+
+const timeWindowByValue = new Map<string, (typeof TIME_WINDOW_OPTIONS)[number]>(
+  TIME_WINDOW_OPTIONS.map((option) => [option.value, option]),
+);
+const timeWindowByLabel = new Map<string, TimeWindowValue>(
+  TIME_WINDOW_OPTIONS.map((option) => [option.label, option.value]),
+);
+const dietaryChipSet = new Set<string>(DIETARY_CHIP_OPTIONS);
+const nonOtherDietaryChipSet = new Set<string>(
+  DIETARY_CHIP_OPTIONS.filter((chip) => chip !== "Other"),
+);
+const v4StepIdSet = new Set<string>(INQUIRY_STEP_ORDER_V4);
+const productTypeSet = new Set<string>(productTypes);
+const budgetRangeSet = new Set<string>(budgetRangeValues);
+const budgetFlexibilitySet = new Set<string>(budgetFlexibilityValues);
+const fulfillmentMethodSet = new Set<string>(["pickup", "delivery"]);
+const preferredContactSet = new Set<string>(["email", "text", "phone"]);
+
+const V1_INDEX_TO_STEP_ID: readonly InquiryWizardV4StepId[] = [
+  "event_details",
+  "select_desserts",
+  "customize_items",
+  "style_inspiration",
+  "review_submit",
+];
+
+const formLabelByProductType = new Map<ProductType, string>(
+  productTypesForForms.map((entry) => [entry.value, entry.label]),
+);
+
+export function getV4DessertCardDetails(
+  productType: ProductType,
+  catalogStartingAt?: number,
+): V4DessertCardDetails {
+  return buildV4DessertCardDetails(
+    productType,
+    { pricingMatrix, productTypesForForms },
+    catalogStartingAt,
+  );
+}
+
+export function getV4FlavorChipsForProduct(productType: ProductType): string[] {
+  return extractV4FlavorChipsForProduct(productType, {
+    productPageContent,
+    faqItems,
+  });
+}
+
+export function createInitialWizardV4Values(): InquiryFormValues {
+  return {
+    ...createEmptyInquiryValues(),
+    preferredContact: "text",
+  };
+}
+
+export function createEmptyWizardV4Logistics(): WizardV4Logistics {
+  return {
+    timeWindow: undefined,
+    venueAddress: undefined,
+    dietaryChips: [],
+    dietaryOther: undefined,
+  };
+}
+
+export function buildStructuredLogisticsLines(
+  logistics: WizardV4Logistics,
+  fulfillmentMethod: FulfillmentMethod,
+): string[] {
+  const lines: string[] = [];
+
+  if (logistics.timeWindow) {
+    const option = timeWindowByValue.get(logistics.timeWindow);
+    if (option) {
+      lines.push(`${PREFERRED_TIME_PREFIX}${option.label}`);
+    }
+  }
+
+  if (fulfillmentMethod === "delivery") {
+    const venue = sanitizeOptionalTextValue(logistics.venueAddress)
+      ?.slice(0, MAX_VENUE_ADDRESS_LENGTH)
+      .trim();
+    if (venue) {
+      lines.push(`${DELIVERY_VENUE_PREFIX}${venue}`);
+    }
+  }
+
+  const selectedDietary = new Set(logistics.dietaryChips ?? []);
+  const dietaryItems: string[] = [];
+
+  for (const chip of DIETARY_CHIP_OPTIONS) {
+    if (!selectedDietary.has(chip)) {
+      continue;
+    }
+
+    if (chip === "Other") {
+      const otherText = sanitizeOptionalTextValue(logistics.dietaryOther)
+        ?.slice(0, MAX_DIETARY_OTHER_LENGTH)
+        .trim();
+      if (otherText) {
+        dietaryItems.push(`Other: ${otherText}`);
+      }
+    } else {
+      dietaryItems.push(chip);
+    }
+  }
+
+  if (dietaryItems.length > 0) {
+    lines.push(`${DIETARY_NEEDS_PREFIX}${dietaryItems.join(", ")}`);
+  }
+
+  return lines;
+}
+
+function joinLinesWithinLimit(
+  lines: readonly string[],
+  maxLength: number,
+): { text: string; overflow: boolean } {
+  const full = lines.join("\n");
+  if (full.length <= maxLength) {
+    return { text: full, overflow: false };
+  }
+
+  const kept: string[] = [];
+  let currentLength = 0;
+
+  for (const line of lines) {
+    const separatorLength = kept.length > 0 ? 1 : 0;
+    if (currentLength + separatorLength + line.length <= maxLength) {
+      kept.push(line);
+      currentLength += separatorLength + line.length;
+    } else {
+      break;
+    }
+  }
+
+  return { text: kept.join("\n"), overflow: true };
+}
+
+export function getAdditionalNotesRemainingLength(
+  logistics: WizardV4Logistics,
+  fulfillmentMethod: FulfillmentMethod,
+): {
+  maxFreeTextLength: number;
+  structuredBlock: string;
+  structuredOverflow: boolean;
+} {
+  const lines = buildStructuredLogisticsLines(logistics, fulfillmentMethod);
+
+  if (lines.length === 0) {
+    return {
+      maxFreeTextLength: MAX_ADDITIONAL_NOTES_LENGTH,
+      structuredBlock: "",
+      structuredOverflow: false,
+    };
+  }
+
+  const { text, overflow } = joinLinesWithinLimit(
+    lines,
+    MAX_ADDITIONAL_NOTES_LENGTH,
+  );
+
+  if (overflow || text.length + 2 >= MAX_ADDITIONAL_NOTES_LENGTH) {
+    return {
+      maxFreeTextLength: 0,
+      structuredBlock: text,
+      structuredOverflow: true,
+    };
+  }
+
+  return {
+    maxFreeTextLength: MAX_ADDITIONAL_NOTES_LENGTH - text.length - 2,
+    structuredBlock: text,
+    structuredOverflow: false,
+  };
+}
+
+export function composeAdditionalNotes(
+  logistics: WizardV4Logistics,
+  fulfillmentMethod: FulfillmentMethod,
+  freeText?: string,
+): {
+  value: string | undefined;
+  freeTextTruncated: boolean;
+  structuredOverflow: boolean;
+} {
+  const lines = buildStructuredLogisticsLines(logistics, fulfillmentMethod);
+  const cleanFree = sanitizeOptionalTextValue(freeText, { multiline: true });
+
+  if (lines.length === 0 && !cleanFree) {
+    return {
+      value: undefined,
+      freeTextTruncated: false,
+      structuredOverflow: false,
+    };
+  }
+
+  if (lines.length === 0 && cleanFree) {
+    const truncated = cleanFree.length > MAX_ADDITIONAL_NOTES_LENGTH;
+    const value = cleanFree.slice(0, MAX_ADDITIONAL_NOTES_LENGTH).trim() || undefined;
+    return {
+      value,
+      freeTextTruncated: truncated,
+      structuredOverflow: false,
+    };
+  }
+
+  const { text: structured, overflow } = joinLinesWithinLimit(
+    lines,
+    MAX_ADDITIONAL_NOTES_LENGTH,
+  );
+
+  if (!cleanFree) {
+    return {
+      value: structured || undefined,
+      freeTextTruncated: false,
+      structuredOverflow: overflow,
+    };
+  }
+
+  if (overflow || structured.length + 2 >= MAX_ADDITIONAL_NOTES_LENGTH) {
+    return {
+      value: structured || undefined,
+      freeTextTruncated: true,
+      structuredOverflow: true,
+    };
+  }
+
+  const remaining = MAX_ADDITIONAL_NOTES_LENGTH - structured.length - 2;
+  if (cleanFree.length <= remaining) {
+    return {
+      value: `${structured}\n\n${cleanFree}`,
+      freeTextTruncated: false,
+      structuredOverflow: false,
+    };
+  }
+
+  const truncatedFree = cleanFree.slice(0, remaining).trimEnd();
+  return {
+    value: truncatedFree ? `${structured}\n\n${truncatedFree}` : structured,
+    freeTextTruncated: true,
+    structuredOverflow: false,
+  };
+}
+
+function parseDietaryNeedsBody(
+  body: string,
+): { chips: DietaryChipOption[]; other?: string } | null {
+  if (!body) {
+    return null;
+  }
+
+  let knownTokens: string[] = [];
+  let otherText: string | undefined;
+
+  if (body.startsWith("Other: ")) {
+    otherText = body.slice("Other: ".length).trim();
+  } else {
+    const otherMarkerIndex = body.indexOf(", Other: ");
+    if (otherMarkerIndex !== -1) {
+      knownTokens = body
+        .slice(0, otherMarkerIndex)
+        .split(",")
+        .map((token) => token.trim());
+      otherText = body.slice(otherMarkerIndex + ", Other: ".length).trim();
+    } else {
+      knownTokens = body.split(",").map((token) => token.trim());
+    }
+  }
+
+  const matchedChips: DietaryChipOption[] = [];
+  const seen = new Set<string>();
+
+  for (const token of knownTokens) {
+    if (!nonOtherDietaryChipSet.has(token)) {
+      return null;
+    }
+    if (!seen.has(token)) {
+      seen.add(token);
+      matchedChips.push(token as DietaryChipOption);
+    }
+  }
+
+  if (otherText !== undefined) {
+    if (otherText.length === 0 || otherText.length > MAX_DIETARY_OTHER_LENGTH) {
+      return null;
+    }
+    matchedChips.push("Other");
+  }
+
+  if (matchedChips.length === 0) {
+    return null;
+  }
+
+  return {
+    chips: matchedChips,
+    other: otherText,
+  };
+}
+
+export function parseAdditionalNotesToLogistics(additionalNotes?: string): {
+  logistics: WizardV4Logistics;
+  freeText: string;
+} {
+  const logistics = createEmptyWizardV4Logistics();
+
+  if (!additionalNotes) {
+    return { logistics, freeText: "" };
+  }
+
+  const rawLines = additionalNotes.replace(/\r\n?/g, "\n").split("\n");
+  const remainingLines: string[] = [];
+
+  for (const line of rawLines) {
+    const trimmed = line.trim();
+
+    if (!logistics.timeWindow && trimmed.startsWith(PREFERRED_TIME_PREFIX)) {
+      const label = trimmed.slice(PREFERRED_TIME_PREFIX.length).trim();
+      const matchedTime = timeWindowByLabel.get(label);
+      if (matchedTime) {
+        logistics.timeWindow = matchedTime;
+        continue;
+      }
+    }
+
+    if (!logistics.venueAddress && trimmed.startsWith(DELIVERY_VENUE_PREFIX)) {
+      const venue = trimmed.slice(DELIVERY_VENUE_PREFIX.length).trim();
+      if (venue.length > 0 && venue.length <= MAX_VENUE_ADDRESS_LENGTH) {
+        logistics.venueAddress = venue;
+        continue;
+      }
+    }
+
+    if (
+      (logistics.dietaryChips?.length ?? 0) === 0 &&
+      trimmed.startsWith(DIETARY_NEEDS_PREFIX)
+    ) {
+      const body = trimmed.slice(DIETARY_NEEDS_PREFIX.length).trim();
+      const parsedDietary = parseDietaryNeedsBody(body);
+      if (parsedDietary) {
+        logistics.dietaryChips = parsedDietary.chips;
+        logistics.dietaryOther = parsedDietary.other;
+        continue;
+      }
+    }
+
+    remainingLines.push(line);
+  }
+
+  const freeText = remainingLines
+    .join("\n")
+    .replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "")
+    .trim();
+
+  return { logistics, freeText };
+}
+
+export function serializeFlavorNotes(
+  selectedChips: readonly string[],
+  customText: string,
+): string | undefined {
+  const seen = new Set<string>();
+  const cleanChips: string[] = [];
+
+  for (const chip of selectedChips) {
+    const trimmed = chip.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      cleanChips.push(trimmed);
+    }
+  }
+
+  const cleanCustom = customText.trim();
+  const chipsPart = cleanChips.join(", ");
+
+  let combined = "";
+  if (chipsPart && cleanCustom) {
+    combined = `${chipsPart}. ${cleanCustom}`;
+  } else if (chipsPart) {
+    combined = chipsPart;
+  } else if (cleanCustom) {
+    combined = cleanCustom;
+  }
+
+  const capped = combined.trim().slice(0, MAX_FLAVOR_NOTES_LENGTH).trim();
+  return capped.length > 0 ? capped : undefined;
+}
+
+export function parseFlavorNotes(
+  flavorNotes: string | undefined,
+  chipOptions: readonly string[],
+): { selectedChips: string[]; customText: string } {
+  const trimmed = flavorNotes?.trim() ?? "";
+
+  if (!trimmed) {
+    return { selectedChips: [], customText: "" };
+  }
+
+  if (chipOptions.length === 0) {
+    return { selectedChips: [], customText: trimmed };
+  }
+
+  const optionSet = new Set<string>(chipOptions);
+  const parseExactChipList = (candidate: string): string[] | null => {
+    const tokens = candidate.split(", ").map((token) => token.trim());
+    if (tokens.length === 0) {
+      return null;
+    }
+
+    const seen = new Set<string>();
+    const matched: string[] = [];
+
+    for (const token of tokens) {
+      if (!optionSet.has(token)) {
+        return null;
+      }
+      if (!seen.has(token)) {
+        seen.add(token);
+        matched.push(token);
+      }
+    }
+
+    return matched;
+  };
+
+  const separatorIndex = trimmed.indexOf(". ");
+  if (separatorIndex !== -1) {
+    const prefix = trimmed.slice(0, separatorIndex);
+    const matchedChips = parseExactChipList(prefix);
+    if (matchedChips) {
+      return {
+        selectedChips: matchedChips,
+        customText: trimmed.slice(separatorIndex + 2).trim(),
+      };
+    }
+  }
+
+  const allChips = parseExactChipList(trimmed);
+  if (allChips) {
+    return {
+      selectedChips: allChips,
+      customText: "",
+    };
+  }
+
+  return {
+    selectedChips: [],
+    customText: trimmed,
+  };
+}
+
+function parseCalendarDateKeyUtcMs(dateKey: string): number | null {
+  const match = dateKeyPattern.exec(dateKey.trim());
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcMs = Date.UTC(year, month - 1, day);
+  const check = new Date(utcMs);
+
+  if (
+    Number.isNaN(utcMs) ||
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return utcMs;
+}
+
+export function getLeadTimeNotice(
+  eventDate: string,
+  orderItems: InquiryFormValues["orderItems"],
+  todayDateKey?: string,
+): LeadTimeNotice | null {
+  if (!eventDate) {
+    return null;
+  }
+
+  const eventUtcMs = parseCalendarDateKeyUtcMs(eventDate);
+  const todayUtcMs = parseCalendarDateKeyUtcMs(
+    todayDateKey ?? getBusinessDateKey(),
+  );
+
+  if (eventUtcMs === null || todayUtcMs === null) {
+    return null;
+  }
+
+  const daysOut = Math.round((eventUtcMs - todayUtcMs) / (24 * 60 * 60 * 1000));
+  if (daysOut < 0) {
+    return null;
+  }
+
+  const hasWedding = orderItems.some(
+    (item) => item.productType === "wedding-cake",
+  );
+
+  let primaryMessage: string | null = null;
+  if (hasWedding && daysOut < 28) {
+    primaryMessage =
+      "Wedding inquiries are best submitted 4 to 6 weeks ahead. Send your request and Melissa will confirm availability.";
+  } else if (daysOut < 14) {
+    primaryMessage =
+      "Short notice: rush orders may be accommodated with less than 2 weeks notice, subject to availability, and can include a rush fee of up to 25%. Send your request and Melissa will confirm quickly.";
+  }
+
+  if (!primaryMessage) {
+    return null;
+  }
+
+  if (daysOut <= 2) {
+    return {
+      primaryMessage,
+      urgentLine: `For events in the next 2 days, a text to ${siteConfig.phone} is the fastest way to check.`,
+    };
+  }
+
+  return { primaryMessage };
+}
+
+export function buildWizardV4Payload(
+  values: InquiryFormValues,
+  logistics: WizardV4Logistics,
+  options: {
+    linkFallbackEnabled: boolean;
+    freeTextNote?: string;
+  },
+): {
+  values: InquiryFormValues;
+  linksPausedNoteVisible: boolean;
+} {
+  const overallPalette = values.colorPalette?.trim();
+  const canPropagatePalette = Boolean(
+    overallPalette && overallPalette.length <= MAX_ITEM_COLOR_PALETTE_LENGTH,
+  );
+
+  const orderItems = values.orderItems.map((item) => {
+    if (canPropagatePalette && !item.colorPalette?.trim()) {
+      return {
+        ...item,
+        colorPalette: overallPalette,
+      };
+    }
+
+    return { ...item };
+  });
+
+  let inspirationLinks = values.inspirationLinks;
+  let inspirationText = values.inspirationText;
+  let linksPausedNoteVisible = false;
+
+  if (!options.linkFallbackEnabled) {
+    const existingLinks = normalizeInspirationLinks(values.inspirationLinks);
+    inspirationLinks = [];
+
+    if (existingLinks.length > 0) {
+      const trimmedExistingText = values.inspirationText?.trim() ?? "";
+      const candidateText = `${
+        trimmedExistingText ? `${trimmedExistingText}\n\nLinks:\n` : "Links:\n"
+      }${existingLinks.join("\n")}`;
+
+      if (candidateText.length <= MAX_INSPIRATION_NOTES_LENGTH) {
+        inspirationText = candidateText;
+      } else {
+        linksPausedNoteVisible = true;
+      }
+    }
+  }
+
+  const composedNotes = composeAdditionalNotes(
+    logistics,
+    values.fulfillmentMethod,
+    options.freeTextNote ?? values.additionalNotes,
+  );
+
+  const normalized = normalizeInquiryFormValues({
+    ...values,
+    deliveryZip:
+      values.fulfillmentMethod === "delivery" ? values.deliveryZip : undefined,
+    instagramHandle: undefined,
+    orderItems,
+    inspirationLinks,
+    inspirationText,
+    additionalNotes: composedNotes.value,
+  });
+
+  return {
+    values: normalized,
+    linksPausedNoteVisible,
+  };
+}
+
+function applyV4OrderItemValidation(
+  orderItems: InquiryFormValues["orderItems"],
+  errors: ErrorMap,
+) {
+  orderItems.forEach((item, index) => {
+    const prefix = `orderItems.${index}`;
+    const result = inquiryItemSchema.safeParse(item);
+
+    if (!result.success) {
+      const itemErrors = flattenIssues(result.error.issues);
+      Object.entries(itemErrors).forEach(([key, message]) => {
+        const fullKey = key ? `${prefix}.${key}` : prefix;
+        if (!errors[fullKey]) {
+          errors[fullKey] = message;
+        }
+      });
+    }
+
+    if (item.productType === "wedding-cake") {
+      const effectiveServings = item.weddingServings ?? item.servings;
+      if (effectiveServings === undefined || effectiveServings < 20) {
+        delete errors[`${prefix}.servings`];
+        errors[`${prefix}.weddingServings`] =
+          "Wedding cakes start at 20 servings. Enter 20 or more.";
+      }
+    } else if (item.productType === "custom-cake") {
+      if (item.servings === undefined || item.servings < 1) {
+        errors[`${prefix}.servings`] = "Add an estimated serving count.";
+      }
+    } else if (item.productType === "cupcakes") {
+      if (item.cupcakeCount === undefined || item.cupcakeCount < 12) {
+        errors[`${prefix}.cupcakeCount`] = "Cupcakes start at 1 dozen (12).";
+      }
+    } else if (item.productType === "sugar-cookies") {
+      if (item.cookieCount === undefined || item.cookieCount < 12) {
+        errors[`${prefix}.cookieCount`] =
+          "Cookies are made by the dozen. Enter 12 or more.";
+      }
+    } else if (item.productType === "macarons") {
+      if (item.macaronCount === undefined || item.macaronCount < 12) {
+        errors[`${prefix}.macaronCount`] = "Macarons start at 1 dozen (12).";
+      }
+    } else if (item.productType === "diy-kit") {
+      if (item.kitCount === undefined || item.kitCount < 1 || item.kitCount > 40) {
+        errors[`${prefix}.kitCount`] = "Choose 1 to 40 kits.";
+      }
+    }
+  });
+}
+
+export function validateWizardV4ContactFields(
+  values: InquiryFormValues,
+  logistics: WizardV4Logistics = createEmptyWizardV4Logistics(),
+  options: { linkFallbackEnabled: boolean; freeTextNote?: string } = {
+    linkFallbackEnabled: true,
+  },
+): ErrorMap {
+  const { values: prepared } = buildWizardV4Payload(values, logistics, options);
+  const result = inquiryContactSchema.safeParse({
+    customerName: prepared.customerName,
+    customerEmail: prepared.customerEmail,
+    customerPhone: prepared.customerPhone,
+    instagramHandle: prepared.instagramHandle,
+    preferredContact: prepared.preferredContact,
+    howDidYouHear: prepared.howDidYouHear,
+    additionalNotes: prepared.additionalNotes,
+  });
+
+  return result.success ? {} : flattenIssues(result.error.issues);
+}
+
+export function validateWizardV4Step(
+  stepId: InquiryWizardV4StepId,
+  values: InquiryFormValues,
+  logistics: WizardV4Logistics = createEmptyWizardV4Logistics(),
+  options: { linkFallbackEnabled: boolean; freeTextNote?: string } = {
+    linkFallbackEnabled: true,
+  },
+): ErrorMap {
+  const { values: prepared } = buildWizardV4Payload(values, logistics, options);
+
+  if (stepId === "select_desserts") {
+    const result = inquirySelectionSchema.safeParse({
+      orderItems: prepared.orderItems.map((item) => ({
+        productType: item.productType,
+      })),
+    });
+
+    return result.success ? {} : flattenIssues(result.error.issues);
+  }
+
+  if (stepId === "event_details") {
+    const result = inquiryEventDetailsSchema.safeParse({
+      eventType: prepared.eventType,
+      eventDate: prepared.eventDate,
+      guestCount: prepared.guestCount,
+      fulfillmentMethod: prepared.fulfillmentMethod,
+      deliveryZip: prepared.deliveryZip,
+      budgetRange: prepared.budgetRange,
+      budgetFlexibility: prepared.budgetFlexibility,
+    });
+
+    return result.success ? {} : flattenIssues(result.error.issues);
+  }
+
+  if (stepId === "customize_items") {
+    if (prepared.orderItems.length === 0) {
+      return { orderItems: "Select at least one product to continue." };
+    }
+
+    const errors: ErrorMap = {};
+    applyV4OrderItemValidation(prepared.orderItems, errors);
+    return errors;
+  }
+
+  if (stepId === "style_inspiration") {
+    const result = inquiryInspirationSchema.safeParse({
+      colorPalette: prepared.colorPalette,
+      inspirationLinks: options.linkFallbackEnabled
+        ? prepared.inspirationLinks
+        : [],
+      inspirationText: prepared.inspirationText,
+    });
+
+    const errors = result.success ? {} : flattenIssues(result.error.issues);
+    if (!options.linkFallbackEnabled) {
+      delete errors.inspirationLinks;
+    }
+
+    return errors;
+  }
+
+  const fullResult = inquirySchema.safeParse(prepared);
+  const errors = fullResult.success
+    ? {}
+    : flattenIssues(fullResult.error.issues);
+
+  if (prepared.orderItems.length > 0) {
+    applyV4OrderItemValidation(prepared.orderItems, errors);
+  }
+
+  if (!options.linkFallbackEnabled) {
+    delete errors.inspirationLinks;
+  }
+
+  return errors;
+}
+
+export function isErrorForStepIdV4(
+  fieldKey: string,
+  stepId: InquiryWizardV4StepId,
+): boolean {
+  if (stepId === "select_desserts") {
+    return fieldKey === "orderItems";
+  }
+
+  if (stepId === "event_details") {
+    return (
+      fieldKey.startsWith("event") ||
+      fieldKey.startsWith("guestCount") ||
+      fieldKey.startsWith("fulfillmentMethod") ||
+      fieldKey.startsWith("deliveryZip") ||
+      fieldKey.startsWith("budget")
+    );
+  }
+
+  if (stepId === "customize_items") {
+    return fieldKey.startsWith("orderItems.");
+  }
+
+  if (stepId === "style_inspiration") {
+    return (
+      fieldKey.startsWith("colorPalette") ||
+      fieldKey.startsWith("inspiration")
+    );
+  }
+
+  return (
+    fieldKey.startsWith("customer") ||
+    fieldKey.startsWith("instagram") ||
+    fieldKey.startsWith("preferredContact") ||
+    fieldKey.startsWith("howDidYouHear") ||
+    fieldKey.startsWith("additionalNotes")
+  );
+}
+
+export function findStepIdForErrorsV4(
+  errors: ErrorMap,
+): InquiryWizardV4StepId | null {
+  const keys = Object.keys(errors);
+
+  if (keys.length === 0) {
+    return null;
+  }
+
+  for (const stepId of INQUIRY_STEP_ORDER_V4) {
+    if (keys.some((key) => isErrorForStepIdV4(key, stepId))) {
+      return stepId;
+    }
+  }
+
+  return "review_submit";
+}
+
+function formatEnglishList(items: readonly string[]): string {
+  if (items.length === 0) {
+    return "";
+  }
+  if (items.length === 1) {
+    return items[0];
+  }
+  if (items.length === 2) {
+    return `${items[0]} and ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+export function getStepErrorMessageV4(
+  stepId: InquiryWizardV4StepId,
+  errors: ErrorMap = {},
+  orderItems?: InquiryFormValues["orderItems"],
+): string {
+  switch (stepId) {
+    case "select_desserts":
+      return "Pick at least one dessert to continue.";
+    case "event_details":
+      return "Please review the event details below before continuing.";
+    case "customize_items": {
+      if (orderItems && orderItems.length > 0) {
+        const failingProductTypes = new Set<ProductType>();
+
+        for (const key of Object.keys(errors)) {
+          const match = countFieldPattern.exec(key);
+          if (!match) {
+            continue;
+          }
+
+          const item = orderItems[Number(match[1])];
+          if (item) {
+            failingProductTypes.add(item.productType);
+          }
+        }
+
+        if (failingProductTypes.size > 0) {
+          const orderedTypes = productTypes.filter((productType) =>
+            failingProductTypes.has(productType),
+          );
+          const phrases = orderedTypes.map((productType) => {
+            const label = formLabelByProductType.get(productType) ?? productType;
+            return productType === "custom-cake" ||
+              productType === "wedding-cake"
+              ? `servings for ${label}`
+              : `a count for ${label}`;
+          });
+
+          return `Add ${formatEnglishList(phrases)} before continuing.`;
+        }
+      }
+
+      return "Please review the highlighted item details below before continuing.";
+    }
+    case "style_inspiration":
+      return "Please review the inspiration details below before continuing.";
+    case "review_submit":
+    default:
+      return "Please review the highlighted fields before submitting.";
+  }
+}
+
+export function getStepCompletedAnalyticsParamsV4(
+  stepId: InquiryWizardV4StepId,
+  values: InquiryFormValues,
+  leadTimeBucket?: string,
+): AnalyticsParams {
+  if (stepId === "event_details") {
+    return {
+      budget_bucket: getBudgetBucket(values.budgetRange),
+      delivery_method: values.fulfillmentMethod,
+      lead_time_bucket: leadTimeBucket ?? getLeadTimeBucket(values.eventDate),
+    };
+  }
+
+  if (stepId === "style_inspiration") {
+    return {
+      selected_product_count: values.orderItems.length,
+      has_inspiration_links: values.inspirationLinks.length > 0,
+    };
+  }
+
+  return {
+    selected_product_count: values.orderItems.length,
+  };
+}
+
+function getRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function getSafeProductType(value: unknown): ProductType | null {
+  return typeof value === "string" && productTypeSet.has(value)
+    ? (value as ProductType)
+    : null;
+}
+
+function getOptionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function getFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function getEnumValue<T extends string>(
+  value: unknown,
+  allowedValues: Set<string>,
+  fallback: T,
+): T {
+  return typeof value === "string" && allowedValues.has(value)
+    ? (value as T)
+    : fallback;
+}
+
+function parseDraftV2OrderItem(
+  value: unknown,
+): InquiryFormValues["orderItems"][number] | null {
+  const source = getRecord(value);
+  const productType = getSafeProductType(source.productType);
+
+  if (!productType) {
+    return null;
+  }
+
+  return {
+    productType,
+    quantity: getFiniteNumber(source.quantity) ?? 1,
+    servings: getFiniteNumber(source.servings),
+    flavorNotes: getOptionalString(source.flavorNotes),
+    designNotes: getOptionalString(source.designNotes),
+    inspirationNotes: getOptionalString(source.inspirationNotes),
+    sizeLabel: getOptionalString(source.sizeLabel),
+    tiers: getFiniteNumber(source.tiers),
+    shape: getOptionalString(source.shape) as InquiryFormValues["orderItems"][number]["shape"],
+    icingStyle: getOptionalString(
+      source.icingStyle,
+    ) as InquiryFormValues["orderItems"][number]["icingStyle"],
+    cupcakeCount: getFiniteNumber(source.cupcakeCount),
+    cookieCount: getFiniteNumber(source.cookieCount),
+    macaronCount: getFiniteNumber(source.macaronCount),
+    kitCount: getFiniteNumber(source.kitCount),
+    weddingServings: getFiniteNumber(source.weddingServings),
+    topperText: getOptionalString(source.topperText),
+    colorPalette: getOptionalString(source.colorPalette),
+  };
+}
+
+function parseDraftV2Values(value: unknown): InquiryFormValues {
+  const defaults = createInitialWizardV4Values();
+  const source = getRecord(value);
+  const orderItems = Array.isArray(source.orderItems)
+    ? source.orderItems
+        .map(parseDraftV2OrderItem)
+        .filter((item): item is InquiryFormValues["orderItems"][number] =>
+          Boolean(item),
+        )
+    : [];
+  const inspirationLinks = Array.isArray(source.inspirationLinks)
+    ? source.inspirationLinks.filter(
+        (entry): entry is string => typeof entry === "string",
+      )
+    : [];
+
+  return {
+    ...defaults,
+    eventType: typeof source.eventType === "string" ? source.eventType : "",
+    eventDate: typeof source.eventDate === "string" ? source.eventDate : "",
+    guestCount: getFiniteNumber(source.guestCount),
+    fulfillmentMethod: getEnumValue(
+      source.fulfillmentMethod,
+      fulfillmentMethodSet,
+      defaults.fulfillmentMethod,
+    ),
+    deliveryZip: getOptionalString(source.deliveryZip),
+    budgetRange: getEnumValue(
+      source.budgetRange,
+      budgetRangeSet,
+      defaults.budgetRange,
+    ),
+    budgetFlexibility: getEnumValue(
+      source.budgetFlexibility,
+      budgetFlexibilitySet,
+      defaults.budgetFlexibility,
+    ),
+    orderItems,
+    colorPalette: getOptionalString(source.colorPalette),
+    inspirationLinks,
+    inspirationText: getOptionalString(source.inspirationText),
+    customerName:
+      typeof source.customerName === "string" ? source.customerName : "",
+    customerEmail:
+      typeof source.customerEmail === "string" ? source.customerEmail : "",
+    customerPhone:
+      typeof source.customerPhone === "string" ? source.customerPhone : "",
+    instagramHandle: getOptionalString(source.instagramHandle),
+    preferredContact: getEnumValue(
+      source.preferredContact,
+      preferredContactSet,
+      defaults.preferredContact,
+    ),
+    howDidYouHear: getOptionalString(source.howDidYouHear),
+    additionalNotes: getOptionalString(source.additionalNotes),
+  };
+}
+
+function parseDraftV2Logistics(value: unknown): WizardV4Logistics | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const source = value as Record<string, unknown>;
+  const timeWindow =
+    typeof source.timeWindow === "string" &&
+    timeWindowByValue.has(source.timeWindow)
+      ? (source.timeWindow as TimeWindowValue)
+      : undefined;
+  const venueAddress = getOptionalString(source.venueAddress)?.slice(
+    0,
+    MAX_VENUE_ADDRESS_LENGTH,
+  );
+  const dietaryChips = Array.isArray(source.dietaryChips)
+    ? Array.from(
+        new Set(
+          source.dietaryChips.filter(
+            (chip): chip is DietaryChipOption =>
+              typeof chip === "string" && dietaryChipSet.has(chip),
+          ),
+        ),
+      )
+    : [];
+  const dietaryOther = getOptionalString(source.dietaryOther)?.slice(
+    0,
+    MAX_DIETARY_OTHER_LENGTH,
+  );
+
+  return {
+    timeWindow,
+    venueAddress,
+    dietaryChips,
+    dietaryOther,
+  };
+}
+
+function isLogisticsEmpty(logistics: WizardV4Logistics): boolean {
+  return (
+    !logistics.timeWindow &&
+    !logistics.venueAddress?.trim() &&
+    (logistics.dietaryChips?.length ?? 0) === 0 &&
+    !logistics.dietaryOther?.trim()
+  );
+}
+
+export function createWizardDraftV2({
+  currentStepId,
+  activeItemType,
+  values,
+  logistics,
+  freeTextNote,
+  savedAt,
+}: {
+  currentStepId: InquiryWizardV4StepId;
+  activeItemType: ProductType | null;
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  freeTextNote?: string;
+  savedAt?: string;
+}): WizardDraftV2 {
+  const selectedProductTypes = new Set(
+    values.orderItems.map((item) => item.productType),
+  );
+  const safeActiveItemType =
+    activeItemType && selectedProductTypes.has(activeItemType)
+      ? activeItemType
+      : null;
+
+  return {
+    version: WIZARD_DRAFT_V2_VERSION,
+    savedAt: savedAt ?? new Date().toISOString(),
+    currentStepId: v4StepIdSet.has(currentStepId)
+      ? currentStepId
+      : "select_desserts",
+    activeItemType: safeActiveItemType,
+    values: JSON.parse(JSON.stringify(values)) as InquiryFormValues,
+    logistics: {
+      timeWindow: logistics.timeWindow,
+      venueAddress: logistics.venueAddress,
+      dietaryChips: logistics.dietaryChips ? [...logistics.dietaryChips] : [],
+      dietaryOther: logistics.dietaryOther,
+    },
+    freeTextNote: freeTextNote || undefined,
+  };
+}
+
+function getDefaultLocalStorage(): StorageLike | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function getDefaultSessionStorage(): StorageLike | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeStoredWizardDraftV2(
+  draft: WizardDraftV2,
+  options?: { localStorage?: StorageLike },
+): boolean {
+  const local = options?.localStorage ?? getDefaultLocalStorage();
+
+  if (!local) {
+    return false;
+  }
+
+  try {
+    local.setItem(WIZARD_DRAFT_V2_STORAGE_KEY, JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearStoredWizardDraftV2(options?: {
+  localStorage?: StorageLike;
+  sessionStorage?: StorageLike;
+}): void {
+  const local = options?.localStorage ?? getDefaultLocalStorage();
+  const session = options?.sessionStorage ?? getDefaultSessionStorage();
+
+  try {
+    local?.removeItem(WIZARD_DRAFT_V2_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable in private or restricted browser modes.
+  }
+
+  try {
+    session?.removeItem(wizardDraftStorageKey);
+  } catch {
+    // Storage can be unavailable in private or restricted browser modes.
+  }
+}
+
+export function readStoredWizardDraftV2(options?: {
+  localStorage?: StorageLike;
+  sessionStorage?: StorageLike;
+  nowMs?: number;
+}): WizardDraftV2 | null {
+  const local = options?.localStorage ?? getDefaultLocalStorage();
+  const session = options?.sessionStorage ?? getDefaultSessionStorage();
+  const nowMs = options?.nowMs ?? Date.now();
+
+  let rawV2: string | null = null;
+  try {
+    rawV2 = local?.getItem(WIZARD_DRAFT_V2_STORAGE_KEY) ?? null;
+  } catch {
+    rawV2 = null;
+  }
+
+  if (rawV2) {
+    try {
+      const parsed = JSON.parse(rawV2) as Partial<WizardDraftV2> & {
+        values?: unknown;
+        logistics?: unknown;
+      };
+
+      if (parsed.version === WIZARD_DRAFT_V2_VERSION && parsed.values) {
+        const savedAtMs =
+          typeof parsed.savedAt === "string" ? Date.parse(parsed.savedAt) : NaN;
+
+        if (
+          Number.isNaN(savedAtMs) ||
+          nowMs - savedAtMs > WIZARD_DRAFT_V2_TTL_MS
+        ) {
+          try {
+            local?.removeItem(WIZARD_DRAFT_V2_STORAGE_KEY);
+          } catch {
+            // Ignore cleanup failure in restricted storage modes.
+          }
+        } else {
+          const values = parseDraftV2Values(parsed.values);
+          const selectedProductTypes = new Set(
+            values.orderItems.map((item) => item.productType),
+          );
+          const parsedActiveItem = getSafeProductType(parsed.activeItemType);
+          const activeItemType =
+            parsedActiveItem && selectedProductTypes.has(parsedActiveItem)
+              ? parsedActiveItem
+              : null;
+          const currentStepId =
+            typeof parsed.currentStepId === "string" &&
+            v4StepIdSet.has(parsed.currentStepId)
+              ? (parsed.currentStepId as InquiryWizardV4StepId)
+              : "select_desserts";
+
+          const parsedLogistics = parseDraftV2Logistics(parsed.logistics);
+          let logistics = parsedLogistics ?? createEmptyWizardV4Logistics();
+          let freeTextNote =
+            typeof parsed.freeTextNote === "string"
+              ? parsed.freeTextNote || undefined
+              : undefined;
+
+          if (!parsedLogistics || isLogisticsEmpty(logistics)) {
+            const extracted = parseAdditionalNotesToLogistics(
+              values.additionalNotes,
+            );
+            if (!isLogisticsEmpty(extracted.logistics)) {
+              logistics = extracted.logistics;
+              if (freeTextNote === undefined) {
+                freeTextNote = extracted.freeText || undefined;
+              }
+            }
+          }
+
+          return {
+            version: WIZARD_DRAFT_V2_VERSION,
+            savedAt: parsed.savedAt!,
+            currentStepId,
+            activeItemType,
+            values,
+            logistics,
+            freeTextNote,
+          };
+        }
+      }
+    } catch {
+      // Malformed JSON in localStorage; fall through to v1 migration check.
+    }
+  }
+
+  let rawV1: string | null = null;
+  try {
+    rawV1 = session?.getItem(wizardDraftStorageKey) ?? null;
+  } catch {
+    rawV1 = null;
+  }
+
+  if (!rawV1) {
+    return null;
+  }
+
+  const parsedV1 = parseWizardDraft(rawV1);
+  if (!parsedV1) {
+    return null;
+  }
+
+  const migratedStepId =
+    V1_INDEX_TO_STEP_ID[parsedV1.currentStep] ?? "select_desserts";
+  const extracted = parseAdditionalNotesToLogistics(
+    parsedV1.values.additionalNotes,
+  );
+  const migrated: WizardDraftV2 = {
+    version: WIZARD_DRAFT_V2_VERSION,
+    savedAt: parsedV1.savedAt,
+    currentStepId: migratedStepId,
+    activeItemType: parsedV1.activeItemType,
+    values: parsedV1.values,
+    logistics: extracted.logistics,
+    freeTextNote: extracted.freeText || undefined,
+  };
+
+  writeStoredWizardDraftV2(migrated, { localStorage: local });
+
+  try {
+    session?.removeItem(wizardDraftStorageKey);
+  } catch {
+    // Ignore sessionStorage cleanup failure.
+  }
+
+  return migrated;
+}
+
+export function hasMeaningfulWizardV4State(
+  values: InquiryFormValues,
+  logistics?: WizardV4Logistics,
+  freeTextNote?: string,
+): boolean {
+  return Boolean(
+    values.eventType.trim() ||
+      values.eventDate.trim() ||
+      values.guestCount !== undefined ||
+      values.fulfillmentMethod !== "pickup" ||
+      values.deliveryZip?.trim() ||
+      values.budgetRange !== "not-sure" ||
+      values.budgetFlexibility !== "moderate" ||
+      values.orderItems.length > 0 ||
+      values.colorPalette?.trim() ||
+      values.inspirationLinks.some((link) => link.trim().length > 0) ||
+      values.inspirationText?.trim() ||
+      values.customerName.trim() ||
+      values.customerEmail.trim() ||
+      values.customerPhone.trim() ||
+      values.instagramHandle?.trim() ||
+      values.preferredContact !== "text" ||
+      values.howDidYouHear?.trim() ||
+      values.additionalNotes?.trim() ||
+      logistics?.timeWindow ||
+      logistics?.venueAddress?.trim() ||
+      (logistics?.dietaryChips?.length ?? 0) > 0 ||
+      logistics?.dietaryOther?.trim() ||
+      freeTextNote?.trim(),
+  );
+}
+
+export type WizardV4SubmissionResult =
+  | InquirySubmissionResponse
+  | {
+      persisted: false;
+      previewDryRun: true;
+      referenceCode: string;
+      inquiryId?: undefined;
+    };
+
+function isPersistedInquirySubmissionResponse(
+  value: unknown,
+): value is InquirySubmissionResponse {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      "inquiryId" in value &&
+      typeof value.inquiryId === "string" &&
+      value.inquiryId.length > 0 &&
+      "persisted" in value &&
+      value.persisted === true &&
+      "referenceCode" in value &&
+      typeof value.referenceCode === "string" &&
+      value.referenceCode.length > 0,
+  );
+}
+
+export function isPreviewDryRunSubmissionResponse(
+  value: unknown,
+): value is Extract<WizardV4SubmissionResult, { previewDryRun: true }> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  return (
+    candidate.persisted === false &&
+    candidate.previewDryRun === true &&
+    typeof candidate.referenceCode === "string" &&
+    candidate.referenceCode.length > 0 &&
+    candidate.inquiryId === undefined
+  );
+}
+
+export async function submitWizardV4InquiryRequest(
+  {
+    values,
+    honeypotValue,
+    startedAt,
+  }: {
+    values: InquiryFormValues;
+    honeypotValue: string;
+    startedAt: number;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<WizardV4SubmissionResult> {
+  const response = await fetchImpl("/api/inquiries", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      payload: values,
+      startedAt,
+      website: honeypotValue,
+    }),
+  });
+  const responseText = await response.text();
+  let payload: unknown = null;
+
+  if (responseText) {
+    try {
+      payload = JSON.parse(responseText);
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      payload &&
+        typeof payload === "object" &&
+        "error" in payload &&
+        typeof payload.error === "string"
+        ? payload.error
+        : "We could not submit the inquiry right now.",
+    );
+  }
+
+  if (
+    isPersistedInquirySubmissionResponse(payload) ||
+    isPreviewDryRunSubmissionResponse(payload)
+  ) {
+    return payload;
+  }
+
+  throw new Error("We could not confirm that the inquiry was saved.");
+}

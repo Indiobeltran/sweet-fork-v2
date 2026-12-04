@@ -21,6 +21,49 @@ export const inquiryStepDescriptions = [
   "Review the full inquiry, add contact details, and send it through.",
 ] as const;
 
+export const INQUIRY_STEP_ORDER_V4 = [
+  "select_desserts",
+  "event_details",
+  "customize_items",
+  "style_inspiration",
+  "review_submit",
+] as const;
+
+export type InquiryWizardV4StepId = (typeof INQUIRY_STEP_ORDER_V4)[number];
+
+export const inquiryStepTitlesV4 = [
+  "Select Desserts",
+  "Event Details",
+  "Customize Items",
+  "Style & Inspiration",
+  "Review & Submit",
+] as const;
+
+export const inquiryStepDescriptionsV4 = [
+  "Choose the desserts you would like included in your quote.",
+  "Share your event date, occasion, pickup or delivery plan, and budget range.",
+  "Add serving counts, flavors, and design notes for each dessert.",
+  "Share color direction, publicly accessible inspiration links, or written notes.",
+  "Review the full inquiry, add contact details, and send it through.",
+] as const;
+
+export function getStepIndexByIdV4(stepId: InquiryWizardV4StepId): number {
+  const index = INQUIRY_STEP_ORDER_V4.indexOf(stepId);
+  return index === -1 ? 0 : index;
+}
+
+export function getStepIdByIndexV4(index: number): InquiryWizardV4StepId {
+  if (typeof index !== "number" || !Number.isFinite(index)) {
+    return INQUIRY_STEP_ORDER_V4[0];
+  }
+
+  const clamped = Math.max(
+    0,
+    Math.min(INQUIRY_STEP_ORDER_V4.length - 1, Math.trunc(index)),
+  );
+  return INQUIRY_STEP_ORDER_V4[clamped];
+}
+
 export const eventTypeSuggestions = [
   "Birthday",
   "Wedding",
@@ -234,4 +277,187 @@ export function resolveBudgetRangeValues(value: BudgetRangeValue) {
     default:
       return { minimum: 0, maximum: null };
   }
+}
+
+export type V4PricingMatrixEntry = {
+  product: string;
+  startingAt: string;
+  rule: string;
+  leadTime: string;
+};
+
+export type V4ProductFormTypeEntry = {
+  value: ProductType;
+  label: string;
+  summary: string;
+};
+
+export type V4ProductFaqEntry = {
+  question: string;
+  answer: string;
+};
+
+export type V4DessertCardDetails = {
+  title: string;
+  priceLine: string;
+  minimumLine: string;
+  leadTimeLine: string;
+  badge?: string;
+};
+
+function formatV4LeadTimeLine(productType: ProductType, leadTime: string): string {
+  const normalized = leadTime.trim().replace(/(\d+)\s*-\s*(\d+)/g, "$1 to $2");
+
+  if (!normalized) {
+    return "";
+  }
+
+  if (productType === "wedding-cake") {
+    return `Best ${normalized} ahead`;
+  }
+
+  if (productType === "custom-cake") {
+    return `Usually ${normalized} notice`;
+  }
+
+  if (productType === "sugar-cookies") {
+    return `About ${normalized} notice`;
+  }
+
+  return `${normalized} notice`;
+}
+
+export function buildV4DessertCardDetails(
+  productType: ProductType,
+  sources: {
+    pricingMatrix: ReadonlyArray<V4PricingMatrixEntry>;
+    productTypesForForms: ReadonlyArray<V4ProductFormTypeEntry>;
+  },
+  catalogStartingAt?: number,
+): V4DessertCardDetails {
+  const presentation = productPresentationByType[productType];
+  const matrixRow = sources.pricingMatrix.find(
+    (entry) => entry.product === presentation.name,
+  );
+  const formTypeRow = sources.productTypesForForms.find(
+    (entry) => entry.value === productType,
+  );
+
+  const title = formTypeRow?.label ?? presentation.name;
+  const priceText =
+    typeof catalogStartingAt === "number" &&
+    Number.isFinite(catalogStartingAt) &&
+    catalogStartingAt > 0
+      ? `$${Math.round(catalogStartingAt)}`
+      : (matrixRow?.startingAt ?? "");
+
+  const rule = matrixRow?.rule ?? "";
+  const normalizedRule = rule.toLowerCase();
+
+  let priceLine = priceText ? `From ${priceText}` : "";
+  if (priceText && normalizedRule.startsWith("per dozen")) {
+    priceLine = `From ${priceText} per dozen`;
+  } else if (priceText && normalizedRule.startsWith("per kit")) {
+    priceLine = `From ${priceText} per kit`;
+  }
+
+  const minimumLine =
+    normalizedRule === "per dozen" ? "1 dozen minimum" : rule;
+  const leadTimeLine = matrixRow?.leadTime
+    ? formatV4LeadTimeLine(productType, matrixRow.leadTime)
+    : "";
+
+  return {
+    title,
+    priceLine,
+    minimumLine,
+    leadTimeLine,
+    badge: productType === "wedding-cake" ? "Consultation-led" : undefined,
+  };
+}
+
+function formatFlavorChipLabel(rawLabel: string): string {
+  const trimmed = rawLabel.trim();
+
+  if (!trimmed) {
+    return "";
+  }
+
+  if (trimmed.toLowerCase() === "red velvet") {
+    return "Red Velvet";
+  }
+
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function parseFlavorChipsFromAnswer(answer: string | undefined): string[] {
+  if (!answer) {
+    return [];
+  }
+
+  const firstSentence = answer.split(".")[0]?.trim() ?? "";
+  const cleaned = firstSentence
+    .replace(/^(?:available flavors include|core flavors include)\s+/i, "")
+    .replace(
+      /\s+(?:are available|are regular favorites)(?:,.*)?$|\s*,?\s*with\s+(?:seasonal|some|custom).*$/i,
+      "",
+    )
+    .trim();
+
+  if (!cleaned) {
+    return [];
+  }
+
+  const rawTokens = cleaned.includes(",")
+    ? cleaned
+        .replace(/,\s+and\s+/i, ", ")
+        .split(",")
+    : cleaned.split(/\s+and\s+/i);
+
+  const seen = new Set<string>();
+  const chips: string[] = [];
+
+  for (const token of rawTokens) {
+    const label = formatFlavorChipLabel(token);
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      chips.push(label);
+    }
+  }
+
+  return chips;
+}
+
+export function extractV4FlavorChipsForProduct(
+  productType: ProductType,
+  sources: {
+    productPageContent: Record<string, { faq: ReadonlyArray<V4ProductFaqEntry> }>;
+    faqItems?: ReadonlyArray<V4ProductFaqEntry>;
+  },
+): string[] {
+  if (productType === "diy-kit") {
+    return [];
+  }
+
+  const slug =
+    productType === "wedding-cake"
+      ? productPresentationByType["custom-cake"].slug
+      : productPresentationByType[productType].slug;
+  const pageFaqs = sources.productPageContent[slug]?.faq ?? [];
+  const productFlavorAnswer = pageFaqs.find((entry) =>
+    /flavors/i.test(entry.question),
+  )?.answer;
+
+  if (productFlavorAnswer) {
+    return parseFlavorChipsFromAnswer(productFlavorAnswer);
+  }
+
+  if (productType === "custom-cake" || productType === "wedding-cake") {
+    const generalFlavorAnswer = sources.faqItems?.find((entry) =>
+      /flavors/i.test(entry.question),
+    )?.answer;
+    return parseFlavorChipsFromAnswer(generalFlavorAnswer);
+  }
+
+  return [];
 }

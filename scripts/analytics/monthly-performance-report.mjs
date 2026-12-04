@@ -16,6 +16,12 @@ import {
 } from "./report-utils.mjs";
 
 export const verifiedInquiryFormVersion = "inquiry_wizard_v3";
+export const verifiedInquiryFormVersions = [
+  "inquiry_wizard_v3",
+  "inquiry_wizard_v4",
+];
+
+const verifiedInquiryFormVersionSet = new Set(verifiedInquiryFormVersions);
 
 const socialSources = new Map([
   ["facebook", "facebook"],
@@ -69,11 +75,34 @@ export function buildSocialSummary(rows) {
 export function classifyLeadRows(rows) {
   return rows.map((row) => ({
     ...row,
-    leadStatus:
-      row.formVersion === verifiedInquiryFormVersion
-        ? "verified"
-        : "unverified",
+    leadStatus: verifiedInquiryFormVersionSet.has(row.formVersion)
+      ? "verified"
+      : "unverified",
   }));
+}
+
+export function buildVerifiedLeadVersionSummary(rows) {
+  const totals = new Map(
+    verifiedInquiryFormVersions.map((formVersion) => [
+      formVersion,
+      {
+        formVersion,
+        leadCount: 0,
+        leadUsers: 0,
+        leadSessions: 0,
+      },
+    ]),
+  );
+
+  for (const row of rows) {
+    const existing = totals.get(row.formVersion);
+    if (!existing) continue;
+    existing.leadCount += Number(row.leadCount ?? 0);
+    existing.leadUsers += Number(row.leadUsers ?? 0);
+    existing.leadSessions += Number(row.leadSessions ?? 0);
+  }
+
+  return [...totals.values()];
 }
 
 export async function createMonthlyPerformanceReport(
@@ -165,6 +194,33 @@ export async function createMonthlyPerformanceReport(
   const unverifiedLeadRows = classifiedLeadRows.filter(
     (row) => row.leadStatus === "unverified",
   );
+  const verifiedLeadByVersion = buildVerifiedLeadVersionSummary(verifiedLeadRows);
+  const hasNonLegacyVerifiedVersion = verifiedLeadRows.some(
+    (row) => row.formVersion !== verifiedInquiryFormVersion,
+  );
+  const verifiedLeadTotal = verifiedLeadRows.reduce(
+    (sum, row) => sum + row.leadCount,
+    0,
+  );
+  const unverifiedLeadTotal = unverifiedLeadRows.reduce(
+    (sum, row) => sum + row.leadCount,
+    0,
+  );
+  const leadSummary = hasNonLegacyVerifiedVersion
+    ? {
+        verified: verifiedLeadTotal,
+        unverified: unverifiedLeadTotal,
+        byVersion: Object.fromEntries(
+          verifiedLeadByVersion.map((entry) => [
+            entry.formVersion,
+            entry.leadCount,
+          ]),
+        ),
+      }
+    : {
+        verified: verifiedLeadTotal,
+        unverified: unverifiedLeadTotal,
+      };
   const socialSummary = buildSocialSummary(summaryRows);
   const payload = {
     dateRange,
@@ -174,19 +230,28 @@ export async function createMonthlyPerformanceReport(
     socialSummary,
     leadPerformance: classifiedLeadRows,
     verifiedLeadPerformance: verifiedLeadRows,
+    ...(hasNonLegacyVerifiedVersion ? { verifiedLeadByVersion } : {}),
     unverifiedLeadEvents: unverifiedLeadRows,
-    leadSummary: {
-      verified: verifiedLeadRows.reduce(
-        (sum, row) => sum + row.leadCount,
-        0,
-      ),
-      unverified: unverifiedLeadRows.reduce(
-        (sum, row) => sum + row.leadCount,
-        0,
-      ),
-    },
+    leadSummary,
     truncated: siteSummary.truncated || leadBreakdown.truncated,
   };
+  const verifiedHeading = hasNonLegacyVerifiedVersion
+    ? `Verified generate_lead performance (${verifiedInquiryFormVersions.join(", ")}): ${payload.leadSummary.verified} (${verifiedLeadByVersion
+        .map((entry) => `${entry.formVersion}: ${entry.leadCount}`)
+        .join(", ")})`
+    : `Verified generate_lead performance (${verifiedInquiryFormVersion}): ${payload.leadSummary.verified}`;
+  const verifiedVersionLines = hasNonLegacyVerifiedVersion
+    ? [
+        "",
+        "Verified generate_lead by form version",
+        ...formatRows(verifiedLeadByVersion, [
+          { key: "formVersion", label: "Form version" },
+          { key: "leadCount", label: "Leads" },
+          { key: "leadUsers", label: "Users" },
+          { key: "leadSessions", label: "Sessions" },
+        ]),
+      ]
+    : [];
 
   (dependencies.writeOutput ?? writeOutput)({
     json: options.json === true,
@@ -216,7 +281,7 @@ export async function createMonthlyPerformanceReport(
         "No Facebook or Instagram acquisition rows.",
       ),
       "",
-      `Verified generate_lead performance (${verifiedInquiryFormVersion}): ${payload.leadSummary.verified}`,
+      verifiedHeading,
       ...formatRows(verifiedLeadRows, [
         { key: "sourceMedium", label: "Source / medium" },
         { key: "landingPage", label: "Landing page" },
@@ -229,6 +294,7 @@ export async function createMonthlyPerformanceReport(
         { key: "leadUsers", label: "Users" },
         { key: "leadSessions", label: "Sessions" },
       ], "No verified generate_lead events."),
+      ...verifiedVersionLines,
       "",
       `Unverified generate_lead events: ${payload.leadSummary.unverified}`,
       ...formatRows(unverifiedLeadRows, [

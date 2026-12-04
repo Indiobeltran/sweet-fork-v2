@@ -202,4 +202,49 @@ describe("public SEO policy", () => {
     assert.match(seoSource, /"\/pricing":\s*"Custom Cake & Dessert Prices in Centerville, UT"/);
     assert.match(pricingPageSource, /title:\s*"Custom Cake & Dessert Prices in Centerville, UT"/);
   });
+
+  it("301-redirects only the production default sweet-fork-v2.netlify.app host to the apex domain", async () => {
+    const netlifyToml = await readFile(new URL("../../netlify.toml", import.meta.url), "utf8");
+    const blocks = netlifyToml
+      .split(/^\[\[redirects\]\]\s*$/m)
+      .slice(1)
+      .map((block) => {
+        const field = (name: string) =>
+          block.match(new RegExp(`^\\s*${name}\\s*=\\s*(.+?)\\s*$`, "m"))?.[1];
+        return {
+          from: field("from")?.replace(/^"|"$/g, ""),
+          to: field("to")?.replace(/^"|"$/g, ""),
+          status: field("status"),
+          force: field("force"),
+        };
+      });
+
+    for (const fromUrl of [
+      "https://sweet-fork-v2.netlify.app/*",
+      "http://sweet-fork-v2.netlify.app/*",
+    ]) {
+      const matches = blocks.filter((block) => block.from === fromUrl);
+      assert.equal(matches.length, 1, `Expected exactly one redirect from ${fromUrl}`);
+      assert.deepEqual(matches[0], {
+        from: fromUrl,
+        to: "https://thesweetfork.com/:splat",
+        status: "301",
+        force: "true",
+      });
+    }
+
+    const netlifyAppSources = blocks
+      .map((block) => block.from ?? "")
+      .filter((from) => /netlify\.app/i.test(from));
+    assert.deepEqual(netlifyAppSources.sort(), [
+      "http://sweet-fork-v2.netlify.app/*",
+      "https://sweet-fork-v2.netlify.app/*",
+    ]);
+    for (const from of netlifyAppSources) {
+      const host = new URL(from.replace(/\*$/, "")).hostname;
+      assert.equal(host, "sweet-fork-v2.netlify.app");
+      assert.doesNotMatch(host, /\*|--|deploy-preview/);
+    }
+    assert.doesNotMatch(netlifyToml, /from\s*=\s*"[^"]*\*[^"]*netlify\.app/);
+  });
 });

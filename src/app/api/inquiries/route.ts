@@ -21,6 +21,70 @@ const recentSubmissionFingerprints = new Map<string, number>();
 const pendingSubmissionFingerprints = new Set<string>();
 const textEncoder = new TextEncoder();
 
+function isPreviewDeployContext(value: string | undefined): boolean {
+  return value === "deploy-preview" || value === "branch-deploy";
+}
+
+function normalizeHostname(rawHost: string | null | undefined): string | null {
+  if (!rawHost) {
+    return null;
+  }
+
+  const firstEntry = rawHost.split(",")[0]?.trim().toLowerCase();
+
+  if (!firstEntry) {
+    return null;
+  }
+
+  if (firstEntry.startsWith("[")) {
+    const closingBracketIndex = firstEntry.indexOf("]");
+    return closingBracketIndex > 0
+      ? firstEntry.slice(1, closingBracketIndex)
+      : null;
+  }
+
+  const colonIndex = firstEntry.indexOf(":");
+  const hostname =
+    colonIndex >= 0 ? firstEntry.slice(0, colonIndex) : firstEntry;
+
+  return hostname.length > 0 ? hostname : null;
+}
+
+function isNetlifyPreviewHost(request: Request): boolean {
+  const candidates: Array<string | null> = [
+    normalizeHostname(request.headers.get("x-forwarded-host")),
+    normalizeHostname(request.headers.get("host")),
+  ];
+
+  try {
+    candidates.push(normalizeHostname(new URL(request.url).hostname));
+  } catch {
+    // Request URL validation is handled separately by origin validation.
+  }
+
+  return candidates.some((hostname) =>
+    Boolean(hostname && hostname.endsWith(".netlify.app")),
+  );
+}
+
+function isPreviewRequest(request: Request): boolean {
+  const runtimeDeployContext = process.env.CONTEXT;
+  const buildDeployContext = process.env.NEXT_PUBLIC_DEPLOY_CONTEXT;
+
+  return (
+    isPreviewDeployContext(runtimeDeployContext) ||
+    isPreviewDeployContext(buildDeployContext) ||
+    isNetlifyPreviewHost(request)
+  );
+}
+
+function isPreviewDryRunGuardActive(request: Request): boolean {
+  return (
+    isPreviewRequest(request) &&
+    process.env.ALLOW_PREVIEW_INQUIRY_WRITES !== "true"
+  );
+}
+
 function isInquirySubmissionError(
   error: unknown,
 ): error is Pick<InquirySubmissionError, "message" | "status"> {
@@ -286,6 +350,23 @@ export async function POST(request: Request) {
     pruneSubmissionAttempts();
 
     const requestBody = await parseRequestBody(request);
+
+    if (isPreviewDryRunGuardActive(request)) {
+      return NextResponse.json(
+        {
+          persisted: false,
+          previewDryRun: true,
+          referenceCode: "SF-PREVIEW-DRYRUN",
+        },
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        },
+      );
+    }
+
     const honeypot = requestBody.website;
     const payload = requestBody.payload;
     const identifier = getClientIdentifier(request);

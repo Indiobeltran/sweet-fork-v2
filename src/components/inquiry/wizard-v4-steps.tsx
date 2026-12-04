@@ -1,0 +1,2582 @@
+"use client";
+
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Minus,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+
+import { ColorPaletteSelectorV4 } from "@/components/inquiry/wizard-v4-palette";
+import {
+  DIETARY_CHIP_OPTIONS,
+  MAX_DIETARY_OTHER_LENGTH,
+  MAX_FLAVOR_NOTES_LENGTH,
+  MAX_VENUE_ADDRESS_LENGTH,
+  TIME_WINDOW_OPTIONS,
+  getAdditionalNotesRemainingLength,
+  getLeadTimeNotice,
+  getV4DessertCardDetails,
+  getV4FlavorChipsForProduct,
+  parseFlavorNotes,
+  serializeFlavorNotes,
+  type DietaryChipOption,
+  type TimeWindowValue,
+  type WizardV4Logistics,
+} from "@/components/inquiry/wizard-v4-helpers";
+import {
+  formatSelectedItemSummary,
+  getDescribedBy,
+  getErrorDescriptionId,
+  getFieldErrorClass,
+  type ErrorMap,
+} from "@/components/inquiry/wizard-helpers";
+import { InlineError, StatRow } from "@/components/inquiry/wizard-ui";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  budgetFlexibilityOptions,
+  budgetRangeOptions,
+  cakeShapeOptions,
+  eventTypeSuggestions,
+  getBudgetFlexibilityLabel,
+  getBudgetRangeLabel,
+  icingStyleOptions,
+  type InquiryFeatureFlags,
+  type InquiryWizardV4StepId,
+} from "@/lib/inquiries/config";
+import type { InquiryCatalogItem } from "@/lib/inquiries/types";
+import { getProductDisplayLabel } from "@/lib/pricing";
+import { cn, formatDate } from "@/lib/utils";
+import type { InquiryFormValues } from "@/lib/validations/inquiry";
+import {
+  MAX_COLOR_PALETTE_LENGTH,
+  MAX_INSPIRATION_NOTES_LENGTH,
+  MAX_ITEM_COLOR_PALETTE_LENGTH,
+} from "@/lib/validations/inquiry-limits";
+import {
+  MAX_INSPIRATION_LINKS,
+  MAX_INSPIRATION_LINKS_TEXT_LENGTH,
+  normalizeInspirationLinks,
+} from "@/lib/validations/inspiration-links";
+import type {
+  FulfillmentMethod,
+  InquiryProductItem,
+  ProductType,
+} from "@/types/domain";
+
+const EVENT_TYPE_CHIPS = eventTypeSuggestions.slice(0, 6);
+
+const CUSTOM_CAKE_SERVING_PRESETS = [
+  { label: "8-12", value: 10 },
+  { label: "15-20", value: 18 },
+  { label: "25-35", value: 30 },
+  { label: "40-60", value: 50 },
+] as const;
+
+const DOZEN_COUNT_PRESETS = [12, 24, 36, 48] as const;
+
+const HOW_DID_YOU_HEAR_CHIPS = [
+  "Instagram",
+  "Google",
+  "Facebook",
+  "Friend or family",
+  "Venue or planner",
+  "I've ordered before",
+] as const;
+
+const PREFERRED_CONTACT_OPTIONS = [
+  { value: "text", label: "Text" },
+  { value: "email", label: "Email" },
+  { value: "phone", label: "Phone call" },
+] as const;
+
+export function parseNumericTextInput(raw: string): number | undefined {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 0) {
+    return undefined;
+  }
+
+  const parsed = Number(digits);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function isV4OrderItemReady(item: InquiryProductItem): boolean {
+  switch (item.productType) {
+    case "custom-cake":
+      return (
+        typeof item.servings === "number" &&
+        item.servings >= 1 &&
+        item.servings <= 500
+      );
+    case "wedding-cake": {
+      const servings = item.weddingServings ?? item.servings;
+      return typeof servings === "number" && servings >= 20 && servings <= 600;
+    }
+    case "cupcakes":
+      return (
+        typeof item.cupcakeCount === "number" &&
+        item.cupcakeCount >= 12 &&
+        item.cupcakeCount <= 500
+      );
+    case "sugar-cookies":
+      return (
+        typeof item.cookieCount === "number" &&
+        item.cookieCount >= 12 &&
+        item.cookieCount <= 500
+      );
+    case "macarons":
+      return (
+        typeof item.macaronCount === "number" &&
+        item.macaronCount >= 12 &&
+        item.macaronCount <= 500
+      );
+    case "diy-kit":
+      return (
+        typeof item.kitCount === "number" &&
+        item.kitCount >= 1 &&
+        item.kitCount <= 40
+      );
+    default:
+      return true;
+  }
+}
+
+function V4FieldLabel({
+  children,
+  required = false,
+  ...props
+}: ComponentProps<typeof Label> & { required?: boolean }) {
+  return (
+    <Label {...props}>
+      <span>{children}</span>
+      {required ? (
+        <span className="ml-1 text-rose-700" aria-label="required">
+          *
+        </span>
+      ) : null}
+    </Label>
+  );
+}
+
+function ChoiceChip({
+  active,
+  children,
+  onClick,
+  buttonRef,
+  className,
+}: {
+  active: boolean;
+  children: ReactNode;
+  onClick: () => void;
+  buttonRef?: (element: HTMLElement | null) => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      ref={buttonRef}
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex min-h-[44px] items-center justify-center rounded-full border px-4 py-2 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+        active
+          ? "border-charcoal bg-charcoal text-ivory shadow-soft"
+          : "border-charcoal/14 bg-white text-charcoal hover:border-charcoal/32 hover:bg-cream/40",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function DisclosureButton({
+  open,
+  label,
+  onToggle,
+  controlsId,
+}: {
+  open: boolean;
+  label: string;
+  onToggle: () => void;
+  controlsId: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={controlsId}
+      onClick={onToggle}
+      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-charcoal/12 bg-cream/45 px-4 py-2 text-sm font-medium text-charcoal transition hover:border-charcoal/28 hover:bg-cream/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+    >
+      <span aria-hidden="true">{open ? "−" : "+"}</span>
+      <span>{label.replace(/^\+\s*/, "")}</span>
+    </button>
+  );
+}
+
+function formatTimeWindowLabel(value: TimeWindowValue | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+
+  return (
+    TIME_WINDOW_OPTIONS.find((option) => option.value === value)?.label ?? null
+  );
+}
+
+function formatDietarySummary(logistics: WizardV4Logistics): string | null {
+  const chips = logistics.dietaryChips ?? [];
+  if (chips.length === 0) {
+    return null;
+  }
+
+  const parts: string[] = [];
+  for (const chip of DIETARY_CHIP_OPTIONS) {
+    if (!chips.includes(chip)) {
+      continue;
+    }
+
+    if (chip === "Other") {
+      const other = logistics.dietaryOther?.trim();
+      if (other) {
+        parts.push(`Other: ${other}`);
+      }
+    } else {
+      parts.push(chip);
+    }
+  }
+
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+type RegisterFieldRef = (key: string) => (element: HTMLElement | null) => void;
+
+export function SelectDessertsStepV4({
+  catalog,
+  selectedProductTypes,
+  onToggleProduct,
+  errors,
+  registerFieldRef,
+}: {
+  catalog: InquiryCatalogItem[];
+  selectedProductTypes: Set<ProductType>;
+  onToggleProduct: (productType: ProductType) => void;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+}) {
+  return (
+    <div className="space-y-3 sm:space-y-5">
+      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        Pick everything you&apos;d like quoted. One request can cover your whole dessert table.
+      </p>
+
+      <div
+        role="group"
+        aria-label="Dessert selections"
+        aria-describedby={
+          errors.orderItems ? getErrorDescriptionId("orderItems") : undefined
+        }
+        className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3"
+      >
+        {catalog.map((item, index) => {
+          const selected = selectedProductTypes.has(item.productType);
+          const details = getV4DessertCardDetails(
+            item.productType,
+            item.startingAt,
+          );
+
+          return (
+            <button
+              key={item.productType}
+              type="button"
+              ref={index === 0 ? registerFieldRef("orderItems") : undefined}
+              aria-pressed={selected}
+              onClick={() => onToggleProduct(item.productType)}
+              className={cn(
+                "group flex min-h-[88px] w-full flex-col justify-between rounded-[1.35rem] border px-4 py-3.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                selected
+                  ? "border-charcoal bg-charcoal text-ivory shadow-soft"
+                  : "border-charcoal/12 bg-white text-charcoal hover:border-charcoal/32 hover:bg-cream/35",
+              )}
+            >
+              <div className="flex w-full items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-[1.25rem] font-medium leading-tight tracking-[-0.02em]">
+                      {details.title}
+                    </span>
+                    {details.badge ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-[0.02em]",
+                          selected
+                            ? "bg-gold/25 text-ivory"
+                            : "bg-gold/15 text-charcoal",
+                        )}
+                      >
+                        {details.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  {details.priceLine ? (
+                    <p
+                      className={cn(
+                        "mt-1 text-sm font-medium",
+                        selected ? "text-gold" : "text-charcoal/85",
+                      )}
+                    >
+                      {details.priceLine}
+                    </p>
+                  ) : null}
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition",
+                    selected
+                      ? "border-gold bg-gold text-charcoal"
+                      : "border-charcoal/20 bg-cream/40 text-transparent group-hover:border-charcoal/35",
+                  )}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+              </div>
+
+              <div
+                className={cn(
+                  "mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-5",
+                  selected ? "text-ivory/75" : "text-charcoal/62",
+                )}
+              >
+                {details.minimumLine ? <span>{details.minimumLine}</span> : null}
+                {details.minimumLine && details.leadTimeLine ? (
+                  <span aria-hidden="true">·</span>
+                ) : null}
+                {details.leadTimeLine ? <span>{details.leadTimeLine}</span> : null}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <InlineError
+        id={getErrorDescriptionId("orderItems")}
+        message={errors.orderItems}
+      />
+
+      <p className="text-xs leading-5 text-charcoal/62">
+        Starting prices. Your quote reflects servings, design, and delivery.
+      </p>
+    </div>
+  );
+}
+
+export function EventDetailsStepV4({
+  values,
+  logistics,
+  minimumEventDate,
+  errors,
+  registerFieldRef,
+  onFieldChange,
+  onFulfillmentMethodChange,
+  onLogisticsChange,
+  onBlurValidate,
+}: {
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  minimumEventDate: string;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+  onFieldChange: <Key extends keyof InquiryFormValues>(
+    key: Key,
+    value: InquiryFormValues[Key],
+  ) => void;
+  onFulfillmentMethodChange: (method: FulfillmentMethod) => void;
+  onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
+  onBlurValidate: () => void;
+}) {
+  const isPresetEventType = (EVENT_TYPE_CHIPS as readonly string[]).includes(
+    values.eventType,
+  );
+  const [otherEventSelected, setOtherEventSelected] = useState(
+    () => Boolean(values.eventType) && !isPresetEventType,
+  );
+  const showOtherEventInput =
+    otherEventSelected || (Boolean(values.eventType) && !isPresetEventType);
+
+  useEffect(() => {
+    if (!values.eventType) {
+      return;
+    }
+
+    if (isPresetEventType && otherEventSelected) {
+      setOtherEventSelected(false);
+    }
+  }, [isPresetEventType, otherEventSelected, values.eventType]);
+
+  const leadTimeNotice = getLeadTimeNotice(values.eventDate, values.orderItems);
+
+  return (
+    <div className="space-y-6 sm:space-y-7">
+      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        Your date and guest count shape the quote.
+      </p>
+
+      {/* What are you celebrating? */}
+      <div className="space-y-2.5">
+        <V4FieldLabel id="v4-event-type-label" required>
+          What are you celebrating?
+        </V4FieldLabel>
+        <div
+          role="group"
+          aria-labelledby="v4-event-type-label"
+          aria-describedby={
+            errors.eventType ? getErrorDescriptionId("eventType") : undefined
+          }
+          className="flex flex-wrap gap-2"
+        >
+          {EVENT_TYPE_CHIPS.map((suggestion, index) => {
+            const active =
+              !otherEventSelected && values.eventType === suggestion;
+
+            return (
+              <ChoiceChip
+                key={suggestion}
+                active={active}
+                buttonRef={
+                  index === 0 && !showOtherEventInput
+                    ? registerFieldRef("eventType")
+                    : undefined
+                }
+                onClick={() => {
+                  setOtherEventSelected(false);
+                  onFieldChange("eventType", suggestion);
+                }}
+              >
+                {suggestion}
+              </ChoiceChip>
+            );
+          })}
+          <ChoiceChip
+            active={showOtherEventInput}
+            onClick={() => {
+              setOtherEventSelected(true);
+              if (isPresetEventType) {
+                onFieldChange("eventType", "");
+              }
+            }}
+          >
+            Other
+          </ChoiceChip>
+        </div>
+
+        {showOtherEventInput ? (
+          <div className="pt-1">
+            <Input
+              id="v4-event-type-other"
+              ref={registerFieldRef("eventType")}
+              type="text"
+              value={values.eventType}
+              maxLength={80}
+              onChange={(event) => onFieldChange("eventType", event.target.value)}
+              onBlur={onBlurValidate}
+              placeholder="Graduation, baby shower, retirement..."
+              className={cn(
+                "scroll-mb-28 text-base",
+                getFieldErrorClass(errors.eventType),
+              )}
+              required
+              aria-required="true"
+              aria-label="What are you celebrating?"
+              aria-invalid={Boolean(errors.eventType)}
+              aria-describedby={
+                errors.eventType ? getErrorDescriptionId("eventType") : undefined
+              }
+            />
+          </div>
+        ) : null}
+
+        <InlineError
+          id={getErrorDescriptionId("eventType")}
+          message={errors.eventType}
+        />
+      </div>
+
+      {/* Event date + Guest count */}
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <V4FieldLabel htmlFor="v4-event-date" required>
+            Event date
+          </V4FieldLabel>
+          <Input
+            id="v4-event-date"
+            ref={registerFieldRef("eventDate")}
+            type="date"
+            min={minimumEventDate}
+            value={values.eventDate}
+            onChange={(event) => onFieldChange("eventDate", event.target.value)}
+            onBlur={onBlurValidate}
+            className={cn(
+              "scroll-mb-28 text-base",
+              getFieldErrorClass(errors.eventDate),
+            )}
+            required
+            aria-required="true"
+            aria-invalid={Boolean(errors.eventDate)}
+            aria-describedby={
+              errors.eventDate ? getErrorDescriptionId("eventDate") : undefined
+            }
+          />
+          <InlineError
+            id={getErrorDescriptionId("eventDate")}
+            message={errors.eventDate}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <V4FieldLabel htmlFor="v4-guest-count">
+            How many guests? (Optional)
+          </V4FieldLabel>
+          <Input
+            id="v4-guest-count"
+            ref={registerFieldRef("guestCount")}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={values.guestCount === undefined ? "" : String(values.guestCount)}
+            onChange={(event) =>
+              onFieldChange(
+                "guestCount",
+                parseNumericTextInput(event.target.value),
+              )
+            }
+            onBlur={onBlurValidate}
+            placeholder="About how many people?"
+            className={cn(
+              "scroll-mb-28 text-base",
+              getFieldErrorClass(errors.guestCount),
+            )}
+            aria-invalid={Boolean(errors.guestCount)}
+            aria-describedby={
+              errors.guestCount ? getErrorDescriptionId("guestCount") : undefined
+            }
+          />
+          <InlineError
+            id={getErrorDescriptionId("guestCount")}
+            message={errors.guestCount}
+          />
+        </div>
+      </div>
+
+      {leadTimeNotice ? (
+        <div
+          role="status"
+          className="rounded-[1.25rem] border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-sm leading-6 text-amber-950"
+        >
+          <p>{leadTimeNotice.primaryMessage}</p>
+          {leadTimeNotice.urgentLine ? (
+            <p className="mt-1.5 font-medium">{leadTimeNotice.urgentLine}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Pickup or delivery */}
+      <div className="space-y-3">
+        <V4FieldLabel id="v4-fulfillment-label">Pickup or delivery</V4FieldLabel>
+        <div
+          role="group"
+          aria-labelledby="v4-fulfillment-label"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        >
+          {(
+            [
+              { value: "pickup", label: "Pickup in Centerville" },
+              { value: "delivery", label: "Delivery (quoted by distance)" },
+            ] as const
+          ).map((option, index) => {
+            const active = values.fulfillmentMethod === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                ref={
+                  index === 0
+                    ? registerFieldRef("fulfillmentMethod")
+                    : undefined
+                }
+                aria-pressed={active}
+                onClick={() => onFulfillmentMethodChange(option.value)}
+                className={cn(
+                  "flex min-h-[48px] items-center justify-between gap-3 rounded-[1.25rem] border px-4 py-3 text-left text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                  active
+                    ? "border-charcoal bg-charcoal text-ivory shadow-soft"
+                    : "border-charcoal/14 bg-white text-charcoal hover:border-charcoal/32 hover:bg-cream/35",
+                )}
+              >
+                <span>{option.label}</span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                    active
+                      ? "border-gold bg-gold text-charcoal"
+                      : "border-charcoal/20 text-transparent",
+                  )}
+                >
+                  <Check className="h-3 w-3" />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {values.fulfillmentMethod === "delivery" ? (
+          <div className="grid gap-4 rounded-[1.4rem] border border-charcoal/10 bg-cream/45 p-4 sm:grid-cols-[0.42fr_0.58fr]">
+            <div className="space-y-1.5">
+              <V4FieldLabel htmlFor="v4-delivery-zip" required>
+                Delivery ZIP
+              </V4FieldLabel>
+              <Input
+                id="v4-delivery-zip"
+                ref={registerFieldRef("deliveryZip")}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="postal-code"
+                maxLength={10}
+                value={values.deliveryZip ?? ""}
+                onChange={(event) => {
+                  const cleaned = event.target.value.replace(/[^\d-]/g, "");
+                  onFieldChange("deliveryZip", cleaned || undefined);
+                }}
+                onBlur={onBlurValidate}
+                placeholder="84014"
+                className={cn(
+                  "scroll-mb-28 text-base",
+                  getFieldErrorClass(errors.deliveryZip),
+                )}
+                required
+                aria-required="true"
+                aria-invalid={Boolean(errors.deliveryZip)}
+                aria-describedby={
+                  errors.deliveryZip
+                    ? getErrorDescriptionId("deliveryZip")
+                    : undefined
+                }
+              />
+              <InlineError
+                id={getErrorDescriptionId("deliveryZip")}
+                message={errors.deliveryZip}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <V4FieldLabel htmlFor="v4-venue-address">
+                Delivery address or venue (Optional)
+              </V4FieldLabel>
+              <Input
+                id="v4-venue-address"
+                type="text"
+                value={logistics.venueAddress ?? ""}
+                maxLength={MAX_VENUE_ADDRESS_LENGTH}
+                autoComplete="street-address"
+                autoCapitalize="words"
+                onChange={(event) =>
+                  onLogisticsChange({
+                    venueAddress: event.target.value || undefined,
+                  })
+                }
+                placeholder="Venue name or street address"
+                className="scroll-mb-28 text-base"
+                aria-describedby="v4-venue-address-help"
+              />
+              <p
+                id="v4-venue-address-help"
+                className="text-xs leading-5 text-charcoal/62"
+              >
+                A venue name, street address, or city is enough for a first quote.
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Budget comfort range */}
+      <div className="space-y-2.5">
+        <V4FieldLabel id="v4-budget-range-label">
+          Budget comfort range
+        </V4FieldLabel>
+        <p
+          id="v4-budget-range-help"
+          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+        >
+          Pick what feels comfortable. Most custom cakes start at $80. Not sure is
+          fine, Melissa will guide you.
+        </p>
+        <div
+          role="group"
+          aria-labelledby="v4-budget-range-label"
+          aria-describedby={getDescribedBy(
+            "v4-budget-range-help",
+            errors.budgetRange && getErrorDescriptionId("budgetRange"),
+          )}
+          className="flex flex-wrap gap-2"
+        >
+          {budgetRangeOptions.map((option, index) => (
+            <ChoiceChip
+              key={option.value}
+              active={values.budgetRange === option.value}
+              buttonRef={
+                index === 0 ? registerFieldRef("budgetRange") : undefined
+              }
+              onClick={() => onFieldChange("budgetRange", option.value)}
+            >
+              {option.label}
+            </ChoiceChip>
+          ))}
+        </div>
+        <InlineError
+          id={getErrorDescriptionId("budgetRange")}
+          message={errors.budgetRange}
+        />
+      </div>
+
+      {/* Budget flexibility — compact row of 3 directly under budget range */}
+      <div className="space-y-2">
+        <V4FieldLabel id="v4-budget-flexibility-label">
+          Budget flexibility
+        </V4FieldLabel>
+        <div
+          role="group"
+          aria-labelledby="v4-budget-flexibility-label"
+          aria-describedby={
+            errors.budgetFlexibility
+              ? getErrorDescriptionId("budgetFlexibility")
+              : undefined
+          }
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {budgetFlexibilityOptions.map((option, index) => {
+            const active = values.budgetFlexibility === option.value;
+
+            return (
+              <button
+                key={option.value}
+                type="button"
+                ref={
+                  index === 0
+                    ? registerFieldRef("budgetFlexibility")
+                    : undefined
+                }
+                aria-pressed={active}
+                onClick={() => onFieldChange("budgetFlexibility", option.value)}
+                className={cn(
+                  "flex min-h-[44px] flex-col justify-start rounded-[1.15rem] border px-3.5 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                  active
+                    ? "border-charcoal bg-charcoal text-ivory shadow-soft"
+                    : "border-charcoal/14 bg-white text-charcoal hover:border-charcoal/32 hover:bg-cream/35",
+                )}
+              >
+                <span className="text-sm font-medium leading-snug">
+                  {option.label}
+                </span>
+                <span
+                  className={cn(
+                    "mt-0.5 text-xs leading-4",
+                    active ? "text-ivory/75" : "text-charcoal/60",
+                  )}
+                >
+                  {option.note}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <InlineError
+          id={getErrorDescriptionId("budgetFlexibility")}
+          message={errors.budgetFlexibility}
+        />
+      </div>
+
+      {/* Preferred pickup or delivery time */}
+      <div className="space-y-2.5">
+        <V4FieldLabel id="v4-time-window-label">
+          Preferred pickup or delivery time (Optional)
+        </V4FieldLabel>
+        <p
+          id="v4-time-window-help"
+          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+        >
+          An approximate window helps Melissa plan pickup or delivery. You can
+          change this later.
+        </p>
+        <div
+          role="group"
+          aria-labelledby="v4-time-window-label"
+          aria-describedby="v4-time-window-help"
+          className="flex flex-wrap gap-2"
+        >
+          {TIME_WINDOW_OPTIONS.map((option) => {
+            const active = logistics.timeWindow === option.value;
+            return (
+              <ChoiceChip
+                key={option.value}
+                active={active}
+                onClick={() =>
+                  onLogisticsChange({
+                    timeWindow: active ? undefined : option.value,
+                  })
+                }
+              >
+                {option.label}
+              </ChoiceChip>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CustomizeItemSectionV4({
+  item,
+  itemIndex,
+  catalogItem,
+  expanded,
+  onToggleExpand,
+  isSmartDefaulted,
+  errors,
+  registerFieldRef,
+  onUpdateItem,
+  onManualCountEdit,
+  onBlurValidate,
+  resetEpoch,
+}: {
+  item: InquiryProductItem;
+  itemIndex: number;
+  catalogItem?: InquiryCatalogItem;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  isSmartDefaulted: boolean;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+  onUpdateItem: (
+    productType: ProductType,
+    patch: Partial<InquiryProductItem>,
+  ) => void;
+  onManualCountEdit: (productType: ProductType) => void;
+  onBlurValidate: () => void;
+  resetEpoch: number;
+}) {
+  const productLabel =
+    catalogItem?.name ?? getProductDisplayLabel(item.productType);
+  const isCake =
+    item.productType === "custom-cake" || item.productType === "wedding-cake";
+  const prefix = `orderItems.${itemIndex}`;
+  const ready = isV4OrderItemReady(item);
+
+  const flavorChips = getV4FlavorChipsForProduct(item.productType);
+  const parsedFlavor = parseFlavorNotes(item.flavorNotes, flavorChips);
+  const [customFlavorDraft, setCustomFlavorDraft] = useState(
+    parsedFlavor.customText,
+  );
+
+  // Sync draft when external changes (reset/restore) clear or replace flavorNotes
+  useEffect(() => {
+    setCustomFlavorDraft(parseFlavorNotes(item.flavorNotes, flavorChips).customText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetEpoch]);
+
+  // Preset chip vs "Other" state for custom-cake & dozen items
+  const isCustomCakePreset =
+    item.servings !== undefined &&
+    CUSTOM_CAKE_SERVING_PRESETS.some((preset) => preset.value === item.servings);
+  const [customCakeOtherOpen, setCustomCakeOtherOpen] = useState(
+    () => item.servings !== undefined && !isCustomCakePreset,
+  );
+  const showCustomCakeOtherInput =
+    customCakeOtherOpen || (item.servings !== undefined && !isCustomCakePreset);
+
+  const dozenValue =
+    item.productType === "cupcakes"
+      ? item.cupcakeCount
+      : item.productType === "sugar-cookies"
+        ? item.cookieCount
+        : item.productType === "macarons"
+          ? item.macaronCount
+          : undefined;
+  const isDozenPreset =
+    dozenValue !== undefined &&
+    (DOZEN_COUNT_PRESETS as readonly number[]).includes(dozenValue);
+  const [dozenOtherOpen, setDozenOtherOpen] = useState(
+    () => dozenValue !== undefined && !isDozenPreset,
+  );
+  const showDozenOtherInput =
+    dozenOtherOpen || (dozenValue !== undefined && !isDozenPreset);
+
+  const hasCakeDetailValue = Boolean(
+    item.tiers !== undefined ||
+      item.shape ||
+      item.icingStyle ||
+      errors[`${prefix}.tiers`] ||
+      errors[`${prefix}.shape`] ||
+      errors[`${prefix}.icingStyle`],
+  );
+  const [cakeDetailsOpen, setCakeDetailsOpen] = useState(hasCakeDetailValue);
+  const [topperOpen, setTopperOpen] = useState(() =>
+    Boolean(item.topperText || errors[`${prefix}.topperText`]),
+  );
+  const [itemPaletteOpen, setItemPaletteOpen] = useState(() =>
+    Boolean(item.colorPalette || errors[`${prefix}.colorPalette`]),
+  );
+
+  useEffect(() => {
+    if (errors[`${prefix}.tiers`] || errors[`${prefix}.shape`] || errors[`${prefix}.icingStyle`]) {
+      setCakeDetailsOpen(true);
+    }
+    if (errors[`${prefix}.topperText`]) {
+      setTopperOpen(true);
+    }
+    if (errors[`${prefix}.colorPalette`]) {
+      setItemPaletteOpen(true);
+    }
+  }, [errors, prefix]);
+
+  const countErrorKey =
+    item.productType === "wedding-cake"
+      ? `${prefix}.weddingServings`
+      : item.productType === "custom-cake"
+        ? `${prefix}.servings`
+        : item.productType === "cupcakes"
+          ? `${prefix}.cupcakeCount`
+          : item.productType === "sugar-cookies"
+            ? `${prefix}.cookieCount`
+            : item.productType === "macarons"
+              ? `${prefix}.macaronCount`
+              : `${prefix}.kitCount`;
+  const countError =
+    errors[countErrorKey] ??
+    (item.productType === "wedding-cake" ? errors[`${prefix}.servings`] : undefined);
+
+  const panelId = `v4-item-panel-${item.productType}`;
+
+  const toggleFlavorChip = (chip: string) => {
+    const exists = parsedFlavor.selectedChips.includes(chip);
+    const nextChips = exists
+      ? parsedFlavor.selectedChips.filter((entry) => entry !== chip)
+      : [...parsedFlavor.selectedChips, chip];
+
+    onUpdateItem(item.productType, {
+      flavorNotes: serializeFlavorNotes(nextChips, customFlavorDraft),
+    });
+  };
+
+  const handleCustomFlavorChange = (nextText: string) => {
+    setCustomFlavorDraft(nextText);
+    onUpdateItem(item.productType, {
+      flavorNotes: serializeFlavorNotes(parsedFlavor.selectedChips, nextText),
+    });
+  };
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-[1.5rem] border transition",
+        countError
+          ? "border-rose-300 bg-rose-50/35"
+          : "border-charcoal/12 bg-white",
+      )}
+    >
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={onToggleExpand}
+        className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-cream/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gold/60 sm:px-5"
+      >
+        <div className="min-w-0">
+          <p className="font-serif text-[1.25rem] font-medium leading-tight text-charcoal">
+            {productLabel}
+          </p>
+          {ready ? (
+            <p className="mt-0.5 text-xs text-charcoal/60">
+              {formatSelectedItemSummary(item)}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium",
+              ready
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200"
+                : "bg-rose-50 text-rose-800 ring-1 ring-inset ring-rose-200",
+            )}
+          >
+            {ready ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+            <span>{ready ? "Ready" : "Needs a count"}</span>
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "h-4 w-4 text-charcoal/55 transition-transform duration-200",
+              expanded && "rotate-180",
+            )}
+          />
+        </div>
+      </button>
+
+      {expanded ? (
+        <div
+          id={panelId}
+          className="space-y-5 border-t border-charcoal/8 px-4 py-4 sm:px-5 sm:py-5"
+        >
+          {/* Required Count Control */}
+          {item.productType === "custom-cake" ? (
+            <div className="space-y-2.5">
+              <V4FieldLabel id={`v4-${item.productType}-count-label`} required>
+                Estimated servings
+              </V4FieldLabel>
+              <div
+                role="group"
+                aria-labelledby={`v4-${item.productType}-count-label`}
+                aria-describedby={getDescribedBy(
+                  isSmartDefaulted && `v4-${item.productType}-smart-help`,
+                  countError && getErrorDescriptionId(countErrorKey),
+                )}
+                className="flex flex-wrap gap-2"
+              >
+                {CUSTOM_CAKE_SERVING_PRESETS.map((preset, index) => {
+                  const active =
+                    !customCakeOtherOpen && item.servings === preset.value;
+                  return (
+                    <ChoiceChip
+                      key={preset.label}
+                      active={active}
+                      buttonRef={
+                        index === 0 && !showCustomCakeOtherInput
+                          ? registerFieldRef(countErrorKey)
+                          : undefined
+                      }
+                      onClick={() => {
+                        setCustomCakeOtherOpen(false);
+                        onManualCountEdit("custom-cake");
+                        onUpdateItem("custom-cake", { servings: preset.value });
+                      }}
+                    >
+                      {preset.label}
+                    </ChoiceChip>
+                  );
+                })}
+                <ChoiceChip
+                  active={showCustomCakeOtherInput}
+                  onClick={() => {
+                    setCustomCakeOtherOpen(true);
+                    if (isCustomCakePreset) {
+                      onManualCountEdit("custom-cake");
+                      onUpdateItem("custom-cake", { servings: undefined });
+                    }
+                  }}
+                >
+                  Other
+                </ChoiceChip>
+              </div>
+              {showCustomCakeOtherInput ? (
+                <Input
+                  id={`v4-${item.productType}-servings`}
+                  ref={registerFieldRef(countErrorKey)}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={item.servings === undefined ? "" : String(item.servings)}
+                  onChange={(event) => {
+                    onManualCountEdit("custom-cake");
+                    onUpdateItem("custom-cake", {
+                      servings: parseNumericTextInput(event.target.value),
+                    });
+                  }}
+                  onBlur={onBlurValidate}
+                  placeholder="Enter estimated servings (e.g. 75)"
+                  className={cn(
+                    "max-w-xs scroll-mb-28 text-base",
+                    getFieldErrorClass(countError),
+                  )}
+                  required
+                  aria-required="true"
+                  aria-label="Estimated servings"
+                  aria-invalid={Boolean(countError)}
+                  aria-describedby={getDescribedBy(
+                    isSmartDefaulted && `v4-${item.productType}-smart-help`,
+                    countError && getErrorDescriptionId(countErrorKey),
+                  )}
+                />
+              ) : null}
+              {isSmartDefaulted ? (
+                <p
+                  id={`v4-${item.productType}-smart-help`}
+                  className="text-xs leading-5 text-charcoal/65"
+                >
+                  Based on your guest count. Change it anytime.
+                </p>
+              ) : null}
+              <InlineError
+                id={getErrorDescriptionId(countErrorKey)}
+                message={countError}
+              />
+            </div>
+          ) : null}
+
+          {item.productType === "wedding-cake" ? (
+            <div className="space-y-1.5">
+              <V4FieldLabel htmlFor="v4-wedding-servings" required>
+                Estimated servings
+              </V4FieldLabel>
+              <Input
+                id="v4-wedding-servings"
+                ref={registerFieldRef(countErrorKey)}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={
+                  (item.weddingServings ?? item.servings) === undefined
+                    ? ""
+                    : String(item.weddingServings ?? item.servings)
+                }
+                onChange={(event) => {
+                  onManualCountEdit("wedding-cake");
+                  onUpdateItem("wedding-cake", {
+                    weddingServings: parseNumericTextInput(event.target.value),
+                    servings: undefined,
+                  });
+                }}
+                onBlur={onBlurValidate}
+                placeholder="e.g. 120"
+                className={cn(
+                  "max-w-xs scroll-mb-28 text-base",
+                  getFieldErrorClass(countError),
+                )}
+                required
+                aria-required="true"
+                aria-invalid={Boolean(countError)}
+                aria-describedby={getDescribedBy(
+                  "v4-wedding-servings-help",
+                  isSmartDefaulted && "v4-wedding-smart-help",
+                  countError && getErrorDescriptionId(countErrorKey),
+                )}
+              />
+              <p
+                id="v4-wedding-servings-help"
+                className="text-xs leading-5 text-charcoal/65"
+              >
+                Most weddings plan one serving per guest.
+              </p>
+              {isSmartDefaulted ? (
+                <p
+                  id="v4-wedding-smart-help"
+                  className="text-xs leading-5 text-charcoal/65"
+                >
+                  Based on your guest count. Change it anytime.
+                </p>
+              ) : null}
+              <InlineError
+                id={getErrorDescriptionId(countErrorKey)}
+                message={countError}
+              />
+            </div>
+          ) : null}
+
+          {item.productType === "cupcakes" ||
+          item.productType === "sugar-cookies" ||
+          item.productType === "macarons" ? (
+            <div className="space-y-2.5">
+              <V4FieldLabel id={`v4-${item.productType}-count-label`} required>
+                {item.productType === "cupcakes"
+                  ? "How many cupcakes?"
+                  : item.productType === "sugar-cookies"
+                    ? "How many cookies?"
+                    : "How many macarons?"}
+              </V4FieldLabel>
+              <div
+                role="group"
+                aria-labelledby={`v4-${item.productType}-count-label`}
+                aria-describedby={
+                  countError ? getErrorDescriptionId(countErrorKey) : undefined
+                }
+                className="flex flex-wrap gap-2"
+              >
+                {DOZEN_COUNT_PRESETS.map((preset, index) => {
+                  const active = !dozenOtherOpen && dozenValue === preset;
+                  const countField =
+                    item.productType === "cupcakes"
+                      ? "cupcakeCount"
+                      : item.productType === "sugar-cookies"
+                        ? "cookieCount"
+                        : "macaronCount";
+
+                  return (
+                    <ChoiceChip
+                      key={preset}
+                      active={active}
+                      buttonRef={
+                        index === 0 && !showDozenOtherInput
+                          ? registerFieldRef(countErrorKey)
+                          : undefined
+                      }
+                      onClick={() => {
+                        setDozenOtherOpen(false);
+                        onUpdateItem(item.productType, {
+                          [countField]: preset,
+                        });
+                      }}
+                    >
+                      {preset}
+                    </ChoiceChip>
+                  );
+                })}
+                <ChoiceChip
+                  active={showDozenOtherInput}
+                  onClick={() => {
+                    const countField =
+                      item.productType === "cupcakes"
+                        ? "cupcakeCount"
+                        : item.productType === "sugar-cookies"
+                          ? "cookieCount"
+                          : "macaronCount";
+                    setDozenOtherOpen(true);
+                    if (isDozenPreset) {
+                      onUpdateItem(item.productType, {
+                        [countField]: undefined,
+                      });
+                    }
+                  }}
+                >
+                  Other
+                </ChoiceChip>
+              </div>
+              {showDozenOtherInput ? (
+                <Input
+                  id={`v4-${item.productType}-count-input`}
+                  ref={registerFieldRef(countErrorKey)}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={dozenValue === undefined ? "" : String(dozenValue)}
+                  onChange={(event) => {
+                    const countField =
+                      item.productType === "cupcakes"
+                        ? "cupcakeCount"
+                        : item.productType === "sugar-cookies"
+                          ? "cookieCount"
+                          : "macaronCount";
+                    onUpdateItem(item.productType, {
+                      [countField]: parseNumericTextInput(event.target.value),
+                    });
+                  }}
+                  onBlur={onBlurValidate}
+                  placeholder="Enter count (12 or more)"
+                  className={cn(
+                    "max-w-xs scroll-mb-28 text-base",
+                    getFieldErrorClass(countError),
+                  )}
+                  required
+                  aria-required="true"
+                  aria-label={
+                    item.productType === "cupcakes"
+                      ? "How many cupcakes?"
+                      : item.productType === "sugar-cookies"
+                        ? "How many cookies?"
+                        : "How many macarons?"
+                  }
+                  aria-invalid={Boolean(countError)}
+                  aria-describedby={
+                    countError ? getErrorDescriptionId(countErrorKey) : undefined
+                  }
+                />
+              ) : null}
+              <InlineError
+                id={getErrorDescriptionId(countErrorKey)}
+                message={countError}
+              />
+            </div>
+          ) : null}
+
+          {item.productType === "diy-kit" ? (
+            <div className="space-y-1.5">
+              <V4FieldLabel htmlFor="v4-diy-kit-count" required>
+                How many kits?
+              </V4FieldLabel>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Decrease kit count"
+                  disabled={(item.kitCount ?? 1) <= 1}
+                  onClick={() =>
+                    onUpdateItem("diy-kit", {
+                      kitCount: Math.max(1, (item.kitCount ?? 1) - 1),
+                    })
+                  }
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-charcoal/16 bg-white text-charcoal transition hover:border-charcoal/35 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                >
+                  <Minus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <Input
+                  id="v4-diy-kit-count"
+                  ref={registerFieldRef(countErrorKey)}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={item.kitCount === undefined ? "" : String(item.kitCount)}
+                  onChange={(event) =>
+                    onUpdateItem("diy-kit", {
+                      kitCount: parseNumericTextInput(event.target.value),
+                    })
+                  }
+                  onBlur={onBlurValidate}
+                  className={cn(
+                    "w-24 scroll-mb-28 text-center text-base",
+                    getFieldErrorClass(countError),
+                  )}
+                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(countError)}
+                  aria-describedby={
+                    countError ? getErrorDescriptionId(countErrorKey) : undefined
+                  }
+                />
+                <button
+                  type="button"
+                  aria-label="Increase kit count"
+                  disabled={(item.kitCount ?? 0) >= 40}
+                  onClick={() =>
+                    onUpdateItem("diy-kit", {
+                      kitCount: Math.min(40, (item.kitCount ?? 0) + 1),
+                    })
+                  }
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-charcoal/16 bg-white text-charcoal transition hover:border-charcoal/35 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+              <InlineError
+                id={getErrorDescriptionId(countErrorKey)}
+                message={countError}
+              />
+            </div>
+          ) : null}
+
+          {/* Flavor (Optional) */}
+          <div className="space-y-2.5">
+            <V4FieldLabel htmlFor={`v4-${item.productType}-flavor-other`}>
+              Flavor (Optional)
+            </V4FieldLabel>
+            {flavorChips.length > 0 ? (
+              <div
+                role="group"
+                aria-label={`${productLabel} flavor ideas`}
+                className="flex flex-wrap gap-2"
+              >
+                {flavorChips.map((chip) => (
+                  <ChoiceChip
+                    key={chip}
+                    active={parsedFlavor.selectedChips.includes(chip)}
+                    onClick={() => toggleFlavorChip(chip)}
+                  >
+                    {chip}
+                  </ChoiceChip>
+                ))}
+              </div>
+            ) : null}
+            <Input
+              id={`v4-${item.productType}-flavor-other`}
+              ref={registerFieldRef(`${prefix}.flavorNotes`)}
+              type="text"
+              value={customFlavorDraft}
+              maxLength={MAX_FLAVOR_NOTES_LENGTH}
+              onChange={(event) => handleCustomFlavorChange(event.target.value)}
+              placeholder="Other flavors or fillings"
+              className={cn(
+                "scroll-mb-28 text-base",
+                getFieldErrorClass(errors[`${prefix}.flavorNotes`]),
+              )}
+              aria-invalid={Boolean(errors[`${prefix}.flavorNotes`])}
+              aria-describedby={
+                errors[`${prefix}.flavorNotes`]
+                  ? getErrorDescriptionId(`${prefix}.flavorNotes`)
+                  : undefined
+              }
+            />
+            <InlineError
+              id={getErrorDescriptionId(`${prefix}.flavorNotes`)}
+              message={errors[`${prefix}.flavorNotes`]}
+            />
+          </div>
+
+          {/* Design notes for this item (Optional) */}
+          <div className="space-y-1.5">
+            <V4FieldLabel htmlFor={`v4-${item.productType}-design-notes`}>
+              Design notes for this item (Optional)
+            </V4FieldLabel>
+            <Textarea
+              id={`v4-${item.productType}-design-notes`}
+              ref={registerFieldRef(`${prefix}.designNotes`)}
+              rows={4}
+              maxLength={1200}
+              value={item.designNotes ?? ""}
+              onChange={(event) =>
+                onUpdateItem(item.productType, {
+                  designNotes: event.target.value || undefined,
+                })
+              }
+              placeholder="Theme, characters, florals, or details you love"
+              className={cn(
+                "min-h-[104px] scroll-mb-28 text-base",
+                getFieldErrorClass(errors[`${prefix}.designNotes`]),
+              )}
+              aria-invalid={Boolean(errors[`${prefix}.designNotes`])}
+              aria-describedby={
+                errors[`${prefix}.designNotes`]
+                  ? getErrorDescriptionId(`${prefix}.designNotes`)
+                  : undefined
+              }
+            />
+            <InlineError
+              id={getErrorDescriptionId(`${prefix}.designNotes`)}
+              message={errors[`${prefix}.designNotes`]}
+            />
+          </div>
+
+          {/* Saved gallery design (ONLY if non-empty) */}
+          {item.inspirationNotes ? (
+            <div className="space-y-1.5 rounded-[1.25rem] border border-gold/30 bg-cream/55 p-3.5">
+              <V4FieldLabel htmlFor={`v4-${item.productType}-gallery-design`}>
+                Saved gallery design (Optional)
+              </V4FieldLabel>
+              <Textarea
+                id={`v4-${item.productType}-gallery-design`}
+                ref={registerFieldRef(`${prefix}.inspirationNotes`)}
+                rows={2}
+                maxLength={MAX_INSPIRATION_NOTES_LENGTH}
+                value={item.inspirationNotes}
+                onChange={(event) =>
+                  onUpdateItem(item.productType, {
+                    inspirationNotes: event.target.value || undefined,
+                  })
+                }
+                className={cn(
+                  "min-h-[76px] scroll-mb-28 text-base",
+                  getFieldErrorClass(errors[`${prefix}.inspirationNotes`]),
+                )}
+              />
+              <InlineError
+                id={getErrorDescriptionId(`${prefix}.inspirationNotes`)}
+                message={errors[`${prefix}.inspirationNotes`]}
+              />
+            </div>
+          ) : null}
+
+          {/* Collapsed Disclosures */}
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-wrap gap-2">
+              {isCake ? (
+                <DisclosureButton
+                  open={cakeDetailsOpen}
+                  label="+ Size, tiers and finish"
+                  controlsId={`v4-${item.productType}-cake-details`}
+                  onToggle={() => setCakeDetailsOpen((current) => !current)}
+                />
+              ) : null}
+              <DisclosureButton
+                open={topperOpen}
+                label="+ Add wording or a topper"
+                controlsId={`v4-${item.productType}-topper`}
+                onToggle={() => setTopperOpen((current) => !current)}
+              />
+              <DisclosureButton
+                open={itemPaletteOpen}
+                label="+ Different colors for this item"
+                controlsId={`v4-${item.productType}-palette`}
+                onToggle={() => setItemPaletteOpen((current) => !current)}
+              />
+            </div>
+
+            {isCake && cakeDetailsOpen ? (
+              <div
+                id={`v4-${item.productType}-cake-details`}
+                className="grid gap-4 rounded-[1.25rem] border border-charcoal/10 bg-cream/40 p-4 sm:grid-cols-3"
+              >
+                <div className="space-y-1.5">
+                  <V4FieldLabel htmlFor={`v4-${item.productType}-tiers`}>
+                    Tiers
+                  </V4FieldLabel>
+                  <Input
+                    id={`v4-${item.productType}-tiers`}
+                    ref={registerFieldRef(`${prefix}.tiers`)}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={item.tiers === undefined ? "" : String(item.tiers)}
+                    onChange={(event) =>
+                      onUpdateItem(item.productType, {
+                        tiers: parseNumericTextInput(event.target.value),
+                      })
+                    }
+                    onBlur={onBlurValidate}
+                    placeholder="1 to 6"
+                    className={cn(
+                      "scroll-mb-28 text-base",
+                      getFieldErrorClass(errors[`${prefix}.tiers`]),
+                    )}
+                    aria-invalid={Boolean(errors[`${prefix}.tiers`])}
+                  />
+                  <InlineError
+                    id={getErrorDescriptionId(`${prefix}.tiers`)}
+                    message={errors[`${prefix}.tiers`]}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <V4FieldLabel htmlFor={`v4-${item.productType}-shape`}>
+                    Shape
+                  </V4FieldLabel>
+                  <Select
+                    id={`v4-${item.productType}-shape`}
+                    ref={registerFieldRef(`${prefix}.shape`)}
+                    value={item.shape ?? ""}
+                    onChange={(event) =>
+                      onUpdateItem(item.productType, {
+                        shape: (event.target.value || undefined) as InquiryProductItem["shape"],
+                      })
+                    }
+                    className="text-base"
+                  >
+                    <option value="">No preference yet</option>
+                    {cakeShapeOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <V4FieldLabel htmlFor={`v4-${item.productType}-finish`}>
+                    Finish
+                  </V4FieldLabel>
+                  <Select
+                    id={`v4-${item.productType}-finish`}
+                    ref={registerFieldRef(`${prefix}.icingStyle`)}
+                    value={item.icingStyle ?? ""}
+                    onChange={(event) =>
+                      onUpdateItem(item.productType, {
+                        icingStyle: (event.target.value || undefined) as InquiryProductItem["icingStyle"],
+                      })
+                    }
+                    className="text-base"
+                  >
+                    <option value="">No preference yet</option>
+                    {icingStyleOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+            ) : null}
+
+            {topperOpen ? (
+              <div
+                id={`v4-${item.productType}-topper`}
+                className="space-y-1.5 rounded-[1.25rem] border border-charcoal/10 bg-cream/40 p-4"
+              >
+                <V4FieldLabel htmlFor={`v4-${item.productType}-topper-input`}>
+                  Wording or topper (Optional)
+                </V4FieldLabel>
+                <Textarea
+                  id={`v4-${item.productType}-topper-input`}
+                  ref={registerFieldRef(`${prefix}.topperText`)}
+                  rows={2}
+                  maxLength={240}
+                  value={item.topperText ?? ""}
+                  onChange={(event) =>
+                    onUpdateItem(item.productType, {
+                      topperText: event.target.value || undefined,
+                    })
+                  }
+                  placeholder="Happy 40th, Jess"
+                  className={cn(
+                    "min-h-[76px] scroll-mb-28 text-base",
+                    getFieldErrorClass(errors[`${prefix}.topperText`]),
+                  )}
+                  aria-invalid={Boolean(errors[`${prefix}.topperText`])}
+                />
+                <InlineError
+                  id={getErrorDescriptionId(`${prefix}.topperText`)}
+                  message={errors[`${prefix}.topperText`]}
+                />
+              </div>
+            ) : null}
+
+            {itemPaletteOpen ? (
+              <div
+                id={`v4-${item.productType}-palette`}
+                className="rounded-[1.25rem] border border-charcoal/10 bg-cream/40 p-4"
+              >
+                <ColorPaletteSelectorV4
+                  idPrefix={`item-${item.productType}`}
+                  label={`Color palette for ${productLabel} (Optional)`}
+                  value={item.colorPalette}
+                  onChange={(nextValue) =>
+                    onUpdateItem(item.productType, { colorPalette: nextValue })
+                  }
+                  fieldRef={registerFieldRef(`${prefix}.colorPalette`)}
+                  error={errors[`${prefix}.colorPalette`]}
+                  maxLength={MAX_ITEM_COLOR_PALETTE_LENGTH}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function CustomizeItemsStepV4({
+  values,
+  catalogMap,
+  expandedItems,
+  smartDefaultedItems,
+  errors,
+  registerFieldRef,
+  onToggleExpand,
+  onUpdateItem,
+  onManualCountEdit,
+  onBlurValidate,
+  resetEpoch,
+}: {
+  values: InquiryFormValues;
+  catalogMap: Record<ProductType, InquiryCatalogItem>;
+  expandedItems: Partial<Record<ProductType, boolean>>;
+  smartDefaultedItems: Set<ProductType>;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+  onToggleExpand: (productType: ProductType) => void;
+  onUpdateItem: (
+    productType: ProductType,
+    patch: Partial<InquiryProductItem>,
+  ) => void;
+  onManualCountEdit: (productType: ProductType) => void;
+  onBlurValidate: () => void;
+  resetEpoch: number;
+}) {
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        Just the basics for each item. Melissa will fill in the rest with you.
+      </p>
+
+      <div className="space-y-3.5">
+        {values.orderItems.map((item, index) => (
+          <CustomizeItemSectionV4
+            key={item.productType}
+            item={item}
+            itemIndex={index}
+            catalogItem={catalogMap[item.productType]}
+            expanded={Boolean(expandedItems[item.productType])}
+            onToggleExpand={() => onToggleExpand(item.productType)}
+            isSmartDefaulted={smartDefaultedItems.has(item.productType)}
+            errors={errors}
+            registerFieldRef={registerFieldRef}
+            onUpdateItem={onUpdateItem}
+            onManualCountEdit={onManualCountEdit}
+            onBlurValidate={onBlurValidate}
+            resetEpoch={resetEpoch}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function StyleInspirationStepV4({
+  values,
+  logistics,
+  featureFlags,
+  errors,
+  registerFieldRef,
+  onFieldChange,
+  onInspirationLinksTextChange,
+  onLogisticsChange,
+  onBlurValidate,
+}: {
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  featureFlags: InquiryFeatureFlags;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+  onFieldChange: <Key extends keyof InquiryFormValues>(
+    key: Key,
+    value: InquiryFormValues[Key],
+  ) => void;
+  onInspirationLinksTextChange: (value: string) => void;
+  onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
+  onBlurValidate: () => void;
+}) {
+  const selectedDietary = logistics.dietaryChips ?? [];
+  const otherDietarySelected = selectedDietary.includes("Other");
+
+  const toggleDietaryChip = (chip: DietaryChipOption) => {
+    const exists = selectedDietary.includes(chip);
+    const nextChips = exists
+      ? selectedDietary.filter((entry) => entry !== chip)
+      : [...selectedDietary, chip];
+
+    onLogisticsChange({
+      dietaryChips: nextChips,
+      ...(chip === "Other" && exists ? { dietaryOther: undefined } : {}),
+    });
+  };
+
+  return (
+    <div className="space-y-6 sm:space-y-7">
+      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        All optional. Share what you have and skip what you don&apos;t.
+      </p>
+
+      {/* Color palette (Optional) */}
+      <ColorPaletteSelectorV4
+        idPrefix="overall"
+        label="Color palette (Optional)"
+        value={values.colorPalette}
+        onChange={(nextValue) => onFieldChange("colorPalette", nextValue)}
+        fieldRef={registerFieldRef("colorPalette")}
+        error={errors.colorPalette}
+        maxLength={MAX_COLOR_PALETTE_LENGTH}
+      />
+
+      {/* Inspiration links (Optional) — ONLY when linkFallbackEnabled */}
+      {featureFlags.linkFallbackEnabled ? (
+        <div className="space-y-1.5">
+          <V4FieldLabel htmlFor="v4-inspiration-links">
+            Inspiration links (Optional)
+          </V4FieldLabel>
+          <p
+            id="v4-inspiration-links-help"
+            className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+          >
+            Paste Pinterest, Instagram, or website links. Make sure they open
+            without signing in.
+          </p>
+          <Textarea
+            id="v4-inspiration-links"
+            ref={registerFieldRef("inspirationLinks")}
+            rows={4}
+            value={values.inspirationLinks.join("\n")}
+            maxLength={MAX_INSPIRATION_LINKS_TEXT_LENGTH}
+            onChange={(event) => onInspirationLinksTextChange(event.target.value)}
+            onBlur={onBlurValidate}
+            placeholder="https://www.pinterest.com/..."
+            className={cn(
+              "min-h-[116px] scroll-mb-28 text-base",
+              getFieldErrorClass(errors.inspirationLinks),
+            )}
+            aria-invalid={Boolean(errors.inspirationLinks)}
+            aria-describedby={getDescribedBy(
+              "v4-inspiration-links-help",
+              "v4-inspiration-links-count",
+              errors.inspirationLinks &&
+                getErrorDescriptionId("inspirationLinks"),
+            )}
+          />
+          <p
+            id="v4-inspiration-links-count"
+            className="text-xs leading-5 text-charcoal/65"
+          >
+            {normalizeInspirationLinks(values.inspirationLinks).length} of{" "}
+            {MAX_INSPIRATION_LINKS} links added (one per line).
+          </p>
+          <InlineError
+            id={getErrorDescriptionId("inspirationLinks")}
+            message={errors.inspirationLinks}
+          />
+        </div>
+      ) : null}
+
+      {/* Theme and overall look (Optional) */}
+      <div className="space-y-1.5">
+        <V4FieldLabel htmlFor="v4-inspiration-text">
+          Theme and overall look (Optional)
+        </V4FieldLabel>
+        <Textarea
+          id="v4-inspiration-text"
+          ref={registerFieldRef("inspirationText")}
+          rows={5}
+          maxLength={MAX_INSPIRATION_NOTES_LENGTH}
+          value={values.inspirationText ?? ""}
+          onChange={(event) =>
+            onFieldChange("inspirationText", event.target.value || undefined)
+          }
+          placeholder="Mood, theme, venue feel, or anything the links don't show"
+          className={cn(
+            "min-h-[132px] scroll-mb-28 text-base",
+            getFieldErrorClass(errors.inspirationText),
+          )}
+          aria-invalid={Boolean(errors.inspirationText)}
+          aria-describedby={getDescribedBy(
+            "v4-inspiration-text-count",
+            errors.inspirationText && getErrorDescriptionId("inspirationText"),
+          )}
+        />
+        <p
+          id="v4-inspiration-text-count"
+          className="text-xs leading-5 text-charcoal/65"
+        >
+          {values.inspirationText?.length ?? 0} of {MAX_INSPIRATION_NOTES_LENGTH}{" "}
+          characters.
+        </p>
+        <InlineError
+          id={getErrorDescriptionId("inspirationText")}
+          message={errors.inspirationText}
+        />
+      </div>
+
+      {/* Allergies or dietary needs (Optional) */}
+      <div className="space-y-2.5">
+        <V4FieldLabel id="v4-dietary-label">
+          Allergies or dietary needs (Optional)
+        </V4FieldLabel>
+        <p
+          id="v4-dietary-help"
+          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+        >
+          So Melissa can plan flavors safely. Details can be confirmed in the
+          quote.
+        </p>
+        <div
+          role="group"
+          aria-labelledby="v4-dietary-label"
+          aria-describedby="v4-dietary-help"
+          className="flex flex-wrap gap-2"
+        >
+          {DIETARY_CHIP_OPTIONS.map((chip) => (
+            <ChoiceChip
+              key={chip}
+              active={selectedDietary.includes(chip)}
+              onClick={() => toggleDietaryChip(chip)}
+            >
+              {chip}
+            </ChoiceChip>
+          ))}
+        </div>
+        {otherDietarySelected ? (
+          <div className="pt-1">
+            <Input
+              id="v4-dietary-other"
+              type="text"
+              value={logistics.dietaryOther ?? ""}
+              maxLength={MAX_DIETARY_OTHER_LENGTH}
+              onChange={(event) =>
+                onLogisticsChange({
+                  dietaryOther: event.target.value || undefined,
+                })
+              }
+              placeholder="Please describe"
+              aria-label="Describe other allergy or dietary need"
+              className="max-w-md scroll-mb-28 text-base"
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Static Photos note box (NO file upload) */}
+      <div className="rounded-[1.4rem] border border-charcoal/10 bg-cream/55 px-4 py-4 text-sm leading-6 text-charcoal/75 sm:px-5">
+        Have photos or screenshots? No need to upload anything. After Melissa
+        replies, you can send inspiration photos by text or email as part of
+        next steps.
+      </div>
+    </div>
+  );
+}
+
+export function ReviewSubmitStepV4({
+  values,
+  logistics,
+  freeTextNote,
+  catalogMap,
+  featureFlags,
+  linksPausedNoteVisible,
+  errors,
+  registerFieldRef,
+  onFieldChange,
+  onFreeTextNoteChange,
+  onJumpToStep,
+  onBlurValidate,
+}: {
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  freeTextNote: string;
+  catalogMap: Record<ProductType, InquiryCatalogItem>;
+  featureFlags: InquiryFeatureFlags;
+  linksPausedNoteVisible: boolean;
+  errors: ErrorMap;
+  registerFieldRef: RegisterFieldRef;
+  onFieldChange: <Key extends keyof InquiryFormValues>(
+    key: Key,
+    value: InquiryFormValues[Key],
+  ) => void;
+  onFreeTextNoteChange: (value: string) => void;
+  onJumpToStep: (stepId: InquiryWizardV4StepId) => void;
+  onBlurValidate: () => void;
+}) {
+  const isPresetHowHeard = Boolean(
+    values.howDidYouHear &&
+      (HOW_DID_YOU_HEAR_CHIPS as readonly string[]).includes(
+        values.howDidYouHear,
+      ),
+  );
+  const [otherHeardOpen, setOtherHeardOpen] = useState(
+    () => Boolean(values.howDidYouHear) && !isPresetHowHeard,
+  );
+  const showOtherHeardInput =
+    otherHeardOpen || (Boolean(values.howDidYouHear) && !isPresetHowHeard);
+
+  const [noteOpen, setNoteOpen] = useState(() =>
+    Boolean(freeTextNote.trim() || errors.additionalNotes),
+  );
+  const [mobileNextStepsOpen, setMobileNextStepsOpen] = useState(false);
+
+  const remainingInfo = getAdditionalNotesRemainingLength(
+    logistics,
+    values.fulfillmentMethod,
+  );
+  const remainingChars = Math.max(
+    0,
+    remainingInfo.maxFreeTextLength - freeTextNote.length,
+  );
+  const showOverflowWarning =
+    remainingInfo.structuredOverflow ||
+    freeTextNote.length > remainingInfo.maxFreeTextLength;
+
+  useEffect(() => {
+    if (errors.additionalNotes) {
+      setNoteOpen(true);
+    }
+  }, [errors.additionalNotes]);
+
+  const timeWindowLabel = formatTimeWindowLabel(logistics.timeWindow);
+  const dietarySummary = formatDietarySummary(logistics);
+  const normalizedLinks = normalizeInspirationLinks(values.inspirationLinks);
+
+  return (
+    <div className="space-y-6 sm:space-y-7">
+      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        Last step. Tell us how to reach you, then review and send.
+      </p>
+
+      {/* 1. How should Melissa send your quote? */}
+      <div className="space-y-2">
+        <V4FieldLabel id="v4-preferred-contact-label">
+          How should Melissa send your quote?
+        </V4FieldLabel>
+        <div
+          role="group"
+          aria-labelledby="v4-preferred-contact-label"
+          aria-describedby={
+            errors.preferredContact
+              ? getErrorDescriptionId("preferredContact")
+              : undefined
+          }
+          className="grid grid-cols-3 gap-2"
+        >
+          {PREFERRED_CONTACT_OPTIONS.map((option, index) => (
+            <ChoiceChip
+              key={option.value}
+              active={values.preferredContact === option.value}
+              buttonRef={
+                index === 0 ? registerFieldRef("preferredContact") : undefined
+              }
+              className="w-full px-2 sm:px-4"
+              onClick={() => onFieldChange("preferredContact", option.value)}
+            >
+              {option.label}
+            </ChoiceChip>
+          ))}
+        </div>
+        <InlineError
+          id={getErrorDescriptionId("preferredContact")}
+          message={errors.preferredContact}
+        />
+      </div>
+
+      {/* 2. Your name * */}
+      <div className="space-y-1.5">
+        <V4FieldLabel htmlFor="v4-customer-name" required>
+          Your name
+        </V4FieldLabel>
+        <Input
+          id="v4-customer-name"
+          ref={registerFieldRef("customerName")}
+          type="text"
+          value={values.customerName}
+          maxLength={120}
+          autoComplete="name"
+          autoCapitalize="words"
+          onChange={(event) => onFieldChange("customerName", event.target.value)}
+          onBlur={onBlurValidate}
+          placeholder="Full name"
+          className={cn(
+            "scroll-mb-28 text-base",
+            getFieldErrorClass(errors.customerName),
+          )}
+          required
+          aria-required="true"
+          aria-invalid={Boolean(errors.customerName)}
+          aria-describedby={
+            errors.customerName ? getErrorDescriptionId("customerName") : undefined
+          }
+        />
+        <InlineError
+          id={getErrorDescriptionId("customerName")}
+          message={errors.customerName}
+        />
+      </div>
+
+      {/* 3. Mobile phone * & 4. Email * */}
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <V4FieldLabel htmlFor="v4-customer-phone" required>
+            Mobile phone
+          </V4FieldLabel>
+          <Input
+            id="v4-customer-phone"
+            ref={registerFieldRef("customerPhone")}
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            value={values.customerPhone}
+            onChange={(event) =>
+              onFieldChange("customerPhone", event.target.value)
+            }
+            onBlur={onBlurValidate}
+            placeholder="(801) 555-0123"
+            className={cn(
+              "scroll-mb-28 text-base",
+              getFieldErrorClass(errors.customerPhone),
+            )}
+            required
+            aria-required="true"
+            aria-invalid={Boolean(errors.customerPhone)}
+            aria-describedby={getDescribedBy(
+              "v4-customer-phone-help",
+              errors.customerPhone && getErrorDescriptionId("customerPhone"),
+            )}
+          />
+          <p
+            id="v4-customer-phone-help"
+            className="text-xs leading-5 text-charcoal/62"
+          >
+            Melissa texts quote updates and pickup details.
+          </p>
+          <InlineError
+            id={getErrorDescriptionId("customerPhone")}
+            message={errors.customerPhone}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <V4FieldLabel htmlFor="v4-customer-email" required>
+            Email
+          </V4FieldLabel>
+          <Input
+            id="v4-customer-email"
+            ref={registerFieldRef("customerEmail")}
+            type="email"
+            autoComplete="email"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={values.customerEmail}
+            onChange={(event) =>
+              onFieldChange("customerEmail", event.target.value)
+            }
+            onBlur={onBlurValidate}
+            placeholder="you@example.com"
+            className={cn(
+              "scroll-mb-28 text-base",
+              getFieldErrorClass(errors.customerEmail),
+            )}
+            required
+            aria-required="true"
+            aria-invalid={Boolean(errors.customerEmail)}
+            aria-describedby={getDescribedBy(
+              "v4-customer-email-help",
+              errors.customerEmail && getErrorDescriptionId("customerEmail"),
+            )}
+          />
+          <p
+            id="v4-customer-email-help"
+            className="text-xs leading-5 text-charcoal/62"
+          >
+            Your quote and receipt go here.
+          </p>
+          <InlineError
+            id={getErrorDescriptionId("customerEmail")}
+            message={errors.customerEmail}
+          />
+        </div>
+      </div>
+
+      {/* 5. How did you hear about us? (Optional) */}
+      <div className="space-y-2.5">
+        <V4FieldLabel id="v4-how-heard-label">
+          How did you hear about us? (Optional)
+        </V4FieldLabel>
+        <div
+          role="group"
+          aria-labelledby="v4-how-heard-label"
+          className="flex flex-wrap gap-2"
+        >
+          {HOW_DID_YOU_HEAR_CHIPS.map((chip) => {
+            const active = !otherHeardOpen && values.howDidYouHear === chip;
+            return (
+              <ChoiceChip
+                key={chip}
+                active={active}
+                onClick={() => {
+                  setOtherHeardOpen(false);
+                  onFieldChange("howDidYouHear", active ? undefined : chip);
+                }}
+              >
+                {chip}
+              </ChoiceChip>
+            );
+          })}
+          <ChoiceChip
+            active={showOtherHeardInput}
+            onClick={() => {
+              if (showOtherHeardInput) {
+                setOtherHeardOpen(false);
+                if (!isPresetHowHeard) {
+                  onFieldChange("howDidYouHear", undefined);
+                }
+              } else {
+                setOtherHeardOpen(true);
+                if (isPresetHowHeard) {
+                  onFieldChange("howDidYouHear", undefined);
+                }
+              }
+            }}
+          >
+            Other
+          </ChoiceChip>
+        </div>
+        {showOtherHeardInput ? (
+          <div className="pt-1">
+            <Input
+              id="v4-how-heard-other"
+              ref={registerFieldRef("howDidYouHear")}
+              type="text"
+              maxLength={120}
+              value={values.howDidYouHear ?? ""}
+              onChange={(event) =>
+                onFieldChange("howDidYouHear", event.target.value || undefined)
+              }
+              placeholder="Tell us where you found The Sweet Fork"
+              aria-label="How did you hear about us?"
+              className="max-w-md scroll-mb-28 text-base"
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* 6. + Add a note (Optional) */}
+      <div className="space-y-3">
+        <DisclosureButton
+          open={noteOpen}
+          label="+ Add a note (Optional)"
+          controlsId="v4-additional-note-panel"
+          onToggle={() => setNoteOpen((current) => !current)}
+        />
+        {noteOpen ? (
+          <div id="v4-additional-note-panel" className="space-y-1.5">
+            <V4FieldLabel htmlFor="v4-additional-note">
+              Additional note (Optional)
+            </V4FieldLabel>
+            <Textarea
+              id="v4-additional-note"
+              ref={registerFieldRef("additionalNotes")}
+              rows={3}
+              value={freeTextNote}
+              maxLength={Math.max(0, remainingInfo.maxFreeTextLength)}
+              onChange={(event) => onFreeTextNoteChange(event.target.value)}
+              onBlur={onBlurValidate}
+              placeholder="Anything else we should know?"
+              className={cn(
+                "min-h-[104px] scroll-mb-28 text-base",
+                getFieldErrorClass(errors.additionalNotes),
+              )}
+              aria-invalid={Boolean(errors.additionalNotes || showOverflowWarning)}
+              aria-describedby={getDescribedBy(
+                "v4-additional-note-count",
+                errors.additionalNotes && getErrorDescriptionId("additionalNotes"),
+              )}
+            />
+            <p
+              id="v4-additional-note-count"
+              className="text-xs leading-5 text-charcoal/65"
+            >
+              {remainingChars} characters remaining.
+            </p>
+            {showOverflowWarning ? (
+              <p role="alert" className="text-sm text-amber-800">
+                Please shorten your note so it can be included.
+              </p>
+            ) : null}
+            <InlineError
+              id={getErrorDescriptionId("additionalNotes")}
+              message={errors.additionalNotes}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* 8. Review Cards */}
+      <div className="min-w-0 rounded-[1.75rem] border border-charcoal/10 bg-charcoal px-4 py-5 text-ivory sm:px-6 sm:py-6">
+        <div className="flex items-center gap-2.5">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-gold" aria-hidden="true" />
+          <h3 className="text-sm font-medium tracking-[0.01em] text-ivory">
+            Review your request
+          </h3>
+        </div>
+
+        <div className="mt-4 grid min-w-0 gap-3.5">
+          {/* Event details card */}
+          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-medium text-ivory">Event details</p>
+              <button
+                type="button"
+                onClick={() => onJumpToStep("event_details")}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+              >
+                Edit
+              </button>
+            </div>
+            <div className="mt-2.5 space-y-1.5 text-sm leading-6 text-ivory/78">
+              <p className="break-words [overflow-wrap:anywhere]">
+                {values.eventType || "Occasion not set"}
+              </p>
+              <p>
+                {values.eventDate ? formatDate(values.eventDate) : "Date not set"}
+                {values.guestCount ? ` · ~${values.guestCount} guests` : ""}
+              </p>
+              <p className="break-words [overflow-wrap:anywhere]">
+                {values.fulfillmentMethod === "delivery"
+                  ? `Delivery${values.deliveryZip ? ` · ZIP ${values.deliveryZip}` : ""}`
+                  : "Pickup in Centerville"}
+              </p>
+              {values.fulfillmentMethod === "delivery" &&
+              logistics.venueAddress?.trim() ? (
+                <p className="break-words text-ivory/72 [overflow-wrap:anywhere]">
+                  Delivery address: {logistics.venueAddress.trim()}
+                </p>
+              ) : null}
+              {timeWindowLabel ? (
+                <p className="text-ivory/72">Preferred time: {timeWindowLabel}</p>
+              ) : null}
+              <p className="text-ivory/72">
+                {getBudgetRangeLabel(values.budgetRange)} ·{" "}
+                {getBudgetFlexibilityLabel(values.budgetFlexibility)}
+              </p>
+            </div>
+          </div>
+
+          {/* Selected desserts & customizations card */}
+          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium text-ivory">
+                Selected desserts &amp; customizations
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onJumpToStep("select_desserts")}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/15 px-3 text-xs font-medium text-ivory/80 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                >
+                  Desserts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJumpToStep("customize_items")}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                >
+                  Edit
+                </button>
+              </div>
+            </div>
+            <div className="mt-2.5 space-y-2.5">
+              {values.orderItems.map((item) => (
+                <div
+                  key={item.productType}
+                  className="rounded-[1.1rem] border border-white/10 bg-white/5 px-3.5 py-3 text-sm text-ivory/78"
+                >
+                  <p className="font-medium text-ivory">
+                    {catalogMap[item.productType]?.name ??
+                      getProductDisplayLabel(item.productType)}{" "}
+                    <span className="font-normal text-ivory/70">
+                      · {formatSelectedItemSummary(item)}
+                    </span>
+                  </p>
+                  {item.flavorNotes ? (
+                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
+                      Flavors: {item.flavorNotes}
+                    </p>
+                  ) : null}
+                  {item.designNotes ? (
+                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
+                      Design: {item.designNotes}
+                    </p>
+                  ) : null}
+                  {item.topperText ? (
+                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
+                      Wording / topper: {item.topperText}
+                    </p>
+                  ) : null}
+                  {item.colorPalette ? (
+                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
+                      Colors: {item.colorPalette}
+                    </p>
+                  ) : null}
+                  {item.inspirationNotes ? (
+                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
+                      Gallery: {item.inspirationNotes}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Style & Inspiration card */}
+          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-medium text-ivory">
+                Style &amp; Inspiration
+              </p>
+              <button
+                type="button"
+                onClick={() => onJumpToStep("style_inspiration")}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+              >
+                Edit
+              </button>
+            </div>
+            <div className="mt-2.5 space-y-1.5 text-sm leading-6 text-ivory/78">
+              <p className="break-words [overflow-wrap:anywhere]">
+                Color palette: {values.colorPalette?.trim() || "No preference shared"}
+              </p>
+              {dietarySummary ? (
+                <p className="break-words [overflow-wrap:anywhere]">
+                  Dietary needs: {dietarySummary}
+                </p>
+              ) : null}
+              {featureFlags.linkFallbackEnabled ? (
+                <p>
+                  Inspiration links: {normalizedLinks.length}{" "}
+                  {normalizedLinks.length === 1 ? "link" : "links"}
+                </p>
+              ) : linksPausedNoteVisible ? (
+                <div
+                  role="status"
+                  className="mt-2 flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/15 px-3 py-2 text-xs leading-5 text-amber-100"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Links are paused right now, so they were not attached. You
+                    can send them after Melissa replies.
+                  </span>
+                </div>
+              ) : null}
+              {values.inspirationText?.trim() ? (
+                <p className="whitespace-pre-wrap break-words text-ivory/72 [overflow-wrap:anywhere]">
+                  {values.inspirationText.trim()}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Contact & note card */}
+          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
+            <p className="text-sm font-medium text-ivory">Contact &amp; note</p>
+            <div className="mt-2.5 space-y-1 text-sm leading-6 text-ivory/78">
+              <p className="break-words [overflow-wrap:anywhere]">
+                {values.customerName.trim() || "Name not entered yet"}
+              </p>
+              <p className="break-words [overflow-wrap:anywhere]">
+                {values.customerPhone.trim() || "Phone not entered yet"}
+              </p>
+              <p className="break-words [overflow-wrap:anywhere]">
+                {values.customerEmail.trim() || "Email not entered yet"}
+              </p>
+              <p className="text-ivory/70">
+                Quote via:{" "}
+                {values.preferredContact === "text"
+                  ? "Text"
+                  : values.preferredContact === "email"
+                    ? "Email"
+                    : "Phone call"}
+              </p>
+              {values.howDidYouHear?.trim() ? (
+                <p className="text-ivory/70">
+                  Heard via: {values.howDidYouHear.trim()}
+                </p>
+              ) : null}
+              {freeTextNote.trim() ? (
+                <p className="whitespace-pre-wrap break-words pt-1 text-ivory/72 [overflow-wrap:anywhere]">
+                  Note: {freeTextNote.trim()}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 9. Mobile collapsible "What happens next?" */}
+      <div className="overflow-hidden rounded-[1.4rem] border border-charcoal/10 bg-cream/45 lg:hidden">
+        <button
+          type="button"
+          aria-expanded={mobileNextStepsOpen}
+          aria-controls="v4-mobile-what-happens-next"
+          onClick={() => setMobileNextStepsOpen((current) => !current)}
+          className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gold/60"
+        >
+          <span>What happens next?</span>
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "h-4 w-4 text-charcoal/55 transition-transform duration-200",
+              mobileNextStepsOpen && "rotate-180",
+            )}
+          />
+        </button>
+        {mobileNextStepsOpen ? (
+          <div
+            id="v4-mobile-what-happens-next"
+            className="space-y-2 border-t border-charcoal/8 px-4 py-3.5 text-sm leading-6 text-charcoal/70"
+          >
+            <p>
+              1. Melissa reviews your desserts, event timing, and inspiration
+              details together.
+            </p>
+            <p>
+              2. You&apos;ll receive a tailored quote within 24 to 48 hours via
+              your preferred contact method.
+            </p>
+            <p>
+              3. Once you approve the quote, a deposit secures your date on the
+              calendar.
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function WizardV4Sidebar({
+  values,
+  logistics,
+  catalogMap,
+}: {
+  values: InquiryFormValues;
+  logistics: WizardV4Logistics;
+  catalogMap: Record<ProductType, InquiryCatalogItem>;
+}) {
+  const timeWindowLabel = formatTimeWindowLabel(logistics.timeWindow);
+  const dietarySummary = formatDietarySummary(logistics);
+
+  return (
+    <aside className="hidden space-y-5 lg:sticky lg:top-24 lg:block">
+      <div className="rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+              What happens next
+            </p>
+            <h2 className="mt-2.5 font-serif text-[1.9rem] leading-tight tracking-[-0.03em] text-charcoal">
+              Thoughtful review, then a tailored quote.
+            </h2>
+          </div>
+          <Sparkles className="h-5 w-5 shrink-0 text-charcoal/40" aria-hidden="true" />
+        </div>
+        <div className="mt-4 space-y-2.5 text-sm leading-6 text-charcoal/68">
+          <p>
+            1. Melissa reviews your event details, selected desserts, and
+            inspiration together.
+          </p>
+          <p>
+            2. A tailored quote and next steps are sent within 24 to 48 hours.
+          </p>
+          <p>
+            3. Once everything looks right, a deposit secures your date on the
+            calendar.
+          </p>
+        </div>
+      </div>
+
+      <div className="rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+          Inquiry snapshot
+        </p>
+        <div className="mt-3 space-y-0.5">
+          <StatRow
+            label="Selected desserts"
+            value={
+              values.orderItems.length > 0
+                ? values.orderItems
+                    .map(
+                      (item) =>
+                        catalogMap[item.productType]?.name ??
+                        getProductDisplayLabel(item.productType),
+                    )
+                    .join(", ")
+                : "None yet"
+            }
+          />
+          <StatRow
+            label="Event date"
+            value={
+              values.eventDate ? formatDate(values.eventDate) : "Not set yet"
+            }
+          />
+          <StatRow
+            label="Fulfillment"
+            value={
+              values.fulfillmentMethod === "delivery"
+                ? `Delivery${values.deliveryZip ? ` (${values.deliveryZip})` : ""}`
+                : "Pickup in Centerville"
+            }
+          />
+          {timeWindowLabel ? (
+            <StatRow label="Preferred time" value={timeWindowLabel} />
+          ) : null}
+          <StatRow
+            label="Budget"
+            value={getBudgetRangeLabel(values.budgetRange)}
+          />
+          {dietarySummary ? (
+            <StatRow label="Dietary" value={dietarySummary} />
+          ) : null}
+        </div>
+      </div>
+    </aside>
+  );
+}
