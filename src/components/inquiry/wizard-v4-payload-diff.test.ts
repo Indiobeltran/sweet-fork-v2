@@ -632,7 +632,7 @@ describe("Spec 11.2 Payload-Diff Contract (v3 vs v4)", () => {
       logistics: {
         timeWindow: "midday",
         venueAddress: "123 Main Street, Bountiful",
-        dietaryChips: ["Nut-free", "Dairy-free"],
+        allergyNotes: "Nut allergy in the family",
       },
       freeTextNote: "Gate code is 4412.",
       expectedAllowedDiffs: ["values.additionalNotes"],
@@ -640,7 +640,7 @@ describe("Spec 11.2 Payload-Diff Contract (v3 vs v4)", () => {
         assert.equal(oldBody.values.additionalNotes, "Gate code is 4412.");
         assert.equal(
           newBody.values.additionalNotes,
-          "Preferred time: Midday (12 to 3 p.m.)\nDelivery address or venue: 123 Main Street, Bountiful\nDietary needs: Nut-free, Dairy-free\n\nGate code is 4412.",
+          "Preferred time: Midday (12 to 3 p.m.)\nDelivery address or venue: 123 Main Street, Bountiful\nAllergy or ingredient notes: Nut allergy in the family\n\nGate code is 4412.",
         );
       },
     },
@@ -827,16 +827,31 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     assert.equal(inquirySchema.safeParse(values).success, true);
   });
 
-  it("Row 3: Wedding cake, 150 guests, <20 servings validation, and <28 days notice", () => {
-    const tooSmallInput = createValidV4Values({
+  it("Row 3: Wedding cake, 150 guests, no serving minimum, and <28 days notice", () => {
+    const smallWeddingInput = createValidV4Values({
       eventType: "Wedding",
       orderItems: [{ productType: "wedding-cake", quantity: 1, weddingServings: 10 }],
     });
-    const smallErrors = validateWizardV4Step("customize_items", tooSmallInput);
+    assert.deepEqual(validateWizardV4Step("customize_items", smallWeddingInput), {});
     assert.equal(
-      smallErrors["orderItems.0.weddingServings"],
-      "Wedding cakes start at 20 servings. Enter 20 or more.",
+      inquirySchema.safeParse(
+        buildWizardV4Payload(smallWeddingInput, createEmptyWizardV4Logistics(), {
+          linkFallbackEnabled: true,
+        }).values,
+      ).success,
+      true,
     );
+
+    const missingServingsInput = createValidV4Values({
+      eventType: "Wedding",
+      orderItems: [{ productType: "wedding-cake", quantity: 1 }],
+    });
+    const missingErrors = validateWizardV4Step("customize_items", missingServingsInput);
+    assert.equal(
+      missingErrors["orderItems.0.weddingServings"],
+      "Add an estimated serving count.",
+    );
+    assert.equal(missingErrors["orderItems.0.servings"], undefined);
 
     const validWeddingInput = createValidV4Values({
       eventType: "Wedding",
@@ -854,7 +869,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     );
     assert.equal(
       notice?.primaryMessage,
-      "Wedding inquiries are best submitted 4 to 6 weeks ahead. Send your request and Melissa will confirm availability.",
+      "Wedding cakes are best booked 4 to 6 weeks ahead. Send your request and I'll confirm availability.",
     );
     assert.equal(notice?.urgentLine, undefined);
 
@@ -876,7 +891,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     const notice = getLeadTimeNotice(input.eventDate, input.orderItems, todayDateKey);
     assert.equal(
       notice?.primaryMessage,
-      "Short notice: rush orders may be accommodated with less than 2 weeks notice, subject to availability, and can include a rush fee of up to 25%. Send your request and Melissa will confirm quickly.",
+      "Your date is less than 2 weeks away, so this would be a rush order. Rush orders depend on availability and can include a rush fee of up to 25%. Send your request and I'll confirm quickly.",
     );
     assert.equal(notice?.urgentLine, undefined);
 
@@ -904,11 +919,11 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     const notice = getLeadTimeNotice(input.eventDate, input.orderItems, todayDateKey);
     assert.equal(
       notice?.primaryMessage,
-      "Short notice: rush orders may be accommodated with less than 2 weeks notice, subject to availability, and can include a rush fee of up to 25%. Send your request and Melissa will confirm quickly.",
+      "Your date is less than 2 weeks away, so this would be a rush order. Rush orders depend on availability and can include a rush fee of up to 25%. Send your request and I'll confirm quickly.",
     );
     assert.equal(
       notice?.urgentLine,
-      "For events in the next 2 days, a text to (801) 739-4168 is the fastest way to check.",
+      "For events in the next 2 days, texting me at (801) 739-4168 is the fastest way to check.",
     );
 
     assert.deepEqual(validateWizardV4Step("event_details", input), {});
@@ -1037,8 +1052,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
       logistics: {
         timeWindow: "midday",
         venueAddress: "123 Main Street, Bountiful",
-        dietaryChips: ["Nut-free", "Other"],
-        dietaryOther: "no artificial coloring",
+        allergyNotes: "Nut allergy, no artificial coloring",
       },
       freeTextNote: "Call on arrival.",
       savedAt,
@@ -1056,8 +1070,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     assert.equal(restored.activeItemType, "custom-cake");
     assert.equal(restored.logistics.timeWindow, "midday");
     assert.equal(restored.logistics.venueAddress, "123 Main Street, Bountiful");
-    assert.deepEqual(restored.logistics.dietaryChips, ["Nut-free", "Other"]);
-    assert.equal(restored.logistics.dietaryOther, "no artificial coloring");
+    assert.equal(restored.logistics.allergyNotes, "Nut allergy, no artificial coloring");
     assert.equal(restored.freeTextNote, "Call on arrival.");
 
     const expired = readStoredWizardDraftV2({
@@ -1372,13 +1385,13 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     assert.equal(inquirySchema.safeParse(values).success, true);
   });
 
-  it("Row 16: Phase 1B pickup with Afternoon time + Nut-free and Dairy-free, no address", () => {
+  it("Row 16: Phase 1B pickup with Afternoon time + allergy note, no address", () => {
     const input = createValidV4Values({
       fulfillmentMethod: "pickup",
     });
     const logistics: WizardV4Logistics = {
       timeWindow: "afternoon",
-      dietaryChips: ["Nut-free", "Dairy-free"],
+      allergyNotes: "Nut and dairy allergy",
     };
 
     const { values } = buildWizardV4Payload(input, logistics, {
@@ -1386,7 +1399,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     });
     assert.equal(
       values.additionalNotes,
-      "Preferred time: Afternoon (3 to 6 p.m.)\nDietary needs: Nut-free, Dairy-free",
+      "Preferred time: Afternoon (3 to 6 p.m.)\nAllergy or ingredient notes: Nut and dairy allergy",
     );
     assert.equal(values.additionalNotes?.includes("Delivery address"), false);
     assert.equal(values.budgetFlexibility, "moderate");
@@ -1401,8 +1414,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     const logistics: WizardV4Logistics = {
       timeWindow: "midday",
       venueAddress: "123 Main Street, Bountiful",
-      dietaryChips: ["Other"],
-      dietaryOther: "no artificial coloring",
+      allergyNotes: "No artificial coloring",
     };
     const longFreeText = "Please deliver to the south entrance. ".repeat(80);
 
@@ -1414,7 +1426,7 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     const expectedPrefix =
       "Preferred time: Midday (12 to 3 p.m.)\n" +
       "Delivery address or venue: 123 Main Street, Bountiful\n" +
-      "Dietary needs: Other: no artificial coloring\n\n";
+      "Allergy or ingredient notes: No artificial coloring\n\n";
 
     assert.ok(values.additionalNotes);
     assert.equal(values.additionalNotes.startsWith(expectedPrefix), true);
@@ -1428,7 +1440,6 @@ describe("Spec 11.3 Full 18-Row Verification Matrix", () => {
     const logistics: WizardV4Logistics = {
       timeWindow: "morning",
       venueAddress: "123 Main Street, Bountiful",
-      dietaryChips: [],
     };
     const inputAfterSwitchingToPickup = createValidV4Values({
       fulfillmentMethod: "pickup",

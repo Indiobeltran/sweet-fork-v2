@@ -34,6 +34,7 @@ type ProductPriceRow = Pick<
   | "label"
   | "maximum_amount"
   | "minimum_amount"
+  | "notes"
   | "price_kind"
   | "product_id"
 >;
@@ -180,12 +181,19 @@ function buildFallbackCatalog(pricingBaseline: InquiryPricingBaseline): InquiryC
 function buildCatalog(
   products: ProductRow[],
   pricingBaseline: InquiryPricingBaseline,
+  productPrices: ProductPriceRow[],
 ): InquiryCatalogItem[] {
+  const latestByKey = pickLatestPriceRows(productPrices);
+
   return products
     .slice()
     .sort((left, right) => left.display_order - right.display_order)
     .map((product) => {
       const fallback = productPresentationByType[product.product_type];
+      const baseRow =
+        latestByKey.get(`${product.id}:base`) ??
+        latestByKey.get(`${product.id}:starting`);
+      const pricingRule = baseRow?.notes?.trim();
 
       return {
         id: product.id,
@@ -196,6 +204,7 @@ function buildCatalog(
         requiresConsultation: product.requires_consultation ?? fallback.requiresConsultation,
         pricing: pricingBaseline[product.product_type],
         startingAt: getStartingPrice(product.product_type, pricingBaseline),
+        ...(pricingRule ? { pricingRule } : {}),
       };
     });
 }
@@ -241,7 +250,7 @@ export async function getStartOrderPageData(): Promise<StartOrderPageData> {
         supabase
           .from("product_prices")
           .select(
-            "effective_from, effective_to, is_active, label, maximum_amount, minimum_amount, price_kind, product_id",
+            "effective_from, effective_to, is_active, label, maximum_amount, minimum_amount, notes, price_kind, product_id",
           )
           .eq("is_active", true),
         supabase
@@ -266,7 +275,7 @@ export async function getStartOrderPageData(): Promise<StartOrderPageData> {
     );
     const catalog =
       activeProducts.length > 0
-        ? buildCatalog(activeProducts, pricingBaseline)
+        ? buildCatalog(activeProducts, pricingBaseline, activeProductPrices)
         : buildFallbackCatalog(pricingBaseline);
 
     return {

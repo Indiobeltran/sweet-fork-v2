@@ -112,7 +112,7 @@ export const budgetRangeOptions: Array<{
   {
     value: "not-sure",
     label: "Not sure yet",
-    note: "We'll help you narrow it down — no pressure.",
+    note: "I'll help you narrow it down, no pressure.",
   },
 ];
 
@@ -286,12 +286,6 @@ export type V4PricingMatrixEntry = {
   leadTime: string;
 };
 
-export type V4ProductFormTypeEntry = {
-  value: ProductType;
-  label: string;
-  summary: string;
-};
-
 export type V4ProductFaqEntry = {
   question: string;
   answer: string;
@@ -300,79 +294,94 @@ export type V4ProductFaqEntry = {
 export type V4DessertCardDetails = {
   title: string;
   priceLine: string;
-  minimumLine: string;
-  leadTimeLine: string;
-  badge?: string;
+  detailLines: string[];
+  /** Starting price in whole dollars for the smallest order of this dessert, when known. */
+  startingAmount?: number;
 };
 
-function formatV4LeadTimeLine(productType: ProductType, leadTime: string): string {
-  const normalized = leadTime.trim().replace(/(\d+)\s*-\s*(\d+)/g, "$1 to $2");
+export type V4DessertCardCatalogInput = {
+  name?: string;
+  startingAt?: number;
+  pricingRule?: string;
+};
 
-  if (!normalized) {
-    return "";
-  }
+// Short, customer-facing facts for each dessert card. Keep them in step with the product pages and FAQ.
+const v4DessertCardFacts: Record<ProductType, readonly string[]> = {
+  "custom-cake": [],
+  "wedding-cake": ["Tasting boxes available"],
+  cupcakes: ["1 dozen minimum"],
+  "sugar-cookies": ["1 dozen minimum", "Detailed sets quoted by design"],
+  macarons: ["1 dozen minimum", "Assorted or single flavors"],
+  "diy-kit": ["Everything you need to decorate at home"],
+};
 
-  if (productType === "wedding-cake") {
-    return `Best ${normalized} ahead`;
-  }
+const v4PriceUnitByType: Partial<Record<ProductType, string>> = {
+  cupcakes: "per dozen",
+  "sugar-cookies": "per dozen",
+  macarons: "per dozen",
+  "diy-kit": "per kit",
+};
 
-  if (productType === "custom-cake") {
-    return `Usually ${normalized} notice`;
-  }
+function cleanCardFact(value: string | undefined): string {
+  return (value ?? "").trim().replace(/\.+$/, "");
+}
 
-  if (productType === "sugar-cookies") {
-    return `About ${normalized} notice`;
-  }
-
-  return `${normalized} notice`;
+export function getV4ProductName(productType: ProductType, catalogName?: string): string {
+  const trimmed = catalogName?.trim();
+  return trimmed ? trimmed : productPresentationByType[productType].name;
 }
 
 export function buildV4DessertCardDetails(
   productType: ProductType,
   sources: {
     pricingMatrix: ReadonlyArray<V4PricingMatrixEntry>;
-    productTypesForForms: ReadonlyArray<V4ProductFormTypeEntry>;
   },
-  catalogStartingAt?: number,
+  catalog: V4DessertCardCatalogInput = {},
 ): V4DessertCardDetails {
   const presentation = productPresentationByType[productType];
   const matrixRow = sources.pricingMatrix.find(
     (entry) => entry.product === presentation.name,
   );
-  const formTypeRow = sources.productTypesForForms.find(
-    (entry) => entry.value === productType,
-  );
 
-  const title = formTypeRow?.label ?? presentation.name;
+  const matrixAmount = Number((matrixRow?.startingAt ?? "").replace(/[^\d.]/g, ""));
+  const startingAmount =
+    typeof catalog.startingAt === "number" &&
+    Number.isFinite(catalog.startingAt) &&
+    catalog.startingAt > 0
+      ? Math.round(catalog.startingAt)
+      : Number.isFinite(matrixAmount) && matrixAmount > 0
+        ? Math.round(matrixAmount)
+        : undefined;
   const priceText =
-    typeof catalogStartingAt === "number" &&
-    Number.isFinite(catalogStartingAt) &&
-    catalogStartingAt > 0
-      ? `$${Math.round(catalogStartingAt)}`
-      : (matrixRow?.startingAt ?? "");
-
-  const rule = matrixRow?.rule ?? "";
-  const normalizedRule = rule.toLowerCase();
-
-  let priceLine = priceText ? `From ${priceText}` : "";
-  if (priceText && normalizedRule.startsWith("per dozen")) {
-    priceLine = `From ${priceText} per dozen`;
-  } else if (priceText && normalizedRule.startsWith("per kit")) {
-    priceLine = `From ${priceText} per kit`;
-  }
-
-  const minimumLine =
-    normalizedRule === "per dozen" ? "1 dozen minimum" : rule;
-  const leadTimeLine = matrixRow?.leadTime
-    ? formatV4LeadTimeLine(productType, matrixRow.leadTime)
+    startingAmount === undefined ? "" : `$${startingAmount.toLocaleString("en-US")}`;
+  const priceUnit = v4PriceUnitByType[productType];
+  const priceLine = priceText
+    ? `From ${priceText}${priceUnit ? ` ${priceUnit}` : ""}`
     : "";
 
+  const detailLines: string[] = [];
+
+  if (productType === "custom-cake") {
+    const rule = cleanCardFact(catalog.pricingRule) || cleanCardFact(matrixRow?.rule);
+    if (rule) {
+      detailLines.push(rule);
+    }
+  }
+
+  detailLines.push(...v4DessertCardFacts[productType]);
+
+  if (productType === "wedding-cake" && matrixRow?.leadTime) {
+    const leadTime = matrixRow.leadTime.trim().replace(/(\d+)\s*-\s*(\d+)/g, "$1 to $2");
+    if (leadTime) {
+      detailLines.push(`Book ${leadTime} ahead`);
+    }
+  }
+
   return {
-    title,
+    title: getV4ProductName(productType, catalog.name),
     priceLine,
-    minimumLine,
-    leadTimeLine,
-    badge: productType === "wedding-cake" ? "Consultation-led" : undefined,
+    detailLines,
+    ...(startingAmount === undefined ? {} : { startingAmount }),
   };
 }
 

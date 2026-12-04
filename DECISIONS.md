@@ -2,6 +2,54 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-04 - Inquiry Wizard v4 Accuracy, Voice, And Conversion Fixes (Owner-Directed)
+
+### Status
+
+Implemented and verified on `claude/kind-heisenberg-y5vgsn`. The owner authorized the commit, the push and the merge to `main` through a PR. v4 is live, so the change ships directly; the rollback path is the existing `NEXT_PUBLIC_INQUIRY_WIZARD_V4` flag (set it off to return to v3) or a revert of the merge commit.
+
+### Context
+
+A review of the live v4 inquiry wizard found copy and rules that did not match the website or the owner's actual policies:
+
+- The wizard enforced a 20-serving wedding minimum that the business does not have.
+- Lead times were inconsistent ("1-2 weeks" in places).
+- The wizard spoke about the owner in third person ("Melissa will...").
+- The dietary chips implied gluten-free and nut-free options that the shared-kitchen allergen policy cannot promise.
+- The Instagram field had been removed.
+- The dessert cards used hard-coded price facts instead of the live catalog.
+
+### Options Considered
+
+- Patch the copy only and keep the existing rules.
+- Change the rules and copy in v4 only, and leave the server schema untouched.
+- Align the client rules, the server schema and the shared site copy with the owner's stated policies, and keep v3 functional as the rollback target.
+
+### Decision
+
+The owner's policies, recorded as given:
+
+- **Notice:** every product needs at least 2 weeks notice, and wedding cakes 4 to 6 weeks. Site copy, the pricing matrix lead times and the wizard notices now all say this. A date under 2 weeks is presented as a rush order (availability-dependent, rush fee up to 25%), never blocked.
+- **Weddings:** there is no wedding serving minimum. The server schema's `weddingServings` minimum is now 1 (was 20). The **$300 wedding price minimum** is surfaced instead:
+  - on the dessert card,
+  - in the customize-step help,
+  - as budget guidance when the selected budget range sits below it ("Wedding cakes start at $300. I'll still review your request...").
+- **No customer-facing batch maximum.** The schema keeps technical ceilings only, as abuse and overflow guards (`MAX_ORDER_ITEM_COUNT` and `MAX_GUEST_COUNT` = 10,000 in `inquiry-limits.ts`). Above the ceiling, the wizard asks the customer to put the full number in their notes. The 1-dozen minimum for cupcakes, cookies and macarons stays.
+- **Voice:** customer-facing v4 copy is first person ("I review...", "I'll reply..."). The only "Melissa" left is the customer's own "Hello Melissa," greeting in the email-fallback draft. v3 copy is unchanged; it is the rollback target only.
+- **Dietary chips replaced** by:
+  - the shared allergen disclosure (`bakeryAllergenDisclosure`),
+  - an optional free-text "Allergies or ingredient notes" field, composed into `additionalNotes` as `Allergy or ingredient notes: ...`.
+
+  Legacy `Dietary needs: ...` lines from saved drafts are read into the new field. Admin intake review still flags both prefixes for the allergen follow-up.
+- **Instagram restored** as an optional review-step field. This supersedes the 2026-12-03 v4 decision to drop it. Normalization matches v3 (a profile URL becomes `@handle`; blank becomes null).
+- **Live catalog on dessert cards:** product names, starting prices and the custom-cake pricing rule come from the live catalog (`product_prices.notes`), with the site-content pricing matrix as fallback.
+
+### Consequences
+
+- The no-serving-minimum change also relaxes server validation for v3 wedding submissions. This is intended, because the owner policy applies to every form.
+- No database schema, API route, Netlify Forms field or GA4 event changed. The new logistics line reuses `additionalNotes`.
+- If the owner later sets a real batch maximum, raise it in `inquiry-limits.ts` and in the copy, not as a hidden schema rule.
+
 ## 2026-12-03 - /start-order Inquiry Wizard v4 Redesign (Phase 1 + Phase 1B Behind Flag)
 
 ### Status

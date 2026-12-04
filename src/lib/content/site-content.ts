@@ -19,7 +19,7 @@ export function getHomepageInquiryReassurance(matrix: ReadonlyArray<{
   const cake = matrix.find((item) => item.slug === "custom-cakes" || item.product === "Custom Cakes");
   const cookies = matrix.find((item) => item.slug === "sugar-cookies" || item.product === "Sugar Cookies");
   return [
-    cake ? `Custom cakes from ${cake.startingAt}, typically ${cake.leadTime} notice.` : "",
+    cake ? `Custom cakes from ${cake.startingAt}, with at least ${cake.leadTime} notice.` : "",
     cookies ? `Decorated cookies from ${cookies.startingAt} per dozen.` : "",
     "Busy weekends can book earlier; each order is quoted individually.",
   ].filter(Boolean).join(" ");
@@ -74,7 +74,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     pricingNote: "Celebration cakes begin at $80.",
     pricingContext:
       "Final quotes reflect servings, tier count, finish complexity, and any delivery coordination.",
-    availabilityNote: "Most custom cakes need at least 2 weeks notice, and peak weekends can book earlier.",
+    availabilityNote: "Custom cakes need at least 2 weeks notice, and peak weekends can book earlier.",
     detailBullets: [
       "Single-tier celebration cakes are a strong fit for birthdays, showers, and smaller gatherings.",
       "Tiered cakes can be designed for larger celebrations when you need more servings or a stronger visual centerpiece.",
@@ -170,10 +170,10 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     pricingNote: "Cupcake orders begin at $36 per dozen.",
     pricingContext:
       "Quotes reflect quantity, decorative finish, toppers, and whether the order is part of a larger dessert spread.",
-    availabilityNote: "Most cupcake orders need 1 to 2 weeks notice and begin with a one-dozen minimum.",
+    availabilityNote: "Cupcake orders need at least 2 weeks notice and begin with a one-dozen minimum.",
     detailBullets: [
       "Minimum order is 1 dozen.",
-      "Most cupcake orders need 1 to 2 weeks notice.",
+      "Cupcake orders need at least 2 weeks notice.",
       "Flavor pairings, tonal buttercream palettes, and topper notes can be customized to the event.",
       "Cupcakes can be added to cake and wedding inquiries when you want a coordinated dessert table.",
     ],
@@ -217,12 +217,12 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     pricingNote: "Decorated sugar cookies begin at $48 per dozen.",
     pricingContext:
       "Quotes depend on detail level, number of shapes, packaging direction, and whether the set is part of a broader order.",
-    availabilityNote: "Most cookie orders need about 2 weeks notice, especially for themed sets and favor packaging.",
+    availabilityNote: "Cookie orders need at least 2 weeks notice, and themed sets or favor packaging can need a little more.",
     detailBullets: [
       "Cookie orders are designed by the dozen, with custom themes, shapes, and event palettes available.",
       "More intricate work, favor-ready assortments, and layered design sets are quoted by complexity.",
       "Sharing your date, quantity by the dozen, theme or color palette, and any packaging or favor needs helps shape an accurate quote.",
-      "Most cookie orders need about 2 weeks notice.",
+      "Cookie orders need at least 2 weeks notice.",
     ],
     faq: [
       {
@@ -263,12 +263,12 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     pricingNote: "Macaron orders begin at $30 per dozen.",
     pricingContext:
       "Quotes reflect quantity, color customization, flavor mix, and whether the order is paired with other desserts.",
-    availabilityNote: "Most macaron orders need 1 to 2 weeks notice and begin with a one-dozen minimum.",
+    availabilityNote: "Macaron orders need at least 2 weeks notice and begin with a one-dozen minimum.",
     detailBullets: [
       "Minimum order is 1 dozen, available as assorted or single flavors.",
       `Macarons are almond-flour-based. ${bakeryAllergenDisclosure}`,
       "Assortments suit gift boxes, dessert tables, and party favors for showers, weddings, and local events.",
-      "Most macaron orders need 1 to 2 weeks notice.",
+      "Macaron orders need at least 2 weeks notice.",
       "Custom colors and flavor pairings can be discussed for weddings, gifting, and coordinated dessert styling.",
     ],
     faq: [
@@ -311,7 +311,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     pricingNote: "DIY kits begin at $25 each.",
     pricingContext:
       "Quotes depend on kit size, seasonal themes, add-ons, and how many kits you need prepared together.",
-    availabilityNote: "DIY kits are available year-round. Most kit orders need 1 to 2 weeks notice, with extra lead time around holidays, school-event weekends, and busy market seasons.",
+    availabilityNote: "DIY kits are available year-round. Kit orders need at least 2 weeks notice, with extra lead time around holidays, school-event weekends, and busy market seasons.",
     detailBullets: [
       "Each kit is assembled to feel complete and ready to use right away.",
       "DIY kits work especially well for parties, family activities, farmers markets, vendor events, and holiday gifting.",
@@ -334,7 +334,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
       },
       {
         question: "How far ahead should I order?",
-        answer: "Most kit orders need 1 to 2 weeks notice, with more lead time around holidays and busy market weekends.",
+        answer: "Kit orders need at least 2 weeks notice, with more lead time around holidays and busy market weekends.",
       },
     ],
   },
@@ -612,7 +612,7 @@ export const pricingMatrix = [
     product: "Cupcakes",
     startingAt: "$36",
     rule: "Per dozen",
-    leadTime: "1-2 weeks",
+    leadTime: "2 weeks",
   },
   {
     product: "Sugar Cookies",
@@ -624,13 +624,13 @@ export const pricingMatrix = [
     product: "Macarons",
     startingAt: "$30",
     rule: "Per dozen",
-    leadTime: "1-2 weeks",
+    leadTime: "2 weeks",
   },
   {
     product: "DIY Kits",
     startingAt: "$25",
     rule: "Per kit",
-    leadTime: "1-2 weeks",
+    leadTime: "2 weeks",
   },
 ];
 

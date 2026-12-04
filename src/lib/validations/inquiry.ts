@@ -6,7 +6,13 @@ import {
   productTypes,
 } from "@/types/domain";
 import { BUSINESS_TIME_ZONE } from "@/lib/business-time";
-import { MAX_COLOR_PALETTE_LENGTH, MAX_INSPIRATION_NOTES_LENGTH, MAX_ITEM_COLOR_PALETTE_LENGTH } from "@/lib/validations/inquiry-limits";
+import {
+  MAX_COLOR_PALETTE_LENGTH,
+  MAX_GUEST_COUNT,
+  MAX_INSPIRATION_NOTES_LENGTH,
+  MAX_ITEM_COLOR_PALETTE_LENGTH,
+  MAX_ORDER_ITEM_COUNT,
+} from "@/lib/validations/inquiry-limits";
 import {
   sanitizeOptionalTextValue,
   sanitizeTextValue,
@@ -142,7 +148,7 @@ export const inquiryItemSchema = z
   .object({
     productType: z.enum(productTypes),
     quantity: z.coerce.number().int().min(1).max(100),
-    servings: z.coerce.number().int().min(1).max(500).optional(),
+    servings: z.coerce.number().int().min(1).max(MAX_ORDER_ITEM_COUNT).optional(),
     flavorNotes: trimmedOptionalString(600),
     designNotes: trimmedOptionalString(1200),
     inspirationNotes: trimmedOptionalString(MAX_INSPIRATION_NOTES_LENGTH),
@@ -150,11 +156,11 @@ export const inquiryItemSchema = z
     tiers: z.coerce.number().int().min(1).max(6).optional(),
     shape: z.enum(["round", "heart", "sheet", "tiered", "mini", "assorted"]).optional(),
     icingStyle: z.enum(["buttercream", "fondant", "textured", "painted", "mixed"]).optional(),
-    cupcakeCount: z.coerce.number().int().min(12).max(500).optional(),
-    cookieCount: z.coerce.number().int().min(12).max(500).optional(),
-    macaronCount: z.coerce.number().int().min(12).max(500).optional(),
-    kitCount: z.coerce.number().int().min(1).max(40).optional(),
-    weddingServings: z.coerce.number().int().min(20).max(600).optional(),
+    cupcakeCount: z.coerce.number().int().min(12).max(MAX_ORDER_ITEM_COUNT).optional(),
+    cookieCount: z.coerce.number().int().min(12).max(MAX_ORDER_ITEM_COUNT).optional(),
+    macaronCount: z.coerce.number().int().min(12).max(MAX_ORDER_ITEM_COUNT).optional(),
+    kitCount: z.coerce.number().int().min(1).max(MAX_ORDER_ITEM_COUNT).optional(),
+    weddingServings: z.coerce.number().int().min(1).max(MAX_ORDER_ITEM_COUNT).optional(),
     topperText: trimmedOptionalString(240),
     colorPalette: trimmedOptionalString(MAX_ITEM_COLOR_PALETTE_LENGTH),
   })
@@ -205,9 +211,9 @@ export const inquiryItemSchema = z
   });
 
 const inquiryEventDetailsBaseSchema = z.object({
-  eventType: z.string().trim().min(2, "Tell us what you are celebrating.").max(80),
+  eventType: z.string().trim().min(2, "Tell me what you're celebrating.").max(80),
   eventDate: futureDateSchema,
-  guestCount: z.coerce.number().int().min(1).max(1000).optional(),
+  guestCount: z.coerce.number().int().min(1).max(MAX_GUEST_COUNT).optional(),
   fulfillmentMethod: z.enum(["pickup", "delivery"]),
   deliveryZip: z.string().trim().optional(),
   budgetRange: z.enum(budgetRangeValues, {

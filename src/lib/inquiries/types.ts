@@ -11,6 +11,8 @@ export type InquiryCatalogItem = {
   requiresConsultation: boolean;
   pricing: ProductPricingBaseline;
   startingAt: number;
+  /** Customer-facing note from the current base price row, the same text the pricing page shows. */
+  pricingRule?: string;
 };
 
 export type StartOrderCatalogSource = "live" | "fallback";

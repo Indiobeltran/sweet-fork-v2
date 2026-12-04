@@ -428,6 +428,7 @@ export function getInquiryValidationErrorCode(
     normalizedMessage.startsWith("choose ") ||
     normalizedMessage.startsWith("select ") ||
     normalizedMessage.startsWith("tell us ") ||
+    normalizedMessage.startsWith("tell me ") ||
     normalizedMessage.startsWith("enter your ") ||
     normalizedMessage.includes("need a")
   ) {

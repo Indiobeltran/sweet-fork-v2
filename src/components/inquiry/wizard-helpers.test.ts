@@ -37,6 +37,21 @@ describe("formatSelectedItemSummary", () => {
       "? cupcakes",
     );
   });
+
+  it("uses singular nouns for one and groups large counts", () => {
+    assert.equal(
+      formatSelectedItemSummary({ productType: "diy-kit", quantity: 1, kitCount: 1 }),
+      "1 kit",
+    );
+    assert.equal(
+      formatSelectedItemSummary({ productType: "custom-cake", quantity: 1, servings: 1 }),
+      "1 serving",
+    );
+    assert.equal(
+      formatSelectedItemSummary({ productType: "cupcakes", quantity: 1, cupcakeCount: 1200 }),
+      "1,200 cupcakes",
+    );
+  });
 });
 
 describe("isErrorForStep", () => {

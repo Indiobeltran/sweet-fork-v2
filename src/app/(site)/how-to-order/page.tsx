@@ -22,7 +22,7 @@ export default function HowToOrderPage() {
         eyebrow="How to order"
         title="How to order custom cakes and desserts."
         description="Tell me about your celebration, I'll confirm availability and send a quote, then we'll finalize the details before pickup or delivery."
-        accent="Most custom orders require about 2 weeks notice. Wedding cakes are best submitted 4 to 6 weeks ahead."
+        accent="All custom orders need at least 2 weeks notice. Wedding cakes are best booked 4 to 6 weeks ahead."
         quoteNote="I quote every order around the date, guest count, design direction, and pickup or delivery needs."
         cta={defaultCta}
       />
