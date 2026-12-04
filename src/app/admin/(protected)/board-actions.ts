@@ -2134,21 +2134,44 @@ export async function createOrderFromSquareInvoiceAction(
 }
 
 export async function linkSquareInvoiceToOrderAction(input: {
+  /** Link to an open inquiry: it becomes a Quoted order priced from the invoice first. */
+  inquiryId?: string | null;
   invoice: UnmatchedSquareInvoice;
-  orderId: string;
+  orderId?: string | null;
 }): Promise<StudioActionResponse> {
-  await requireAdmin();
+  const admin = await requireAdmin();
 
-  if (!input.orderId || !input.invoice.invoiceId) {
-    return { message: "Select a Studio order to link this Square invoice.", ok: false };
+  if ((!input.orderId && !input.inquiryId) || !input.invoice.invoiceId) {
+    return { message: "Select a Studio order or inquiry to link this Square invoice.", ok: false };
   }
 
   const supabase = createAdminClient();
+  const invoiceTotal =
+    typeof input.invoice.amountDollars === "number" &&
+    Number.isFinite(input.invoice.amountDollars) &&
+    input.invoice.amountDollars > 0
+      ? roundMoney(input.invoice.amountDollars)
+      : 0;
+
   try {
+    let targetOrderId = input.orderId ?? null;
+    if (!targetOrderId && input.inquiryId) {
+      const bridged = await autoBridgeInquiryToOrder({
+        adminProfileId: admin.id,
+        explicitTotalAmount: invoiceTotal > 0 ? invoiceTotal : null,
+        inquiryId: input.inquiryId,
+        supabase,
+        targetStatus: "quoted",
+      });
+      targetOrderId = bridged.orderId;
+    }
+
     const { data: order, error: loadErr } = await supabase
       .from("orders")
-      .select("id, inquiry_id, metadata")
-      .eq("id", input.orderId)
+      .select(
+        "id, inquiry_id, metadata, status, quoted_at, total_amount, deposit_due_amount, delivery_fee, discount_amount, tax_amount",
+      )
+      .eq("id", targetOrderId as string)
       .maybeSingle();
     assertSupabaseOk(loadErr, "Could not load selected Studio order");
     if (!order) {
@@ -2160,9 +2183,34 @@ export async function linkSquareInvoiceToOrderAction(input: {
         ? ({ ...order.metadata } as Record<string, Json>)
         : {};
 
+    // An unpriced order takes its price from the Square invoice, so the Quoted card,
+    // the Price tab and the payment sync all work from the real total.
+    let pricePatch: TablesUpdate<"orders"> = {};
+    if (!(order.total_amount > 0) && invoiceTotal > 0) {
+      const totals = resolveOrderTotalsFromGrandTotal({
+        deliveryFee: order.delivery_fee,
+        discountAmount: order.discount_amount,
+        grandTotal: invoiceTotal,
+        taxAmount: order.tax_amount,
+      });
+      pricePatch = {
+        balance_due_amount: totals.totalAmount,
+        deposit_due_amount:
+          order.deposit_due_amount > 0
+            ? Math.min(order.deposit_due_amount, totals.totalAmount)
+            : roundMoney(totals.totalAmount * 0.5),
+        subtotal_amount: totals.subtotalAmount,
+        total_amount: totals.totalAmount,
+        ...(order.status === "draft"
+          ? { quoted_at: order.quoted_at ?? new Date().toISOString(), status: "quoted" as const }
+          : {}),
+      };
+    }
+
     const { error: updateErr } = await supabase
       .from("orders")
       .update({
+        ...pricePatch,
         metadata: {
           ...existingMeta,
           squareInvoiceId: input.invoice.invoiceId,

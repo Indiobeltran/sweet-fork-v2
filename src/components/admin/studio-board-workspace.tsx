@@ -181,7 +181,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     const initial: Record<string, string> = {};
     for (const inv of initialData.unmatchedSquareInvoices ?? []) {
       if (inv.suggestedOrderId) {
-        initial[inv.invoiceId] = inv.suggestedOrderId;
+        initial[inv.invoiceId] = `ord:${inv.suggestedOrderId}`;
       }
     }
     return initial;
@@ -436,23 +436,26 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       }));
       setLinkTargetByInvoiceId((prev) => ({
         ...prev,
-        [invoice.invoiceId]: res.duplicateMatchOrderId!,
+        [invoice.invoiceId]: `ord:${res.duplicateMatchOrderId!}`,
       }));
     }
     setToastBanner({ message: res.message, tone: res.ok ? "positive" : "warning" });
   }
 
+  /** targetKey is a ticket id: "ord:<orderId>" or "inq:<inquiryId>". */
   async function handleLinkSquareInvoice(
     invoice: UnmatchedSquareInvoice,
-    overrideOrderId?: string,
+    overrideTargetKey?: string,
   ) {
-    const orderId = overrideOrderId ?? linkTargetByInvoiceId[invoice.invoiceId];
-    if (!orderId) {
-      setToastBanner({ message: "Choose an existing Studio order to link first.", tone: "warning" });
+    const targetKey = overrideTargetKey ?? linkTargetByInvoiceId[invoice.invoiceId] ?? "";
+    const orderId = targetKey.startsWith("ord:") ? targetKey.slice(4) : null;
+    const inquiryId = targetKey.startsWith("inq:") ? targetKey.slice(4) : null;
+    if (!orderId && !inquiryId) {
+      setToastBanner({ message: "Choose an order or inquiry to link first.", tone: "warning" });
       return;
     }
     setBusyInvoiceId(invoice.invoiceId);
-    const res = await linkSquareInvoiceToOrderAction({ invoice, orderId });
+    const res = await linkSquareInvoiceToOrderAction({ inquiryId, invoice, orderId });
     setBusyInvoiceId(null);
     if (res.ok) {
       setDuplicateWarningByInvoiceId((prev) => {
@@ -800,7 +803,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               </span>
             </div>
             <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
-              Link to existing order first
+              Link to an order or inquiry first
             </span>
           </summary>
 
@@ -808,9 +811,13 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             {unmatchedInvoices.map((inv) => {
               const isBusy = busyInvoiceId === inv.invoiceId;
               const orderTickets = tickets.filter((t) => t.kind === "order" && t.orderId);
+              // Open inquiries (including ones marked Quoted) can be linked too:
+              // they become a Quoted order priced from this invoice.
+              const inquiryTickets = tickets.filter((t) => t.kind === "inquiry" && t.inquiryId);
               const dupWarning = duplicateWarningByInvoiceId[inv.invoiceId] ?? null;
               const selectedTarget =
-                linkTargetByInvoiceId[inv.invoiceId] ?? inv.suggestedOrderId ?? "";
+                linkTargetByInvoiceId[inv.invoiceId] ??
+                (inv.suggestedOrderId ? `ord:${inv.suggestedOrderId}` : "");
               return (
                 <div
                   className="pass-card space-y-2.5 !p-3.5"
@@ -871,7 +878,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                         <button
                           className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs font-semibold"
                           disabled={isBusy}
-                          onClick={() => handleLinkSquareInvoice(inv, dupWarning.orderId)}
+                          onClick={() => handleLinkSquareInvoice(inv, `ord:${dupWarning.orderId}`)}
                           type="button"
                         >
                           Link to Match
@@ -889,10 +896,10 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                   ) : null}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {orderTickets.length > 0 ? (
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {orderTickets.length > 0 || inquiryTickets.length > 0 ? (
+                      <div className="flex w-full min-w-0 items-center gap-1.5">
                         <select
-                          aria-label={`Link Square invoice #${inv.invoiceNumber} to an existing order`}
+                          aria-label={`Link Square invoice #${inv.invoiceNumber} to an order or inquiry`}
                           className="field-input !min-h-8 !py-1 text-xs"
                           onChange={(e) =>
                             setLinkTargetByInvoiceId((prev) => ({
@@ -902,12 +909,26 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                           }
                           value={selectedTarget}
                         >
-                          <option value="">Link to existing order…</option>
-                          {orderTickets.map((ord) => (
-                            <option key={ord.orderId} value={ord.orderId ?? ""}>
-                              {ord.clientName} · {ord.eventDate} ({formatMoney(ord.totalAmount)})
-                            </option>
-                          ))}
+                          <option value="">Link to an order or inquiry…</option>
+                          {orderTickets.length > 0 ? (
+                            <optgroup label="Orders">
+                              {orderTickets.map((ord) => (
+                                <option key={ord.id} value={ord.id}>
+                                  {ord.clientName} · {ord.eventDate} (
+                                  {ord.totalAmount > 0 ? formatMoney(ord.totalAmount) : "no price yet"})
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
+                          {inquiryTickets.length > 0 ? (
+                            <optgroup label="Inquiries (becomes a Quoted order)">
+                              {inquiryTickets.map((inq) => (
+                                <option key={inq.id} value={inq.id}>
+                                  {inq.clientName} · {inq.eventDate} · {inq.itemConciseSummary}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
                         </select>
                         <button
                           className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs font-semibold"

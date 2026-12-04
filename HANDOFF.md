@@ -4,6 +4,24 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Square Invoice Linking To Inquiries — 2026-12-04
+
+- **Branch:** `claude/confident-meitner-ho6ngs`, on top of `32240f0`.
+- **Problem:** the "Square Invoices — Needs an Order" panel only offered existing orders. An inquiry moved to Quoted with the stage buttons is still an inquiry (no order row), so it could not be linked.
+- **Completed:**
+  - The link dropdown now lists open inquiries too, grouped as Orders and Inquiries.
+  - Linking an inquiry turns it into a Quoted order, priced from the invoice amount with a 50% deposit, then links the invoice and runs the payment sync. A paid deposit then moves it to Baking automatically, as before.
+  - Linking an existing order that has no price yet also takes the invoice amount as its price.
+  - The dropdown has its own full-width row on phones.
+  - Files: `src/app/admin/(protected)/board-actions.ts` (`linkSquareInvoiceToOrderAction` takes `orderId` or `inquiryId`) and `src/components/admin/studio-board-workspace.tsx`.
+- **Commands run:**
+  - `npm test`: 453 + 27 pass.
+  - `npm run typecheck`: passed.
+  - `npm run lint`: passed.
+  - `npm run build`: passed.
+  - Playwright iPhone check of the panel with a mock invoice, from a temporary preview route that was deleted.
+- **Not verified:** the link against real Square and Supabase data.
+
 ## Studio Board Ticket Sheet Readability & Lifecycle Review — 2026-12-04
 
 - **Branch:** `claude/confident-meitner-ho6ngs`, from `main` at `fc22e4b`.
