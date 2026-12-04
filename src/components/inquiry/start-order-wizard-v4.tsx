@@ -26,8 +26,10 @@ import {
   createInitialWizardV4Values,
   createWizardDraftV2,
   findStepIdForErrorsV4,
+  formatV4StillNeeded,
   getStepCompletedAnalyticsParamsV4,
   getV4ErrorDisplayMessage,
+  getV4StillNeededLabels,
   hasMeaningfulWizardV4State,
   hasV4ErrorFieldValue,
   isErrorForStepIdV4,
@@ -217,6 +219,10 @@ export function StartOrderWizardV4({
   const desktopStepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const startOverTriggerRef = useRef<HTMLButtonElement | null>(null);
   const startOverConfirmRef = useRef<HTMLButtonElement | null>(null);
+  // How the customer last interacted. The step heading shows its focus ring only after keyboard
+  // use: Safari keeps focus on a just-typed field when a button is tapped, and the heading would
+  // otherwise inherit that field's keyboard-style ring on every step change.
+  const lastInteractionRef = useRef<"keyboard" | "pointer">("pointer");
 
   const latestStateRef = useRef({ values, logistics, freeTextNote });
   latestStateRef.current = { values, logistics, freeTextNote };
@@ -257,6 +263,21 @@ export function StartOrderWizardV4({
     [featureFlags.linkFallbackEnabled, freeTextNote, logistics, values],
   );
 
+  // What this step still needs before Continue (or Send) goes through, from the same validator
+  // Continue uses. Shown on the action bar as calm guidance while the customer works, not as an
+  // error: errors still appear only after a blur or a Continue attempt.
+  const stillNeededLabels = useMemo(
+    () =>
+      getV4StillNeededLabels(
+        validateWizardV4Step(currentStepId, values, logistics, {
+          linkFallbackEnabled: featureFlags.linkFallbackEnabled,
+          freeTextNote,
+        }),
+        values,
+      ),
+    [currentStepId, featureFlags.linkFallbackEnabled, freeTextNote, logistics, values],
+  );
+
   const focusActiveStepHeading = () => {
     const isDesktop =
       typeof window !== "undefined" &&
@@ -264,8 +285,34 @@ export function StartOrderWizardV4({
     const heading = isDesktop
       ? desktopStepHeadingRef.current
       : mobileStepHeadingRef.current;
-    heading?.focus();
+    if (!heading) {
+      return;
+    }
+    heading.dataset.focusRing = lastInteractionRef.current;
+    // The landing scroll has already started. Focusing must not scroll again: Safari would honor
+    // the page's scroll-padding and leave the "Request a custom quote" title under the header.
+    heading.focus({ preventScroll: true });
   };
+
+  // Track keyboard vs pointer use for the heading focus ring (see lastInteractionRef).
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      lastInteractionRef.current = "keyboard";
+    };
+    const handlePointerDown = () => {
+      lastInteractionRef.current = "pointer";
+    };
+
+    document.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, []);
 
   // Capture form start timestamp once on mount
   useEffect(() => {
@@ -621,6 +668,7 @@ export function StartOrderWizardV4({
 
     if (submissionResult) {
       root.style.setProperty("--v4-action-bar-height", "0px");
+      root.style.removeProperty("scroll-padding-bottom");
       return () => {
         root.style.removeProperty("--v4-action-bar-height");
       };
@@ -632,10 +680,15 @@ export function StartOrderWizardV4({
     }
 
     const publish = () => {
-      root.style.setProperty(
-        "--v4-action-bar-height",
-        isDesktopViewport() ? "0px" : `${Math.ceil(bar.getBoundingClientRect().height)}px`,
-      );
+      const height = isDesktopViewport() ? 0 : Math.ceil(bar.getBoundingClientRect().height);
+      root.style.setProperty("--v4-action-bar-height", `${height}px`);
+      // Anything the browser scrolls into view (focus, Tab, the iOS Previous/Next keys) stops
+      // above the fixed bar instead of underneath it.
+      if (height > 0) {
+        root.style.setProperty("scroll-padding-bottom", `${height + 16}px`);
+      } else {
+        root.style.removeProperty("scroll-padding-bottom");
+      }
     };
 
     publish();
@@ -648,6 +701,7 @@ export function StartOrderWizardV4({
       observer?.disconnect();
       window.removeEventListener("resize", publish);
       root.style.removeProperty("--v4-action-bar-height");
+      root.style.removeProperty("scroll-padding-bottom");
     };
   }, [submissionResult]);
 
@@ -698,14 +752,25 @@ export function StartOrderWizardV4({
       });
     };
 
+    // Moving between fields with the keyboard already open (iOS Previous/Next) may not resize
+    // the viewport, so re-check once the browser has finished its own scroll.
+    let focusTimeout = 0;
+    const handleFocusIn = () => {
+      window.clearTimeout(focusTimeout);
+      focusTimeout = window.setTimeout(update, 250);
+    };
+
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
+    document.addEventListener("focusin", handleFocusIn);
     update();
 
     return () => {
       window.cancelAnimationFrame(frame);
+      window.clearTimeout(focusTimeout);
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
+      document.removeEventListener("focusin", handleFocusIn);
     };
   }, []);
 
@@ -1505,7 +1570,7 @@ export function StartOrderWizardV4({
 
   const isReviewStep = currentStepId === "review_submit";
   const headingFocusClass =
-    "rounded-md focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/70";
+    "rounded-md focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/70 data-[focus-ring=pointer]:focus-visible:outline-none";
 
   return (
     <section
@@ -1935,7 +2000,7 @@ export function StartOrderWizardV4({
                 {submitError}
               </p>
             ) : null}
-            <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 lg:flex-nowrap">
               {currentStepId !== "select_desserts" ? (
                 <button
                   type="button"
@@ -1946,17 +2011,48 @@ export function StartOrderWizardV4({
                   <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   <span>Back</span>
                 </button>
-              ) : (
-                <span className="hidden text-[13px] text-charcoal/65 lg:inline">
-                  You can edit any step before sending.
-                </span>
-              )}
+              ) : null}
+
+              {/* Live "still needed" line: first row on phone, between Back and Continue on desktop.
+                  One line at all times, so the bar never changes height as answers come in. */}
+              <p
+                id="v4-step-status"
+                data-v4-step-status={stillNeededLabels.length > 0 ? "pending" : "ready"}
+                className="order-first flex w-full min-w-0 items-center gap-1.5 text-[13px] leading-5 text-charcoal/75 lg:order-none lg:w-auto lg:flex-1 lg:justify-end"
+              >
+                {stillNeededLabels.length > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="shrink-0 text-sm font-semibold leading-none text-rose-700">
+                      *
+                    </span>
+                    <span aria-hidden="true" className="min-w-0 truncate">
+                      <span className="font-medium text-charcoal">Still needed:</span>{" "}
+                      {formatV4StillNeeded(stillNeededLabels)}
+                    </span>
+                    <span className="sr-only">
+                      Still needed before you continue: {stillNeededLabels.join(", ")}.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-gold" />
+                    <span className="min-w-0 truncate">
+                      {currentStepId === "review_submit"
+                        ? "Everything I need is here. Ready to send."
+                        : currentStepId === "style_inspiration"
+                          ? "Everything on this step is optional."
+                          : "All required details are in."}
+                    </span>
+                  </>
+                )}
+              </p>
 
               {currentStepId !== "review_submit" ? (
                 <Button
                   type="button"
                   onClick={goToNextStep}
                   disabled={isSubmitting}
+                  aria-describedby="v4-step-status"
                   icon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}
                   className="min-h-[48px] flex-1 lg:flex-none lg:px-7"
                 >
@@ -1975,6 +2071,7 @@ export function StartOrderWizardV4({
                   type="button"
                   onClick={submitInquiryForm}
                   aria-busy={isSubmitting || undefined}
+                  aria-describedby="v4-step-status"
                   icon={
                     isSubmitting ? (
                       <LoaderCircle

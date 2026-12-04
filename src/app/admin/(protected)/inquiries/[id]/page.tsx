@@ -1,3 +1,4 @@
+import { ExternalLink } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -173,25 +174,43 @@ function NoticeBanner({ notice }: { notice: string | undefined }) {
   );
 }
 
+/** "pinterest.com/pin/123…" so the reference reads as a real link at a glance. */
+function formatReferenceLinkText(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname;
+    const text = `${parsed.hostname.replace(/^www\./, "")}${path}`;
+    return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+  } catch {
+    return url;
+  }
+}
+
 function AssetCard({ asset }: { asset: InquiryAssetDisplay }) {
+  const isImage = asset.assetType === "image-upload";
+  const safeUrl = asset.url && /^https?:\/\//i.test(asset.url) ? asset.url : null;
+
   return (
     <div className="min-w-0 max-w-full overflow-hidden rounded-[1.6rem] border border-charcoal/10 bg-ivory/70">
-      {asset.signedUrl ? (
-        <a href={asset.signedUrl} target="_blank" rel="noreferrer" className="block">
-          <Image
-            src={asset.signedUrl}
-            alt={asset.label}
-            width={1200}
-            height={900}
-            unoptimized
-            className="h-52 w-full object-cover"
-          />
-        </a>
-      ) : (
-        <div className="flex h-52 items-center justify-center bg-charcoal/5 px-6 text-center text-sm leading-7 text-charcoal/58">
-          Preview unavailable
-        </div>
-      )}
+      {/* Only uploads get a preview area. Links and text notes show their content directly. */}
+      {isImage ? (
+        asset.signedUrl ? (
+          <a href={asset.signedUrl} target="_blank" rel="noreferrer" className="block">
+            <Image
+              src={asset.signedUrl}
+              alt={asset.label}
+              width={1200}
+              height={900}
+              unoptimized
+              className="h-52 w-full object-cover"
+            />
+          </a>
+        ) : (
+          <div className="flex h-52 items-center justify-center bg-charcoal/5 px-6 text-center text-sm leading-7 text-charcoal/58">
+            Preview unavailable
+          </div>
+        )
+      ) : null}
 
       <div className="space-y-2 p-4">
         <p className={cn("text-sm font-medium text-charcoal", compactTextClass)}>{asset.label}</p>
@@ -203,15 +222,24 @@ function AssetCard({ asset }: { asset: InquiryAssetDisplay }) {
         {asset.textContent ? (
           <p className={cn("text-sm leading-7 text-charcoal/70", userTextClass)}>{asset.textContent}</p>
         ) : null}
-        {asset.url ? (
+        {safeUrl ? (
           <a
-            href={asset.url}
+            href={safeUrl}
             target="_blank"
-            rel="noreferrer"
-            className={cn("text-sm font-medium text-charcoal underline decoration-gold/60 underline-offset-4", compactTextClass)}
+            rel="noreferrer noopener"
+            title={safeUrl}
+            className={cn(
+              "inline-flex max-w-full items-start gap-1.5 text-sm font-medium text-charcoal underline decoration-gold/60 underline-offset-4",
+              compactTextClass,
+            )}
           >
-            Open reference
+            <span className="sr-only">Open reference: </span>
+            <span className="min-w-0 break-all">{formatReferenceLinkText(safeUrl)}</span>
+            <ExternalLink aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="sr-only"> (opens in a new tab)</span>
           </a>
+        ) : asset.url ? (
+          <p className={cn("text-sm text-charcoal/70 break-all", compactTextClass)}>{asset.url}</p>
         ) : null}
       </div>
     </div>

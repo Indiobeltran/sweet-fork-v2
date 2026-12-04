@@ -132,6 +132,21 @@ async function expectTrackerFullyVisible(page: Page) {
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
 }
 
+async function expectTitleClearOfHeader(page: Page) {
+  const header = await page.locator("body header").first().boundingBox();
+  const title = await page.getByRole("heading", { name: "Request a custom quote" }).boundingBox();
+  expect(header).not.toBeNull();
+  expect(title).not.toBeNull();
+  if (!header || !title) {
+    return;
+  }
+  expect(title.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+}
+
+async function stepStatus(page: Page) {
+  return page.locator("#v4-step-status");
+}
+
 async function topOf(locator: Locator) {
   const box = await locator.boundingBox();
   return box ? box.y : Number.NaN;
@@ -261,6 +276,7 @@ test.describe("v4 wizard: step landing", () => {
     await continueToNextStep(page);
     await waitForStep(page, 2);
     await expectTrackerFullyVisible(page);
+    await expectTitleClearOfHeader(page);
     await expect(page.locator("h2[tabindex='-1']:focus")).toHaveCount(1);
 
     await press(page, page.getByRole("button", { name: "Birthday", exact: true }));
@@ -276,6 +292,7 @@ test.describe("v4 wizard: step landing", () => {
     await continueToNextStep(page);
     await waitForStep(page, 4);
     await expectTrackerFullyVisible(page);
+    await expectTitleClearOfHeader(page);
 
     await scrollDown();
     await continueToNextStep(page);
@@ -327,5 +344,151 @@ test.describe("v4 wizard: send", () => {
     await page.waitForTimeout(800);
     expect(calls).toHaveLength(1);
     expect(JSON.parse(calls[0])).toBeTruthy();
+  });
+});
+
+test.describe("v4 wizard: landing does not scroll twice", () => {
+  test("the step heading is focused without its own scroll (keeps the title below the header)", async ({ page }) => {
+    // Safari scrolls a focused element to the page's scroll-padding (7rem) if focus() is allowed
+    // to scroll, which parks the title under the sticky header. Record every heading focus call.
+    await page.addInitScript(() => {
+      const calls: boolean[] = [];
+      (window as unknown as { __headingFocusCalls: boolean[] }).__headingFocusCalls = calls;
+      const original = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function focus(options?: FocusOptions) {
+        if (this.tagName === "H2") {
+          calls.push(Boolean(options?.preventScroll));
+        }
+        return original.call(this, options);
+      };
+    });
+    await openWizard(page);
+    await completeStep1(page);
+    await completeStep2(page);
+    const calls = await page.evaluate(
+      () => (window as unknown as { __headingFocusCalls: boolean[] }).__headingFocusCalls,
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(Boolean)).toBe(true);
+    await expectTitleClearOfHeader(page);
+  });
+});
+
+test.describe("v4 wizard: step heading focus ring", () => {
+  test("no ring after a tap, even when a typed field still has focus (Safari)", async ({ page }) => {
+    await openWizard(page);
+    await completeStep1(page);
+    await press(page, page.getByRole("button", { name: "Birthday", exact: true }));
+    await page.locator("#v4-event-date").fill(futureDate(30));
+    // The customer types an answer with the keyboard...
+    const guests = page.getByPlaceholder("About how many people?");
+    await guests.focus();
+    await page.keyboard.type("40");
+    // ...then taps Continue. Safari does not move focus to a tapped button, so the typed field
+    // keeps focus while Continue fires (a script click with a synthetic pointerdown models it).
+    await page.getByRole("button", { name: /^Continue/ }).evaluate((button) => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      (button as HTMLButtonElement).click();
+    });
+    await waitForStep(page, 3);
+    const heading = page.locator("h2[tabindex='-1']:focus");
+    await expect(heading).toHaveCount(1);
+    const outlineColor = await heading.evaluate((element) => getComputedStyle(element).outlineColor);
+    expect(outlineColor).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  });
+
+  test("keyboard users still see the ring on the new step heading", async ({ page }) => {
+    await openWizard(page);
+    await press(page, page.getByRole("button", { name: /Custom Cakes/ }).first());
+    await page.getByRole("button", { name: /^Continue/ }).focus();
+    await page.keyboard.press("Enter");
+    await waitForStep(page, 2);
+    const heading = page.locator("h2[tabindex='-1']:focus");
+    await expect(heading).toHaveCount(1);
+    const outlineColor = await heading.evaluate((element) => getComputedStyle(element).outlineColor);
+    expect(outlineColor).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  });
+});
+
+test.describe("v4 wizard: still needed line", () => {
+  test("names what the step needs and turns ready when it is done", async ({ page }) => {
+    await openWizard(page);
+    const status = await stepStatus(page);
+    await expect(status).toContainText("Still needed: Dessert choice");
+
+    await press(page, page.getByRole("button", { name: /Custom Cakes/ }).first());
+    await expect(status).toContainText("All required details are in.");
+    await continueToNextStep(page);
+    await waitForStep(page, 2);
+
+    await expect(status).toContainText("Occasion");
+    await expect(status).toContainText("Event date");
+    await press(page, page.getByRole("button", { name: "Birthday", exact: true }));
+    await expect(status).not.toContainText("Occasion");
+    await page.locator("#v4-event-date").fill(futureDate(30));
+    await expect(status).toContainText("All required details are in.");
+
+    // Continue is described by the line, so screen readers hear it too.
+    await expect(page.getByRole("button", { name: /^Continue/ })).toHaveAttribute(
+      "aria-describedby",
+      "v4-step-status",
+    );
+  });
+
+  test("the line keeps the bar one height while answers come in", async ({ page }) => {
+    await openWizard(page);
+    const before = await actionBar(page).boundingBox();
+    await press(page, page.getByRole("button", { name: /Custom Cakes/ }).first());
+    await page.waitForTimeout(200);
+    const after = await actionBar(page).boundingBox();
+    expect(Math.abs((after?.height ?? 0) - (before?.height ?? 0))).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe("v4 wizard: fields stay clear of the action bar", () => {
+  test("a choice focused from the keyboard is not hidden under the bar", async ({ page }) => {
+    test.skip(!isPhone(page), "The bar is only fixed over the page on phone.");
+    await openWizard(page);
+    await completeStep1(page);
+    await page.getByPlaceholder("About how many people?").focus();
+    // Tab forward into the pickup/delivery choices; every focused control must sit above the bar.
+    for (let index = 0; index < 4; index += 1) {
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+      const focusedBottom = await page.evaluate(
+        () => document.activeElement?.getBoundingClientRect().bottom ?? 0,
+      );
+      const bar = await actionBar(page).boundingBox();
+      expect(bar).not.toBeNull();
+      expect(focusedBottom).toBeLessThanOrEqual((bar?.y ?? 0) + 1);
+    }
+  });
+});
+
+test.describe("v4 wizard: review", () => {
+  test("shows the cake's tiers, shape and icing and the whole note", async ({ page }) => {
+    await openWizard(page);
+    await completeStep1(page);
+    await completeStep2(page);
+
+    await press(page, page.getByRole("button", { name: "20", exact: true }).first());
+    await press(page, page.getByRole("button", { name: /Tiers, shape and icing/ }).first());
+    await page.locator("#v4-custom-cake-tiers").fill("2");
+    await page.locator("#v4-custom-cake-shape").selectOption("round");
+    await page.locator("#v4-custom-cake-finish").selectOption("buttercream");
+    await continueToNextStep(page);
+    await waitForStep(page, 4);
+    await completeStep4(page);
+
+    await fillContact(page);
+    await press(page, page.getByRole("button", { name: /Add a note/ }));
+    const note = "Please add a small gold 30 topper. We will pick up after 2 p.m. on Saturday.";
+    await page.locator("#v4-additional-note").fill(note);
+    await page.locator("#v4-additional-note").blur();
+
+    const review = page.locator("section[aria-labelledby='v4-review-heading']");
+    await expect(review).toContainText("2 tiers · Round · Buttercream");
+    await expect(review).toContainText(note);
+    await expect(await stepStatus(page)).toContainText("Ready to send.");
   });
 });

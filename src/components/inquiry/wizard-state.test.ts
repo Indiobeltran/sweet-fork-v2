@@ -382,6 +382,8 @@ describe("start-order wizard source contracts", () => {
     assert.match(submitSource, /external_url: link/);
     assert.match(adminDataSource, /asset\.asset_type === "reference-link"/);
     assert.match(adminPageSource, /Open reference/);
+    // The link's address is printed, not only a generic label, so it can be found at a glance.
+    assert.match(adminPageSource, /formatReferenceLinkText\(safeUrl\)/);
     assert.match(adminPageSource, /Inspiration references/);
   });
 

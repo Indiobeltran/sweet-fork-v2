@@ -2,6 +2,52 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-04 - v4 Wizard: Live "Still Needed" Line, Bar-Aware Scrolling, Keyboard-Only Heading Ring
+
+### Status
+
+Implemented on `claude/confident-meitner-ho6ngs` (UI only). The payload, the validators, the analytics events and the submit path are unchanged.
+
+### Context
+
+An automated production test inquiry reported several problems:
+
+- The review step omitted cake tiers, shape and icing.
+- The note was cut to one line.
+- On phone, the fixed bar covered fields.
+- The title landed under the sticky header after Continue.
+- A gold ring appeared on the step heading after every step.
+
+The owner also asked for required items to be more visible as customers work, with the Continue bar listing what's left.
+
+### Options Considered
+
+- **Disable Continue until the step is valid.** Rejected: PR #23 uses a tap on Continue to reveal errors and focus the first missing field. A disabled button gives no path to the problem.
+- **Show errors live as the customer types.** Rejected: it contradicts "errors are earned".
+- **A neutral, single-line "Still needed" hint on the bar, from the same validator Continue runs.** Chosen.
+- **For fields under the bar:** add page padding, or set `scroll-padding-bottom`. Padding alone does not stop the browser from scrolling a focused control to the bottom edge. `scroll-padding-bottom` fixes focus, Tab and keyboard navigation for every control.
+
+### Decision
+
+- **"Still needed" line.**
+  - Computed from `validateWizardV4Step(currentStep)` and shown in on-screen order.
+  - Phrased as guidance (a rose asterisk that matches the required mark), not an error.
+  - Always one line, so the bar's height and the content positions don't change.
+  - Continue stays enabled.
+- **Scrolling.** While the phone bar is fixed, the root gets `scroll-padding-bottom` equal to the bar height + 16px. It is removed on desktop and after submission.
+- **Landing.** Step-heading focus uses `preventScroll`.
+- **Focus ring.** The heading ring shows only when the last interaction was the keyboard, via a `data-focus-ring` attribute. Other controls keep their normal `focus-visible` rings.
+- **Review.**
+  - Cake details are shown.
+  - The note is shown in full, copied on blur, so typing below the summary never shifts it.
+- **Admin record.** Link cards print the address and an external-link icon. Only uploads get a preview area.
+
+### Consequences
+
+- The phone bar is one text line taller (about 28px).
+- Unit tests cover the new helpers. e2e covers the line, the ring, the overlap and the landing, and those checks fail against the previous code.
+- Safari-specific causes still need one real-iPhone pass.
+
 ## 2026-12-04 - Studio Board Ticket Sheet: Overview First, Everything From The Website In One Place
 
 ### Status

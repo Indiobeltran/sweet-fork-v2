@@ -4,6 +4,45 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Test-Inquiry Follow-Ups: Review Details, Record Links, Phone Chrome, "Still Needed" Line — 2026-12-04
+
+- **Branch:** `claude/confident-meitner-ho6ngs`, on top of `6a91342`.
+- **Source:** an automated test inquiry (grok) on production, plus an owner request to make required items more visible while filling the form.
+- **Completed:**
+  - **Review step** (`wizard-v4-steps.tsx`):
+    - Each cake shows "Tiers, shape and icing", via `formatV4CakeDetails`.
+    - The note is shown in full, no longer truncated to one line. It is copied into the review when the customer leaves the note field, so the summary never grows while they type.
+  - **Record links** (`/admin/inquiries/[id]`):
+    - A link card now prints the address (for example `pinterest.com/pin/…`) with an external-link icon.
+    - The empty "Preview unavailable" box is gone; only uploads get a preview area.
+    - Read-only production check: test inquiry `SF-D33D37A8` has its 1 Pinterest link stored in `inquiry_assets`. The board sheet already showed it.
+    - **It is still open:** the owner's wife should look at it, then archive it.
+  - **Phone action bar** (`start-order-wizard-v4.tsx`):
+    - The root gets `scroll-padding-bottom` set to the bar height + 16px while the bar is fixed, so focus, Tab and the iOS Previous/Next keys stop above the bar. The text inputs' `scroll-mb-28` only covered inputs; choice chips such as Pickup/Delivery landed under the bar.
+    - A `focusin` re-check keeps a field above the lifted bar when the keyboard is already open.
+  - **Landing:** the step heading is focused with `preventScroll`. Safari would otherwise scroll it to the page's 7rem `scroll-padding-top`, leaving the title under the header.
+  - **Focus ring:** keyboard vs pointer use is tracked, and the heading ring shows only after keyboard use. Safari keeps focus on a typed field when a button is tapped, so the heading had been inheriting that field's ring.
+  - **"Still needed" line** on the action bar:
+    - It is built from the same `validateWizardV4Step` that Continue uses, with labels in on-screen order (`getV4StillNeededLabels` and `formatV4StillNeeded`).
+    - It reads "* Still needed: Occasion, Event date", becoming "All required details are in." or "Ready to send."
+    - It is always one line, so the bar never changes height.
+    - Continue and Send are `aria-describedby` the line, and Continue stays enabled.
+- **Commands run:**
+  - `npm test`: 460 + 27 pass.
+  - `npm run typecheck`: passed.
+  - `npm run lint`: passed.
+  - `npm run build`: passed with the v4 flag off and on.
+  - `npm run test:e2e`: 27 passed and 1 phone-only skip, at 390x844 and 1280x800.
+  - The new e2e checks for the focus ring, the bar overlap and landing without a second scroll were confirmed to fail against the previous wizard code.
+- **Not verified:**
+  - Real iPhone Safari. The title-under-header and focus-ring causes are Safari behaviors that headless Chromium does not show; they are guarded by tests on the root cause.
+  - The keyboard-open lift: there is no on-screen keyboard in headless Chromium.
+- **Next:** on a real iPhone, step through `/start-order` and confirm:
+  1. The title is visible after each Continue.
+  2. There is no gold ring after taps.
+  3. Fields stay above the bar when using Next on the keyboard.
+  4. The "Still needed" line reads well.
+
 ## Square Invoice Linking To Inquiries — 2026-12-04
 
 - **Branch:** `claude/confident-meitner-ho6ngs`, on top of `32240f0`.

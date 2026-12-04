@@ -10,8 +10,10 @@ import {
 import {
   INQUIRY_STEP_ORDER_V4,
   buildV4DessertCardDetails,
+  cakeShapeOptions,
   extractV4FlavorChipsForProduct,
   getV4ProductName,
+  icingStyleOptions,
   resolveBudgetRangeValues,
   type InquiryWizardV4StepId,
   type V4DessertCardCatalogInput,
@@ -41,6 +43,7 @@ import {
   budgetRangeValues,
   productTypes,
   type FulfillmentMethod,
+  type InquiryProductItem,
   type ProductType,
 } from "@/types/domain";
 import { flattenIssues, type ErrorMap } from "@/components/inquiry/wizard-helpers";
@@ -912,6 +915,164 @@ export function getV4ErrorDisplayMessage(
     default:
       return message;
   }
+}
+
+/**
+ * Short names for what a step still needs, shown on the action bar while the customer works
+ * ("Still needed: Occasion, Event date"). Read from the same validator Continue uses, so the
+ * list always matches what Continue will ask for.
+ */
+const V4_STILL_NEEDED_LABELS: Record<string, string> = {
+  orderItems: "Dessert choice",
+  eventType: "Occasion",
+  eventDate: "Event date",
+  guestCount: "Guest count",
+  fulfillmentMethod: "Pickup or delivery",
+  deliveryZip: "Delivery ZIP",
+  budgetRange: "Budget",
+  budgetFlexibility: "Budget flexibility",
+  colorPalette: "Order colors",
+  inspirationLinks: "Inspiration links",
+  inspirationText: "Theme",
+  customerName: "Your name",
+  customerPhone: "Mobile phone",
+  customerEmail: "Email",
+  instagramHandle: "Instagram",
+  preferredContact: "How to send your quote",
+  howDidYouHear: "How you found me",
+  additionalNotes: "Note",
+};
+
+/** When the field has an answer that isn't valid yet, say what would fix it. */
+const V4_STILL_NEEDED_FIX_LABELS: Record<string, string> = {
+  customerEmail: "A valid email",
+  customerName: "Your full name",
+  customerPhone: "A full phone number",
+  deliveryZip: "A 5-digit ZIP",
+  eventDate: "A valid event date",
+};
+
+const V4_ITEM_SHORT_NAMES: Record<ProductType, string> = {
+  "custom-cake": "Cake",
+  "wedding-cake": "Wedding cake",
+  cupcakes: "Cupcake",
+  "sugar-cookies": "Cookie",
+  macarons: "Macaron",
+  "diy-kit": "Kit",
+};
+
+function getV4StillNeededItemLabel(
+  productType: ProductType | undefined,
+  field: string,
+): string {
+  switch (field) {
+    case "servings":
+      return productType === "wedding-cake" ? "Wedding cake servings" : "Cake servings";
+    case "weddingServings":
+      return "Wedding cake servings";
+    case "cupcakeCount":
+      return "How many cupcakes";
+    case "cookieCount":
+      return "How many cookies";
+    case "macaronCount":
+      return "How many macarons";
+    case "kitCount":
+      return "How many kits";
+    default:
+      return productType ? `${V4_ITEM_SHORT_NAMES[productType]} details` : "Dessert details";
+  }
+}
+
+export function getV4StillNeededLabel(key: string, values: InquiryFormValues): string {
+  const itemMatch = V4_ITEM_FIELD_KEY_PATTERN.exec(key);
+  if (itemMatch) {
+    const item = values.orderItems[Number(itemMatch[1])];
+    return getV4StillNeededItemLabel(item?.productType, itemMatch[2]);
+  }
+
+  const baseKey = key.split(".")[0] ?? key;
+  if (baseKey !== "orderItems" && hasV4ErrorFieldValue(values, baseKey)) {
+    const fixLabel = V4_STILL_NEEDED_FIX_LABELS[baseKey];
+    if (fixLabel) {
+      return fixLabel;
+    }
+  }
+  return V4_STILL_NEEDED_LABELS[baseKey] ?? "A detail on this step";
+}
+
+/** Fields in the order the customer meets them on screen, so the list reads top to bottom. */
+const V4_STILL_NEEDED_SCREEN_ORDER = [
+  "orderItems",
+  "eventType",
+  "eventDate",
+  "guestCount",
+  "fulfillmentMethod",
+  "deliveryZip",
+  "budgetRange",
+  "budgetFlexibility",
+  "orderItems.",
+  "colorPalette",
+  "inspirationText",
+  "inspirationLinks",
+  "preferredContact",
+  "customerName",
+  "customerPhone",
+  "customerEmail",
+  "instagramHandle",
+  "howDidYouHear",
+  "additionalNotes",
+];
+
+function getV4ScreenOrder(key: string): number {
+  // Item fields ("orderItems.0.servings") sort together, by item, after the event details.
+  const index = key.startsWith("orderItems.")
+    ? V4_STILL_NEEDED_SCREEN_ORDER.indexOf("orderItems.")
+    : V4_STILL_NEEDED_SCREEN_ORDER.indexOf(key.split(".")[0] ?? key);
+  return index === -1 ? V4_STILL_NEEDED_SCREEN_ORDER.length : index;
+}
+
+/** Unique labels for a step's open validation errors, in on-screen order. */
+export function getV4StillNeededLabels(errors: ErrorMap, values: InquiryFormValues): string[] {
+  const keys = Object.keys(errors).sort((left, right) => {
+    const byScreen = getV4ScreenOrder(left) - getV4ScreenOrder(right);
+    return byScreen !== 0 ? byScreen : left.localeCompare(right, "en", { numeric: true });
+  });
+  const labels: string[] = [];
+  for (const key of keys) {
+    const label = getV4StillNeededLabel(key, values);
+    if (!labels.includes(label)) {
+      labels.push(label);
+    }
+  }
+  return labels;
+}
+
+/** "Occasion, Event date" or "Your name, Mobile phone +1 more" for a single line. */
+export function formatV4StillNeeded(labels: readonly string[], maxShown = 2): string {
+  if (labels.length <= maxShown) {
+    return labels.join(", ");
+  }
+  return `${labels.slice(0, maxShown).join(", ")} +${labels.length - maxShown} more`;
+}
+
+/** "2 tiers · Round · Buttercream" for the review step, or null when none were chosen. */
+export function formatV4CakeDetails(
+  item: Pick<InquiryProductItem, "icingStyle" | "shape" | "tiers">,
+): string | null {
+  const parts = [
+    typeof item.tiers === "number" && item.tiers > 0
+      ? `${item.tiers} ${item.tiers === 1 ? "tier" : "tiers"}`
+      : null,
+    item.shape
+      ? (cakeShapeOptions.find((option) => option.value === item.shape)?.label ?? item.shape)
+      : null,
+    item.icingStyle
+      ? (icingStyleOptions.find((option) => option.value === item.icingStyle)?.label ??
+        item.icingStyle)
+      : null,
+  ].filter((part): part is string => Boolean(part));
+
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export function isErrorForStepIdV4(

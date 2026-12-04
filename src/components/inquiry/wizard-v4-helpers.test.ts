@@ -104,6 +104,9 @@ const {
   composeAdditionalNotes,
   createEmptyWizardV4Logistics,
   createInitialWizardV4Values,
+  formatV4CakeDetails,
+  formatV4StillNeeded,
+  getV4StillNeededLabels,
   getAdditionalNotesRemainingLength,
   getLeadTimeNotice,
   getStepCompletedAnalyticsParamsV4,
@@ -259,6 +262,86 @@ function runAnalyticsFlagProbe(flagValue: string | undefined) {
     v3FormVersionKept: string | null;
   };
 }
+
+describe("v4 action bar: still needed", () => {
+  it("lists what each step still needs, in the order Continue checks it", () => {
+    const values = createInitialWizardV4Values();
+    assert.deepEqual(
+      getV4StillNeededLabels(validateWizardV4Step("select_desserts", values), values),
+      ["Dessert choice"],
+    );
+
+    const eventLabels = getV4StillNeededLabels(validateWizardV4Step("event_details", values), values);
+    assert.ok(eventLabels.includes("Occasion"));
+    assert.ok(eventLabels.includes("Event date"));
+  });
+
+  it("names the item count that is missing", () => {
+    const values = {
+      ...createInitialWizardV4Values(),
+      orderItems: [{ productType: "cupcakes" as const, quantity: 1 }],
+    };
+    assert.deepEqual(
+      getV4StillNeededLabels(validateWizardV4Step("customize_items", values), values),
+      ["How many cupcakes"],
+    );
+  });
+
+  it("asks for a fix, not the field, when an answer is filled in but not valid", () => {
+    const values = {
+      ...createInitialWizardV4Values(),
+      customerEmail: "jordan@example",
+    };
+    assert.deepEqual(getV4StillNeededLabels({ customerEmail: "Invalid email" }, values), [
+      "A valid email",
+    ]);
+    assert.deepEqual(getV4StillNeededLabels({ customerEmail: "Required" }, createInitialWizardV4Values()), [
+      "Email",
+    ]);
+  });
+
+  it("is empty once a step is complete", () => {
+    const values = {
+      ...createInitialWizardV4Values(),
+      orderItems: [{ productType: "custom-cake" as const, quantity: 1 }],
+    };
+    assert.deepEqual(
+      getV4StillNeededLabels(validateWizardV4Step("select_desserts", values), values),
+      [],
+    );
+  });
+
+  it("lists contact details in the order the form asks for them", () => {
+    const values = createInitialWizardV4Values();
+    assert.deepEqual(
+      getV4StillNeededLabels(
+        { customerEmail: "Required", customerName: "Required", customerPhone: "Required" },
+        values,
+      ),
+      ["Your name", "Mobile phone", "Email"],
+    );
+  });
+
+  it("keeps the line short with a count of the rest", () => {
+    assert.equal(formatV4StillNeeded([]), "");
+    assert.equal(formatV4StillNeeded(["Occasion", "Event date"]), "Occasion, Event date");
+    assert.equal(
+      formatV4StillNeeded(["Your name", "Mobile phone", "Email"]),
+      "Your name, Mobile phone +1 more",
+    );
+  });
+});
+
+describe("v4 review: cake details", () => {
+  it("shows tiers, shape and icing with their customer labels", () => {
+    assert.equal(
+      formatV4CakeDetails({ icingStyle: "textured", shape: "round", tiers: 2 }),
+      "2 tiers · Round · Textured finish",
+    );
+    assert.equal(formatV4CakeDetails({ tiers: 1 }), "1 tier");
+    assert.equal(formatV4CakeDetails({}), null);
+  });
+});
 
 describe("Studio readback of v4 additional notes", () => {
   it("reads every structured line the wizard writes back out for Studio", () => {

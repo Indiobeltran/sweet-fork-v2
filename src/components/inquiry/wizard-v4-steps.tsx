@@ -24,6 +24,7 @@ import {
   MAX_FLAVOR_NOTES_LENGTH,
   MAX_VENUE_ADDRESS_LENGTH,
   TIME_WINDOW_OPTIONS,
+  formatV4CakeDetails,
   getAdditionalNotesRemainingLength,
   getLeadTimeNotice,
   getV4BudgetGuidance,
@@ -2061,6 +2062,17 @@ export function ReviewSubmitStepV4({
   const [noteOpen, setNoteOpen] = useState(() =>
     Boolean(freeTextNote.trim() || errors.additionalNotes),
   );
+  // The review shows the whole note, copied when the customer leaves the note field rather than
+  // on every keystroke, so the summary above never grows (and shifts the field) while they type.
+  const [reviewNote, setReviewNote] = useState(freeTextNote);
+  useEffect(() => {
+    if (
+      typeof document === "undefined" ||
+      document.activeElement?.id !== "v4-additional-note"
+    ) {
+      setReviewNote(freeTextNote);
+    }
+  }, [freeTextNote]);
   const [mobileNextStepsOpen, setMobileNextStepsOpen] = useState(false);
 
   const remainingInfo = getAdditionalNotesRemainingLength(
@@ -2193,6 +2205,11 @@ export function ReviewSubmitStepV4({
                       · {formatSelectedItemSummary(item)}
                     </span>
                   </p>
+                  {formatV4CakeDetails(item) ? (
+                    <ReviewDetailV4 label="Tiers, shape and icing">
+                      {formatV4CakeDetails(item)}
+                    </ReviewDetailV4>
+                  ) : null}
                   {item.flavorNotes ? (
                     <ReviewDetailV4 label="Flavors">{item.flavorNotes}</ReviewDetailV4>
                   ) : null}
@@ -2300,8 +2317,8 @@ export function ReviewSubmitStepV4({
             <ReviewLineV4 label="Found me via" stacked singleLine>
               {values.howDidYouHear?.trim() || "Not added"}
             </ReviewLineV4>
-            <ReviewLineV4 label="Note" stacked singleLine>
-              {freeTextNote.trim() || "Not added"}
+            <ReviewLineV4 label="Note" stacked preserveLines>
+              {reviewNote.trim() || "Not added"}
             </ReviewLineV4>
           </ReviewCardV4>
         </div>
@@ -2581,7 +2598,10 @@ export function ReviewSubmitStepV4({
               value={freeTextNote}
               maxLength={Math.max(0, remainingInfo.maxFreeTextLength)}
               onChange={(event) => onFreeTextNoteChange(event.target.value)}
-              onBlur={onBlurValidate}
+              onBlur={(event) => {
+                setReviewNote(event.currentTarget.value);
+                onBlurValidate(event);
+              }}
               placeholder="Anything else I should know?"
               className={cn(
                 "min-h-[104px] scroll-mb-28 text-base",
