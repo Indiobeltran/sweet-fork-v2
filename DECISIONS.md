@@ -2,6 +2,29 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-04 - Slim Footer On The v4 Inquiry Wizard And Clearer Color Wording
+
+### Status
+
+Implemented on `claude/kind-heisenberg-y5vgsn` in response to owner feedback from a live phone test.
+
+### Context
+
+On mobile, customers scrolled past the fixed Back/Continue bar into the full site footer at every step. Step 3 ("Different colors for this item") and step 4 ("Color palette") also read as the same question, and the owner was unsure which one covered finishes.
+
+### Decision
+
+- **Footer:** when v4 is enabled, `/start-order` renders a slim footer instead of the full one. It shows the brand and location plus Terms and Privacy. The Terms and Privacy links are kept on purpose, so the policies stay one tap away from a form that collects contact details. On mobile it reserves room for the fixed action bar, and the wizard's own extra bottom padding was removed. Every other route keeps the full footer.
+- **Wording:** both color controls are colors, and neither is about finishes. They now read differently:
+  - Step 4 is "Colors for your whole order".
+  - Step 3 is "Colors for this item only", with help text pointing to the whole-order step.
+  - Finishes stay in step 3 under "Tiers, shape and icing". The select is labeled "Icing and finish": buttercream, fondant, textured, painted, mixed.
+- **Fondant:** the owner confirmed that fondant is offered. It was already an icing option, so nothing changed there.
+
+### Consequences
+
+The full footer, contact links and Instagram are hidden only on the v4 wizard route. The site header still gives full navigation.
+
 ## 2026-12-04 - Inquiry Wizard v4 Accuracy, Voice, And Conversion Fixes (Owner-Directed)
 
 ### Status

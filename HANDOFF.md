@@ -4,6 +4,23 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## v4 Wizard Slim Footer & Color Wording — 2026-12-04
+
+- **Branch:** `claude/kind-heisenberg-y5vgsn`, restarted from `main` at `5c170eb` after PR #21 merged.
+- **Completed:**
+  - Slim footer on `/start-order` when v4 is on (`src/components/site/site-footer.tsx`), with the wizard's bottom padding tightened.
+  - Step 3 and step 4 color wording separated: "Colors for this item only" versus "Colors for your whole order".
+  - "Tiers, shape and icing" disclosure and "Icing and finish" label.
+  - Review and email-fallback label changed to "Order colors".
+  - Fondant confirmed as offered; it was already an option.
+- **Commands run:**
+  - `npm test`: passed.
+  - `npm run typecheck`: passed.
+  - `npm run lint`: passed.
+  - `npm run build` with the v4 flag on: passed.
+  - Playwright screenshots at mobile and desktop: the slim footer sits above the fixed bar and the home page keeps the full footer.
+- **Open:** the full fondant open question from the previous entry is resolved.
+
 ## Inquiry Wizard v4 Accuracy, Voice & Conversion Fixes — 2026-12-04
 
 - **Branch / objective:** `claude/kind-heisenberg-y5vgsn`, from `main` at `f4d2682`. The owner asked for every fix found in the v4 review to be applied and merged to `main` through a PR, with explicit authorization in this session. v4 is live; rollback is the `NEXT_PUBLIC_INQUIRY_WIZARD_V4=false` flag (back to v3) or a revert of the merge commit.
@@ -29,7 +46,7 @@
 - **Still needed:**
   - After the Netlify production deploy, the owner should send one real test inquiry and confirm the "Allergy or ingredient notes" and Instagram values reach Studio and the notification email.
 - **Known issues / open decisions:**
-  - Is fondant offered? Finish options were not changed; confirm against the menu.
+  - Fondant: confirmed offered by the owner (already an icing option).
   - v3 copy is still in third person. Change it only if v3 comes back into use.
   - Admin default booking-notice strings say "Most custom orders need at least 2 weeks notice"; left as is.
 

@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
 import type { SiteShellData } from "@/lib/site/marketing";
@@ -15,6 +16,36 @@ type SiteFooterProps = {
 };
 
 export function SiteFooter({ legalLinks, site }: Readonly<SiteFooterProps>) {
+  const pathname = usePathname();
+  const isInquiryWizardRoute =
+    process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true" && pathname === "/start-order";
+
+  if (isInquiryWizardRoute) {
+    // The v4 inquiry wizard keeps customers focused on finishing their request: a slim legal strip
+    // replaces the full footer, and on mobile it reserves room for the fixed Back/Continue bar so
+    // nothing sits hidden underneath it.
+    return (
+      <footer className="border-t border-charcoal/8 bg-ivory pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-4 text-charcoal lg:pb-6 lg:pt-5">
+        <div className="section-shell flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-charcoal/62">
+          <p>
+            {site.name} · {site.location}
+          </p>
+          <nav aria-label="Legal" className="flex items-center gap-4">
+            {legalLinks.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="rounded-full underline-offset-4 transition hover:text-charcoal hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="border-t border-gold/12 bg-[linear-gradient(180deg,rgb(var(--color-charcoal)),rgba(44,36,27,0.96))] text-ivory">
       <div className="section-shell grid gap-10 py-14 md:grid-cols-[1.1fr_0.9fr] md:items-end">
