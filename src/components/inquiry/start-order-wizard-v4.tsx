@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  type FocusEvent,
   type MouseEvent,
   useEffect,
   useLayoutEffect,
@@ -9,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, ArrowRight, Check, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, LoaderCircle, X } from "lucide-react";
 
 import {
   CustomizeItemsStepV4,
@@ -28,8 +27,9 @@ import {
   createWizardDraftV2,
   findStepIdForErrorsV4,
   getStepCompletedAnalyticsParamsV4,
-  getStepErrorMessageV4,
+  getV4ErrorDisplayMessage,
   hasMeaningfulWizardV4State,
+  hasV4ErrorFieldValue,
   isErrorForStepIdV4,
   isPreviewDryRunSubmissionResponse,
   readStoredWizardDraftV2,
@@ -45,7 +45,6 @@ import {
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
 import { isEditableFormTarget } from "@/components/inquiry/wizard-state";
-import { StepAlert } from "@/components/inquiry/wizard-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
@@ -115,6 +114,43 @@ function createDefaultV4InquiryItem(
   return base;
 }
 
+const DESKTOP_QUERY = "(min-width: 1024px)";
+
+function isDesktopViewport() {
+  return typeof window !== "undefined" && window.matchMedia(DESKTOP_QUERY).matches;
+}
+
+/** Height of the sticky site header, so scroll targets land below it rather than underneath it. */
+function getStickyHeaderOffset() {
+  if (typeof document === "undefined") {
+    return 0;
+  }
+
+  const header = document.querySelector<HTMLElement>("body header");
+  if (!header) {
+    return 0;
+  }
+
+  const rect = header.getBoundingClientRect();
+  return rect.top <= 1 ? Math.max(0, Math.round(rect.bottom)) : 0;
+}
+
+/** Scroll so `element` sits `gap` pixels below the sticky header. */
+function scrollBelowStickyHeader(
+  element: HTMLElement,
+  gap: number,
+  behavior: ScrollBehavior = "smooth",
+) {
+  const top =
+    element.getBoundingClientRect().top +
+    window.scrollY -
+    getStickyHeaderOffset() -
+    gap;
+  window.scrollTo({ top: Math.max(top, 0), behavior });
+}
+
+const MIN_KEYBOARD_OFFSET = 80;
+
 export function StartOrderWizardV4({
   catalog,
   catalogSource,
@@ -156,10 +192,19 @@ export function StartOrderWizardV4({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionResult, setSubmissionResult] =
     useState<WizardV4SubmissionResult | null>(null);
-  const [isMobileInputFocused, setIsMobileInputFocused] = useState(false);
+  // Errors are shown only for fields the customer has left (blur) or after a Continue/Send attempt.
+  const [revealedErrorKeys, setRevealedErrorKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [liveErrorMessage, setLiveErrorMessage] = useState("");
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
 
   const isSubmittingRef = useRef(false);
-  const mobileBlurTimeoutRef = useRef<number | null>(null);
+  const actionBarRef = useRef<HTMLDivElement | null>(null);
+  const actionBarFrozenRef = useRef(false);
+  const actionBarUnfreezeTimeoutRef = useRef<number | null>(null);
+  const restoredStepIdRef = useRef<InquiryWizardV4StepId | null>(null);
+  const startOverModalRef = useRef<HTMLDivElement | null>(null);
   const analyticsSessionRef = useRef(createInquiryAnalyticsSession());
   const attemptedStepsRef = useRef<Set<InquiryWizardV4StepId>>(new Set());
   const manuallyEditedCountsRef = useRef<Set<ProductType>>(new Set());
@@ -180,8 +225,9 @@ export function StartOrderWizardV4({
   const currentStepIndex = getStepIndexByIdV4(currentStepId);
   const currentStepTitle = inquiryStepTitlesV4[currentStepIndex];
   const currentStepDescription = inquiryStepDescriptionsV4[currentStepIndex];
+  // Progress reflects the step on screen (recomputed after Back), so Review reads 100%.
   const progressPercentage = Math.round(
-    (completedStepIds.size / INQUIRY_STEP_ORDER_V4.length) * 100,
+    ((currentStepIndex + 1) / INQUIRY_STEP_ORDER_V4.length) * 100,
   );
   const isDirty = hasMeaningfulWizardV4State(values, logistics, freeTextNote);
 
@@ -269,6 +315,29 @@ export function StartOrderWizardV4({
       }
       setCompletedStepIds(nextCompleted);
 
+      // Re-check saved answers and flag the ones that are filled in but no longer valid
+      // (for example a phone saved as "555"). Empty fields stay quiet until Continue or blur.
+      const restoredErrors = validateWizardV4Step(
+        "review_submit",
+        draft.values,
+        draft.logistics,
+        {
+          linkFallbackEnabled: featureFlags.linkFallbackEnabled,
+          freeTextNote: restoredFreeText,
+        },
+      );
+      const invalidSavedKeys = Object.keys(restoredErrors).filter(
+        (key) => key !== "orderItems" && hasV4ErrorFieldValue(draft.values, key),
+      );
+      if (invalidSavedKeys.length > 0) {
+        setErrors(
+          Object.fromEntries(
+            invalidSavedKeys.map((key) => [key, restoredErrors[key]]),
+          ),
+        );
+        setRevealedErrorKeys(new Set(invalidSavedKeys));
+      }
+
       if (
         hasMeaningfulWizardV4State(
           draft.values,
@@ -276,6 +345,7 @@ export function StartOrderWizardV4({
           restoredFreeText,
         )
       ) {
+        restoredStepIdRef.current = draft.currentStepId;
         setShowRestoredBanner(true);
       }
     }
@@ -432,53 +502,61 @@ export function StartOrderWizardV4({
     });
   }, [currentStepId, values.orderItems]);
 
-  // Scroll & focus heading on step changes
+  // Hide the "welcome back" banner once the customer moves past the step they returned to
+  useEffect(() => {
+    if (
+      restoredStepIdRef.current !== null &&
+      currentStepId !== restoredStepIdRef.current
+    ) {
+      restoredStepIdRef.current = null;
+      setShowRestoredBanner(false);
+    }
+  }, [currentStepId]);
+
+  // Scroll & focus heading on step changes. The wizard top lands just below the sticky site
+  // header, so the step tracker is always fully visible.
   useEffect(() => {
     if (!hasMountedStepRef.current) {
       hasMountedStepRef.current = true;
       return;
     }
 
+    // A failed Continue/Send that jumped here scrolls to the first invalid field instead.
+    if (shouldFocusErrorRef.current) {
+      return;
+    }
+
     const timeoutId = window.setTimeout(() => {
       const target = wizardTopRef.current;
-      const shouldFocusHeading = !shouldFocusErrorRef.current;
-
       if (target) {
-        const offset = window.matchMedia("(min-width: 1024px)").matches
-          ? 24
-          : 8;
-        const top = target.getBoundingClientRect().top + window.scrollY - offset;
-        window.scrollTo({ top: Math.max(top, 0), behavior: "smooth" });
+        scrollBelowStickyHeader(target, 8);
       }
-
-      if (shouldFocusHeading) {
-        window.setTimeout(() => {
-          focusActiveStepHeading();
-        }, 140);
-      }
-    }, 80);
+      focusActiveStepHeading();
+    }, 60);
 
     return () => window.clearTimeout(timeoutId);
   }, [currentStepId]);
 
-  // Focus first error field after failed advance/submit
+  // Focus the first invalid field (top of the page first) after a failed Continue/Send
   useEffect(() => {
     if (!shouldFocusErrorRef.current || Object.keys(errors).length === 0) {
       return;
     }
 
     shouldFocusErrorRef.current = false;
-    const firstKey = Object.keys(errors).find((key) =>
-      isErrorForStepIdV4(key, currentStepId),
-    );
-    const targetKey = firstKey ?? Object.keys(errors)[0];
-    const target = fieldRefs.current[targetKey];
+    const candidates = Object.keys(errors)
+      .filter((key) => isErrorForStepIdV4(key, currentStepId))
+      .map((key) => fieldRefs.current[key])
+      .filter((element): element is HTMLElement => Boolean(element?.isConnected));
+    const target = candidates.sort(
+      (left, right) =>
+        left.getBoundingClientRect().top - right.getBoundingClientRect().top,
+    )[0];
 
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      window.setTimeout(() => {
-        target.focus();
-      }, 140);
+      // Leave room for the field's label above it.
+      scrollBelowStickyHeader(target, 72);
+      target.focus({ preventScroll: true });
     }
   }, [currentStepId, errors]);
 
@@ -488,15 +566,10 @@ export function StartOrderWizardV4({
       return;
     }
 
-    const offset = window.matchMedia("(min-width: 1024px)").matches ? 24 : 12;
-    const top =
-      successTopRef.current.getBoundingClientRect().top +
-      window.scrollY -
-      offset;
-    window.scrollTo({ top: Math.max(top, 0), behavior: "auto" });
+    scrollBelowStickyHeader(successTopRef.current, 12, "auto");
   }, [submissionResult]);
 
-  // Manage Start over modal Escape & focus
+  // Manage Start over modal Escape, focus, and focus trap
   useEffect(() => {
     if (!showStartOverModal) {
       return;
@@ -508,12 +581,160 @@ export function StartOrderWizardV4({
       if (event.key === "Escape") {
         setShowStartOverModal(false);
         startOverTriggerRef.current?.focus();
+        return;
+      }
+
+      if (event.key !== "Tab" || !startOverModalRef.current) {
+        return;
+      }
+
+      const focusable = Array.from(
+        startOverModalRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) {
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (event.shiftKey && (active === first || !startOverModalRef.current.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !startOverModalRef.current.contains(active))) {
+        event.preventDefault();
+        first.focus();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showStartOverModal]);
+
+  // The mobile action bar is position:fixed; publish its height so the page (and the slim
+  // /start-order footer) can reserve room for it. Desktop uses an in-flow sticky bar.
+  useEffect(() => {
+    const root = document.documentElement;
+
+    if (submissionResult) {
+      root.style.setProperty("--v4-action-bar-height", "0px");
+      return () => {
+        root.style.removeProperty("--v4-action-bar-height");
+      };
+    }
+
+    const bar = actionBarRef.current;
+    if (!bar) {
+      return;
+    }
+
+    const publish = () => {
+      root.style.setProperty(
+        "--v4-action-bar-height",
+        isDesktopViewport() ? "0px" : `${Math.ceil(bar.getBoundingClientRect().height)}px`,
+      );
+    };
+
+    publish();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(publish) : null;
+    observer?.observe(bar);
+    window.addEventListener("resize", publish);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", publish);
+      root.style.removeProperty("--v4-action-bar-height");
+    };
+  }, [submissionResult]);
+
+  // Keep the fixed mobile bar above the on-screen keyboard (visualViewport), and keep the
+  // focused field visible above the bar. The bar never switches to static/inline.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) {
+      return;
+    }
+
+    let frame = 0;
+    const update = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        // Never move the bar while a tap on it is in progress.
+        if (actionBarFrozenRef.current) {
+          return;
+        }
+
+        if (isDesktopViewport()) {
+          setKeyboardOffset(0);
+          return;
+        }
+
+        const rawOffset = Math.round(
+          window.innerHeight - viewport.height - viewport.offsetTop,
+        );
+        const offset = rawOffset > MIN_KEYBOARD_OFFSET ? rawOffset : 0;
+        setKeyboardOffset(offset);
+
+        if (offset === 0) {
+          return;
+        }
+
+        const active = document.activeElement as HTMLElement | null;
+        const bar = actionBarRef.current;
+        if (!active || !bar || !isEditableFormTarget(active)) {
+          return;
+        }
+
+        const visibleBottom =
+          viewport.offsetTop + viewport.height - bar.getBoundingClientRect().height - 12;
+        const activeBottom = active.getBoundingClientRect().bottom;
+        if (activeBottom > visibleBottom) {
+          window.scrollBy({ top: activeBottom - visibleBottom });
+        }
+      });
+    };
+
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    update();
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (actionBarUnfreezeTimeoutRef.current !== null) {
+        window.clearTimeout(actionBarUnfreezeTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const freezeActionBar = () => {
+    actionBarFrozenRef.current = true;
+    if (actionBarUnfreezeTimeoutRef.current !== null) {
+      window.clearTimeout(actionBarUnfreezeTimeoutRef.current);
+    }
+  };
+
+  const releaseActionBar = () => {
+    if (actionBarUnfreezeTimeoutRef.current !== null) {
+      window.clearTimeout(actionBarUnfreezeTimeoutRef.current);
+    }
+    // Hold the position until the click that follows this pointer has been delivered.
+    actionBarUnfreezeTimeoutRef.current = window.setTimeout(() => {
+      actionBarFrozenRef.current = false;
+      actionBarUnfreezeTimeoutRef.current = null;
+      window.visualViewport?.dispatchEvent(new Event("resize"));
+    }, 450);
+  };
 
   const registerFieldRef =
     (key: string) => (element: HTMLElement | null) => {
@@ -770,6 +991,7 @@ export function StartOrderWizardV4({
       }
 
       if (focusOnError) {
+        revealErrorKeys(Object.keys(nextErrors));
         shouldFocusErrorRef.current = true;
       }
 
@@ -779,19 +1001,62 @@ export function StartOrderWizardV4({
     return true;
   };
 
-  const validateStepOnBlur = (stepId: InquiryWizardV4StepId) => {
-    if (
-      stepId !== currentStepId ||
-      !attemptedStepsRef.current.has(stepId)
-    ) {
+  const revealErrorKeys = (keys: string[]) => {
+    if (keys.length === 0) {
       return;
     }
 
+    setRevealedErrorKeys((current) => {
+      if (keys.every((key) => current.has(key))) {
+        return current;
+      }
+      const next = new Set(current);
+      keys.forEach((key) => next.add(key));
+      return next;
+    });
+  };
+
+  // Validate the step quietly when a field loses focus, and reveal only that field's error.
+  const validateStepOnBlur = (
+    stepId: InquiryWizardV4StepId,
+    event?: { currentTarget?: EventTarget | null; target?: EventTarget | null },
+  ) => {
+    if (stepId !== currentStepId) {
+      return;
+    }
+
+    const blurred = (event?.currentTarget ?? event?.target ?? null) as HTMLElement | null;
+    const fieldKey = blurred
+      ? Object.keys(fieldRefs.current).find((key) => {
+          const element = fieldRefs.current[key];
+          return element !== null && (element === blurred || element.contains(blurred));
+        })
+      : undefined;
+
     window.setTimeout(() => {
-      validateStepById(stepId, latestStateRef.current, {
-        focusOnError: false,
-        trackErrors: false,
+      const snapshot = latestStateRef.current;
+      const nextErrors = validateWizardV4Step(stepId, snapshot.values, snapshot.logistics, {
+        linkFallbackEnabled: featureFlags.linkFallbackEnabled,
+        freeTextNote: snapshot.freeTextNote,
       });
+
+      setErrors((current) => {
+        const filtered = Object.fromEntries(
+          Object.entries(current).filter(([key]) => !isErrorForStepIdV4(key, stepId)),
+        );
+        return { ...filtered, ...nextErrors };
+      });
+
+      if (fieldKey) {
+        // A field the customer has not filled yet stays quiet until Continue/Send.
+        const fieldMessage = nextErrors[fieldKey];
+        if (fieldMessage && hasV4ErrorFieldValue(snapshot.values, fieldKey)) {
+          revealErrorKeys([fieldKey]);
+          setLiveErrorMessage(
+            getV4ErrorDisplayMessage(fieldKey, fieldMessage, snapshot.values),
+          );
+        }
+      }
     }, 0);
   };
 
@@ -881,6 +1146,9 @@ export function StartOrderWizardV4({
     setLogistics(createEmptyWizardV4Logistics());
     setFreeTextNote("");
     setErrors({});
+    setRevealedErrorKeys(new Set());
+    setLiveErrorMessage("");
+    restoredStepIdRef.current = null;
     setSubmitError(null);
     setCompletedStepIds(new Set());
     setSmartDefaultedItems(new Set());
@@ -993,6 +1261,7 @@ export function StartOrderWizardV4({
   const validateFullInquiryForSubmit = () => {
     setSubmitError(null);
     setErrors({});
+    setLiveErrorMessage("");
 
     for (const stepId of INQUIRY_STEP_ORDER_V4) {
       attemptedStepsRef.current.add(stepId);
@@ -1015,6 +1284,7 @@ export function StartOrderWizardV4({
         expandFailingItems(fullErrors, values.orderItems);
       }
       shouldFocusErrorRef.current = true;
+      revealErrorKeys(Object.keys(fullErrors));
       setErrors(fullErrors);
       setCurrentStepId(targetStepId);
       return false;
@@ -1036,11 +1306,20 @@ export function StartOrderWizardV4({
       return;
     }
 
+    // Lock synchronously on the first tap so a second tap (or a re-render mid-tap) can never
+    // start another request.
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
     if (!validateFullInquiryForSubmit()) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
       return;
     }
 
     if (!submissionAvailable) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
       trackAnalyticsEvent("inquiry_submission_error", {
         error_category: "submission_paused",
         form_version: INQUIRY_FORM_VERSION,
@@ -1056,9 +1335,6 @@ export function StartOrderWizardV4({
       linkFallbackEnabled: featureFlags.linkFallbackEnabled,
       freeTextNote,
     });
-
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
 
     try {
       const payload = await submitWizardV4InquiryRequest({
@@ -1100,53 +1376,19 @@ export function StartOrderWizardV4({
     }
   };
 
-  useEffect(() => {
-    return () => {
-      if (mobileBlurTimeoutRef.current !== null) {
-        window.clearTimeout(mobileBlurTimeoutRef.current);
-        mobileBlurTimeoutRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCardFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
-    if (mobileBlurTimeoutRef.current !== null) {
-      window.clearTimeout(mobileBlurTimeoutRef.current);
-      mobileBlurTimeoutRef.current = null;
-    }
-
-    if (
-      typeof window !== "undefined" &&
-      !window.matchMedia("(min-width: 1024px)").matches &&
-      isEditableFormTarget(event.target as HTMLElement)
-    ) {
-      setIsMobileInputFocused(true);
-    }
-  };
-
-  const handleCardBlurCapture = (event: FocusEvent<HTMLDivElement>) => {
-    const nextTarget = event.relatedTarget as HTMLElement | null;
-    if (!nextTarget || !isEditableFormTarget(nextTarget)) {
-      if (mobileBlurTimeoutRef.current !== null) {
-        window.clearTimeout(mobileBlurTimeoutRef.current);
-      }
-      // Delay re-attaching the fixed mobile action bar so any in-progress tap
-      // (pointerdown -> blur -> mouseup/click) lands cleanly on chips below.
-      mobileBlurTimeoutRef.current = window.setTimeout(() => {
-        setIsMobileInputFocused(false);
-        mobileBlurTimeoutRef.current = null;
-      }, 220);
-    }
-  };
-
-  const stepHasError = Object.keys(errors).some((key) =>
-    isErrorForStepIdV4(key, currentStepId),
+  // Only errors the customer has "earned" (blur, a Continue/Send attempt, or a restored draft)
+  // are shown, using friendly v4 copy. Raw validator messages stay in `errors` for analytics.
+  const visibleErrors: ErrorMap = Object.fromEntries(
+    Object.entries(errors)
+      .filter(([key]) => revealedErrorKeys.has(key))
+      .map(([key, message]) => [key, getV4ErrorDisplayMessage(key, message, values)]),
   );
 
   // Confirmation Screen
   if (submissionResult) {
     const confirmedValues = builtPreview.values;
     const isPreviewDryRun = isPreviewDryRunSubmissionResponse(submissionResult);
+    const confirmedSelectionCount = confirmedValues.orderItems.length;
     return (
       <section ref={successTopRef} className="section-shell pb-2 pt-4 sm:pt-6 lg:pb-12">
         <div className="grain-surface overflow-hidden rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft sm:rounded-[2.4rem] sm:p-10 lg:p-12">
@@ -1154,7 +1396,7 @@ export function StartOrderWizardV4({
             <div className="flex flex-wrap items-center gap-2.5">
               <Badge>Inquiry received</Badge>
               {isPreviewDryRun ? (
-                <span className="inline-flex items-center rounded-full border border-amber-300/80 bg-amber-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">
+                <span className="inline-flex items-center rounded-full border border-amber-300/80 bg-amber-50 px-3 py-1 text-[13px] font-semibold uppercase tracking-[0.12em] text-amber-900">
                   Preview mode
                 </span>
               ) : null}
@@ -1176,8 +1418,11 @@ export function StartOrderWizardV4({
                 <span className="font-semibold text-charcoal">
                   {submissionResult.referenceCode}
                 </span>
-                . I&apos;ll review your desserts, event timing, and style
-                details and reply within 24 to 48 hours with a tailored quote.
+                . I&apos;ll review your {confirmedSelectionCount}{" "}
+                dessert {confirmedSelectionCount === 1 ? "selection" : "selections"}{" "}
+                for {confirmedValues.fulfillmentMethod === "delivery" ? "delivery" : "pickup"},
+                along with your event timing and style details, and reply within
+                24 to 48 hours with a tailored quote.
               </p>
               <p className="rounded-[1.25rem] border border-charcoal/10 bg-cream/60 px-4 py-3 text-sm leading-6 text-charcoal/80">
                 Inspiration photos? Hold onto them. You can send them after I reply.
@@ -1186,7 +1431,7 @@ export function StartOrderWizardV4({
 
             <div className="grid gap-3.5 md:grid-cols-3">
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
                   Event date
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
@@ -1196,7 +1441,7 @@ export function StartOrderWizardV4({
                 </p>
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
                   Desserts
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
@@ -1213,7 +1458,7 @@ export function StartOrderWizardV4({
                 </p>
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+                <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
                   Fulfillment
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
@@ -1225,7 +1470,7 @@ export function StartOrderWizardV4({
             </div>
 
             <div className="rounded-[1.75rem] border border-charcoal/8 bg-charcoal px-5 py-5 text-ivory sm:px-6 sm:py-6">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold/80">
+              <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-gold/85">
                 What happens next
               </p>
               <div className="mt-4 grid gap-3 md:grid-cols-3">
@@ -1258,119 +1503,75 @@ export function StartOrderWizardV4({
     );
   }
 
+  const isReviewStep = currentStepId === "review_submit";
+  const headingFocusClass =
+    "rounded-md focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/70";
+
   return (
     <section
       ref={wizardTopRef}
       className="mx-auto max-w-7xl px-3 pb-4 sm:px-8 lg:pb-12"
     >
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,760px)_minmax(0,1fr)] lg:items-start">
-        <div
-          onFocusCapture={handleCardFocusCapture}
-          onBlurCapture={handleCardBlurCapture}
-          className="grain-surface overflow-hidden rounded-b-[1.5rem] border-x border-b border-charcoal/10 bg-white shadow-soft sm:rounded-[2.4rem] sm:border"
-        >
-          {/* Compact Wizard Header */}
-          <div className="border-b border-charcoal/8 bg-cream/65 px-3.5 pb-1 pt-1.5 sm:px-8 sm:py-6">
-            <p className="sr-only" aria-live="polite">
-              Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
-              {currentStepTitle}. {currentStepDescription}
-            </p>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveErrorMessage}
+      </p>
 
-            {/* Title row + optional Start over */}
-            <div className="flex items-center justify-between gap-2">
-              <h1 className="font-serif text-[1.25rem] leading-[1.12] tracking-[-0.025em] text-charcoal sm:text-[2.2rem] sm:leading-tight">
-                Request a custom quote
-              </h1>
-              {isDirty ? (
-                <button
-                  ref={startOverTriggerRef}
-                  type="button"
-                  onClick={() => setShowStartOverModal(true)}
-                  className="-my-2.5 inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-xs font-medium text-charcoal/70 underline underline-offset-4 transition hover:text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60 sm:my-0 sm:text-sm"
-                >
-                  Start over
-                </button>
-              ) : null}
-            </div>
-
-            <p className="mt-0.5 text-[11px] leading-[1.25] text-charcoal/68 sm:mt-1.5 sm:text-sm sm:leading-6">
-              About 3 minutes. I reply within 24 to 48 hours with a tailored
-              quote.
-            </p>
-
-            {/* Mobile 5-segment labeled tracker */}
-            <div className="mt-1 lg:hidden">
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  ref={mobileStepHeadingRef}
-                  tabIndex={-1}
-                  className="text-xs font-semibold leading-4 text-charcoal focus:outline-none"
-                >
-                  Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}{" "}
-                  · {currentStepTitle}
-                </h2>
-                <span className="text-[11px] font-medium leading-4 text-charcoal/60">
-                  {progressPercentage}%
-                </span>
-              </div>
-              <div
-                role="list"
-                aria-label="Inquiry steps"
-                className="-my-3 grid grid-cols-5 gap-2"
-              >
-                {INQUIRY_STEP_ORDER_V4.map((stepId, index) => {
-                  const isCurrent = stepId === currentStepId;
-                  const isCompleted = completedStepIds.has(stepId);
-                  const canJump = isCompleted && !isCurrent;
-                  const title = inquiryStepTitlesV4[index];
-
-                  return (
-                    <div key={stepId} role="listitem" className="min-w-0">
-                      <button
-                        type="button"
-                        disabled={!canJump}
-                        aria-current={isCurrent ? "step" : undefined}
-                        aria-label={`Step ${index + 1}: ${title}${isCompleted ? " (Completed)" : isCurrent ? " (Current step)" : ""}`}
-                        onClick={() => {
-                          if (canJump) {
-                            goToStepById(stepId);
-                          }
-                        }}
-                        className="flex min-h-[44px] w-full min-w-[44px] items-center justify-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60 disabled:cursor-default"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "block h-1.5 w-full rounded-full transition",
-                            isCompleted
-                              ? "bg-charcoal"
-                              : isCurrent
-                                ? "border-2 border-charcoal bg-white"
-                                : "bg-charcoal/14",
-                          )}
-                        />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] leading-[1.2] text-charcoal/62">
-                Fields marked{" "}
-                <span className="font-medium text-rose-700" aria-label="required">
-                  *
-                </span>{" "}
-                are required. Everything else is optional.
+      <div
+        className={cn(
+          "grid gap-8 lg:items-start",
+          isReviewStep
+            ? "lg:grid-cols-[minmax(0,760px)]"
+            : "lg:grid-cols-[minmax(0,760px)_minmax(0,1fr)]",
+        )}
+      >
+        <div className="min-w-0">
+          <div className="grain-surface overflow-hidden rounded-b-[1.5rem] border-x border-b border-charcoal/10 bg-white shadow-soft sm:rounded-[2.4rem] sm:border">
+            {/* Compact Wizard Header */}
+            <div className="border-b border-charcoal/8 bg-cream/65 px-3.5 pb-2 pt-1.5 sm:px-8 sm:py-6">
+              <p className="sr-only" aria-live="polite">
+                Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
+                {currentStepTitle}. {currentStepDescription}
               </p>
-            </div>
 
-            {/* Desktop horizontal stepper */}
-            <div className="mt-5 hidden space-y-4 lg:block">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs uppercase tracking-[0.16em] text-charcoal/52">
-                  <span>
-                    Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}
+              {/* Title row + Start over (the restore banner carries its own Start over) */}
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="font-serif text-[1.25rem] leading-[1.12] tracking-[-0.025em] text-charcoal sm:text-[2.2rem] sm:leading-tight">
+                  Request a custom quote
+                </h1>
+                {isDirty && !showRestoredBanner ? (
+                  <button
+                    ref={startOverTriggerRef}
+                    type="button"
+                    onClick={() => setShowStartOverModal(true)}
+                    className="-my-2.5 inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-[13px] font-medium text-charcoal/72 underline underline-offset-4 transition hover:text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60 sm:my-0 sm:text-sm"
+                  >
+                    Start over
+                  </button>
+                ) : null}
+              </div>
+
+              <p className="mt-0.5 text-[13px] leading-[1.3] text-charcoal/70 sm:mt-1.5 sm:text-sm sm:leading-6">
+                About 3 minutes. I reply within 24 to 48 hours with a tailored
+                quote.
+              </p>
+
+              {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step) */}
+              <div className="mt-2 lg:hidden">
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    ref={mobileStepHeadingRef}
+                    tabIndex={-1}
+                    className={cn(
+                      "text-[13px] font-semibold leading-5 text-charcoal",
+                      headingFocusClass,
+                    )}
+                  >
+                    Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}{" "}
+                    · {currentStepTitle}
+                  </h2>
+                  <span className="text-[13px] font-medium leading-5 text-charcoal/65">
+                    {progressPercentage}%
                   </span>
-                  <span>{progressPercentage}% complete</span>
                 </div>
                 <div
                   role="progressbar"
@@ -1378,290 +1579,353 @@ export function StartOrderWizardV4({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={progressPercentage}
-                  className="h-1.5 overflow-hidden rounded-full bg-charcoal/10"
+                  aria-valuetext={`Step ${currentStepIndex + 1} of ${INQUIRY_STEP_ORDER_V4.length}: ${currentStepTitle}`}
+                  className="mt-1.5 grid grid-cols-5 gap-1.5"
                 >
-                  <div
-                    className="h-full rounded-full bg-charcoal transition-[width] duration-300"
-                    style={{ width: `${progressPercentage}%` }}
-                  />
-                </div>
-              </div>
+                  {INQUIRY_STEP_ORDER_V4.map((stepId, index) => {
+                    const isCurrent = stepId === currentStepId;
+                    const isReached = index <= currentStepIndex;
 
-              <div
-                role="list"
-                aria-label="Inquiry steps"
-                className="grid grid-cols-5 gap-2"
-              >
-                {INQUIRY_STEP_ORDER_V4.map((stepId, index) => {
-                  const isCurrent = stepId === currentStepId;
-                  const isCompleted = completedStepIds.has(stepId);
-                  const canJump = isCompleted && !isCurrent;
-                  const title = inquiryStepTitlesV4[index];
-
-                  return (
-                    <div key={stepId} role="listitem" className="min-w-0">
-                      <button
-                        type="button"
-                        disabled={!canJump}
-                        aria-current={isCurrent ? "step" : undefined}
-                        onClick={() => {
-                          if (canJump) {
-                            goToStepById(stepId);
-                          }
-                        }}
+                    return (
+                      <span
+                        key={stepId}
+                        aria-hidden="true"
                         className={cn(
-                          "flex h-full min-h-[48px] w-full items-center gap-2 rounded-[1.15rem] border px-2.5 py-2 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60 disabled:cursor-default",
+                          "block h-1.5 w-full rounded-full transition-colors",
                           isCurrent
-                            ? "border-2 border-charcoal bg-white text-charcoal shadow-soft"
-                            : isCompleted
-                              ? "border-charcoal bg-charcoal text-ivory hover:bg-charcoal/90"
-                              : "border-charcoal/10 bg-white/60 text-charcoal/52",
+                            ? "bg-charcoal"
+                            : isReached
+                              ? "bg-charcoal/75"
+                              : "bg-charcoal/22",
                         )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                            isCompleted
-                              ? "bg-gold text-charcoal"
-                              : isCurrent
-                                ? "bg-charcoal text-ivory"
-                                : "bg-charcoal/10 text-charcoal/55",
-                          )}
-                        >
-                          {isCompleted ? (
-                            <Check className="h-3.5 w-3.5" />
-                          ) : (
-                            index + 1
-                          )}
-                        </span>
-                        <span className="whitespace-normal text-xs font-medium leading-[1.25]">
-                          {title}
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-baseline justify-between gap-4 pt-1">
-                <h2
-                  ref={desktopStepHeadingRef}
-                  tabIndex={-1}
-                  className="font-serif text-[1.75rem] leading-tight tracking-[-0.03em] text-charcoal focus:outline-none"
-                >
-                  {currentStepTitle}
-                </h2>
-                <p className="text-xs text-charcoal/60">
+                      />
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[13px] leading-[1.3] text-charcoal/65">
                   Fields marked{" "}
-                  <span
-                    className="font-medium text-rose-700"
-                    aria-label="required"
-                  >
+                  <span className="font-medium text-rose-700" aria-label="required">
                     *
                   </span>{" "}
                   are required. Everything else is optional.
                 </p>
               </div>
-            </div>
-          </div>
 
-          {/* Step Body */}
-          <div className="px-3.5 pb-4 pt-1.5 sm:px-8 sm:py-7">
-            {/* Restored-draft banner */}
-            {showRestoredBanner ? (
-              <div
-                role="status"
-                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[1.25rem] border border-gold/30 bg-cream/70 px-3.5 py-2 text-xs text-charcoal sm:mb-5 sm:px-4 sm:py-2.5 sm:text-sm"
-              >
-                <span>Welcome back. Your progress was saved.</span>
-                <button
-                  type="button"
-                  onClick={() => setShowStartOverModal(true)}
-                  className="inline-flex min-h-[44px] items-center rounded-full px-2.5 font-medium text-charcoal underline underline-offset-4 hover:text-charcoal/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-                >
-                  Start over
-                </button>
-              </div>
-            ) : null}
-
-            {/* Gallery context banner (preserved from v3) */}
-            {galleryContext ? (
-              <div className="mb-4 rounded-[1.35rem] border border-gold/25 bg-cream/60 px-4 py-3.5 sm:mb-5 sm:px-5">
-                <p className="eyebrow-label">
-                  Your gallery inspiration · {galleryContext.productLabel}
-                </p>
-                <p className="mt-1.5 font-serif text-xl leading-tight text-charcoal sm:text-2xl">
-                  {galleryContext.title}
-                </p>
-                <p className="mt-1.5 text-xs leading-5 text-charcoal/70 sm:text-sm sm:leading-6">
-                  Add this reference to your inquiry, then tell me what
-                  you&apos;d like to make your own.
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={addGalleryInspiration}
-                    disabled={galleryContextAdded}
-                    className="min-h-[44px]"
+              {/* Desktop horizontal stepper */}
+              <div className="mt-5 hidden space-y-4 lg:block">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[13px] font-medium text-charcoal/65">
+                    <span>
+                      Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}
+                    </span>
+                    <span>{progressPercentage}% complete</span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Inquiry progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progressPercentage}
+                    className="h-1.5 overflow-hidden rounded-full bg-charcoal/15"
                   >
-                    {galleryContextAdded
-                      ? "Added to your inquiry"
-                      : "Add this inspiration"}
-                  </Button>
+                    <div
+                      className="h-full rounded-full bg-charcoal transition-[width] duration-300"
+                      style={{ width: `${progressPercentage}%` }}
+                    />
+                  </div>
+                </div>
+
+                <ol aria-label="Inquiry steps" className="grid grid-cols-5 gap-2">
+                  {INQUIRY_STEP_ORDER_V4.map((stepId, index) => {
+                    const isCurrent = stepId === currentStepId;
+                    const isCompleted = completedStepIds.has(stepId);
+                    const canJump = isCompleted && !isCurrent;
+                    const title = inquiryStepTitlesV4[index];
+                    const content = (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold",
+                            isCurrent
+                              ? "bg-charcoal text-ivory"
+                              : isCompleted
+                                ? "bg-gold text-charcoal"
+                                : "border border-charcoal/30 bg-white text-charcoal/70",
+                          )}
+                        >
+                          {isCompleted && !isCurrent ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            index + 1
+                          )}
+                        </span>
+                        <span className="whitespace-normal text-[13px] font-medium leading-[1.25]">
+                          {title}
+                        </span>
+                      </>
+                    );
+
+                    return (
+                      <li key={stepId} className="min-w-0">
+                        {canJump ? (
+                          <button
+                            type="button"
+                            aria-label={`Edit step ${index + 1}: ${title}`}
+                            onClick={() => goToStepById(stepId)}
+                            className="flex h-full min-h-[48px] w-full cursor-pointer items-center gap-2 rounded-[1.15rem] border border-charcoal bg-charcoal px-2.5 py-2 text-left text-ivory transition hover:bg-charcoal/88 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <div
+                            aria-current={isCurrent ? "step" : undefined}
+                            className={cn(
+                              "flex h-full min-h-[48px] w-full items-center gap-2 rounded-[1.15rem] border px-2.5 py-2",
+                              isCurrent
+                                ? "border-2 border-charcoal bg-white text-charcoal shadow-soft"
+                                : "border-dashed border-charcoal/25 bg-white/70 text-charcoal/70",
+                            )}
+                          >
+                            {content}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                <div className="flex items-baseline justify-between gap-4 pt-1">
+                  <h2
+                    ref={desktopStepHeadingRef}
+                    tabIndex={-1}
+                    className={cn(
+                      "font-serif text-[1.75rem] leading-tight tracking-[-0.03em] text-charcoal",
+                      headingFocusClass,
+                    )}
+                  >
+                    {currentStepTitle}
+                  </h2>
+                  <p className="text-[13px] text-charcoal/65">
+                    Fields marked{" "}
+                    <span
+                      className="font-medium text-rose-700"
+                      aria-label="required"
+                    >
+                      *
+                    </span>{" "}
+                    are required. Everything else is optional.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Step Body */}
+            <div className="px-3.5 pb-5 pt-2 sm:px-8 sm:py-7">
+              {/* Restored-draft banner: shown once, on the step the customer returned to */}
+              {showRestoredBanner ? (
+                <div
+                  role="status"
+                  className="mb-3 flex items-center gap-1 rounded-[1.1rem] border border-gold/30 bg-cream/70 py-0.5 pl-3.5 pr-1 text-[13px] leading-5 text-charcoal sm:mb-5 sm:pl-4 sm:text-sm"
+                >
+                  <span className="min-w-0 flex-1">
+                    Welcome back. Your progress was saved.
+                  </span>
+                  <button
+                    ref={startOverTriggerRef}
+                    type="button"
+                    onClick={() => setShowStartOverModal(true)}
+                    className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 font-medium text-charcoal underline underline-offset-4 hover:text-charcoal/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                  >
+                    Start over
+                  </button>
                   <button
                     type="button"
-                    className="min-h-[44px] rounded-full px-3 text-sm text-charcoal/70 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                    aria-label="Dismiss. Your details stay saved."
                     onClick={() => {
-                      clearGalleryInquirySelection();
-                      setGalleryContext(null);
-                      setGalleryContextMessage("");
+                      restoredStepIdRef.current = null;
+                      setShowRestoredBanner(false);
                     }}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-charcoal/70 transition hover:bg-charcoal/5 hover:text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
                   >
-                    Dismiss
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-                {galleryContextMessage ? (
-                  <p
-                    role="status"
-                    className="mt-2 text-xs leading-5 text-charcoal/75 sm:text-sm"
-                  >
-                    {galleryContextMessage}
+              ) : null}
+
+              {/* Gallery context banner (preserved from v3) */}
+              {galleryContext ? (
+                <div className="mb-4 rounded-[1.35rem] border border-gold/25 bg-cream/60 px-4 py-3.5 sm:mb-5 sm:px-5">
+                  <p className="eyebrow-label">
+                    Your gallery inspiration · {galleryContext.productLabel}
                   </p>
-                ) : null}
-              </div>
-            ) : null}
+                  <p className="mt-1.5 font-serif text-xl leading-tight text-charcoal sm:text-2xl">
+                    {galleryContext.title}
+                  </p>
+                  <p className="mt-1.5 text-[13px] leading-5 text-charcoal/70 sm:text-sm sm:leading-6">
+                    Add this reference to your inquiry, then tell me what
+                    you&apos;d like to make your own.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={addGalleryInspiration}
+                      disabled={galleryContextAdded}
+                      className="min-h-[44px]"
+                    >
+                      {galleryContextAdded
+                        ? "Added to your inquiry"
+                        : "Add this inspiration"}
+                    </Button>
+                    <button
+                      type="button"
+                      className="min-h-[44px] rounded-full px-3 text-sm text-charcoal/70 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                      onClick={() => {
+                        clearGalleryInquirySelection();
+                        setGalleryContext(null);
+                        setGalleryContextMessage("");
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  {galleryContextMessage ? (
+                    <p
+                      role="status"
+                      className="mt-2 text-[13px] leading-5 text-charcoal/75 sm:text-sm"
+                    >
+                      {galleryContextMessage}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
-            {/* Paused submission or fallback catalog notices */}
-            {!submissionAvailable ? (
-              <div className="mb-4 rounded-[1.35rem] border border-gold/30 bg-gold/10 px-4 py-3 text-sm leading-6 text-charcoal/76 sm:mb-5">
-                <p className="font-medium text-charcoal">
-                  Online submission is paused.
-                </p>
-                <p className="mt-1">
-                  {submissionUnavailableMessage ??
-                    "You can still prepare your inquiry details here, then email me directly from the review step."}
-                </p>
-              </div>
-            ) : catalogSource === "fallback" ? (
-              <div className="mb-4 rounded-[1.35rem] border border-charcoal/10 bg-cream/70 px-4 py-2.5 text-xs leading-5 text-charcoal/68 sm:mb-5 sm:text-sm">
-                I&apos;m refreshing a few menu details. Your quote will confirm
-                current pricing.
-              </div>
-            ) : null}
+              {/* Paused submission or fallback catalog notices */}
+              {!submissionAvailable ? (
+                <div className="mb-4 rounded-[1.35rem] border border-gold/30 bg-gold/10 px-4 py-3 text-sm leading-6 text-charcoal/76 sm:mb-5">
+                  <p className="font-medium text-charcoal">
+                    Online submission is paused.
+                  </p>
+                  <p className="mt-1">
+                    {submissionUnavailableMessage ??
+                      "You can still prepare your inquiry details here, then email me directly from the review step."}
+                  </p>
+                </div>
+              ) : catalogSource === "fallback" ? (
+                <div className="mb-4 rounded-[1.35rem] border border-charcoal/10 bg-cream/70 px-4 py-2.5 text-[13px] leading-5 text-charcoal/68 sm:mb-5 sm:text-sm">
+                  I&apos;m refreshing a few menu details. Your quote will confirm
+                  current pricing.
+                </div>
+              ) : null}
 
-            <StepAlert
-              message={
-                stepHasError
-                  ? getStepErrorMessageV4(
-                      currentStepId,
-                      errors,
-                      values.orderItems,
-                    )
-                  : undefined
-              }
-            />
+              {/* Honeypot (offscreen, aria-hidden) */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="v4-website">Leave this field empty</label>
+                <input
+                  id="v4-website"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypotValue}
+                  onChange={(event) => setHoneypotValue(event.target.value)}
+                />
+              </div>
 
-            {/* Honeypot (offscreen, aria-hidden) */}
-            <div className="sr-only" aria-hidden="true">
-              <label htmlFor="v4-website">Leave this field empty</label>
-              <input
-                id="v4-website"
-                name="website"
-                tabIndex={-1}
-                autoComplete="off"
-                value={honeypotValue}
-                onChange={(event) => setHoneypotValue(event.target.value)}
-              />
+              {currentStepId === "select_desserts" ? (
+                <SelectDessertsStepV4
+                  catalog={catalog}
+                  selectedProductTypes={selectedProductTypes}
+                  onToggleProduct={toggleProductSelection}
+                  errors={visibleErrors}
+                  registerFieldRef={registerFieldRef}
+                />
+              ) : null}
+
+              {currentStepId === "event_details" ? (
+                <EventDetailsStepV4
+                  values={values}
+                  logistics={logistics}
+                  catalogMap={catalogMap}
+                  minimumEventDate={minimumEventDate}
+                  errors={visibleErrors}
+                  registerFieldRef={registerFieldRef}
+                  onFieldChange={setFieldValue}
+                  onFulfillmentMethodChange={handleFulfillmentMethodChange}
+                  onLogisticsChange={setLogisticsField}
+                  onBlurValidate={(event) => validateStepOnBlur("event_details", event)}
+                />
+              ) : null}
+
+              {currentStepId === "customize_items" ? (
+                <CustomizeItemsStepV4
+                  values={values}
+                  catalogMap={catalogMap}
+                  expandedItems={expandedItems}
+                  smartDefaultedItems={smartDefaultedItems}
+                  errors={visibleErrors}
+                  registerFieldRef={registerFieldRef}
+                  onToggleExpand={(productType) =>
+                    setExpandedItems((current) => ({
+                      ...current,
+                      [productType]: !current[productType],
+                    }))
+                  }
+                  onUpdateItem={updateOrderItem}
+                  onManualCountEdit={handleManualCountEdit}
+                  onBlurValidate={(event) => validateStepOnBlur("customize_items", event)}
+                  resetEpoch={resetEpoch}
+                />
+              ) : null}
+
+              {currentStepId === "style_inspiration" ? (
+                <StyleInspirationStepV4
+                  values={values}
+                  logistics={logistics}
+                  featureFlags={featureFlags}
+                  errors={visibleErrors}
+                  registerFieldRef={registerFieldRef}
+                  onFieldChange={setFieldValue}
+                  onInspirationLinksTextChange={setInspirationLinksText}
+                  onLogisticsChange={setLogisticsField}
+                  onBlurValidate={(event) => validateStepOnBlur("style_inspiration", event)}
+                />
+              ) : null}
+
+              {currentStepId === "review_submit" ? (
+                <ReviewSubmitStepV4
+                  values={values}
+                  logistics={logistics}
+                  freeTextNote={freeTextNote}
+                  catalogMap={catalogMap}
+                  featureFlags={featureFlags}
+                  linksPausedNoteVisible={builtPreview.linksPausedNoteVisible}
+                  errors={visibleErrors}
+                  registerFieldRef={registerFieldRef}
+                  onFieldChange={setFieldValue}
+                  onFreeTextNoteChange={handleFreeTextNoteChange}
+                  onJumpToStep={goToStepById}
+                  onBlurValidate={(event) => validateStepOnBlur("review_submit", event)}
+                />
+              ) : null}
             </div>
-
-            {currentStepId === "select_desserts" ? (
-              <SelectDessertsStepV4
-                catalog={catalog}
-                selectedProductTypes={selectedProductTypes}
-                onToggleProduct={toggleProductSelection}
-                errors={errors}
-                registerFieldRef={registerFieldRef}
-              />
-            ) : null}
-
-            {currentStepId === "event_details" ? (
-              <EventDetailsStepV4
-                values={values}
-                logistics={logistics}
-                catalogMap={catalogMap}
-                minimumEventDate={minimumEventDate}
-                errors={errors}
-                registerFieldRef={registerFieldRef}
-                onFieldChange={setFieldValue}
-                onFulfillmentMethodChange={handleFulfillmentMethodChange}
-                onLogisticsChange={setLogisticsField}
-                onBlurValidate={() => validateStepOnBlur("event_details")}
-              />
-            ) : null}
-
-            {currentStepId === "customize_items" ? (
-              <CustomizeItemsStepV4
-                values={values}
-                catalogMap={catalogMap}
-                expandedItems={expandedItems}
-                smartDefaultedItems={smartDefaultedItems}
-                errors={errors}
-                registerFieldRef={registerFieldRef}
-                onToggleExpand={(productType) =>
-                  setExpandedItems((current) => ({
-                    ...current,
-                    [productType]: !current[productType],
-                  }))
-                }
-                onUpdateItem={updateOrderItem}
-                onManualCountEdit={handleManualCountEdit}
-                onBlurValidate={() => validateStepOnBlur("customize_items")}
-                resetEpoch={resetEpoch}
-              />
-            ) : null}
-
-            {currentStepId === "style_inspiration" ? (
-              <StyleInspirationStepV4
-                values={values}
-                logistics={logistics}
-                featureFlags={featureFlags}
-                errors={errors}
-                registerFieldRef={registerFieldRef}
-                onFieldChange={setFieldValue}
-                onInspirationLinksTextChange={setInspirationLinksText}
-                onLogisticsChange={setLogisticsField}
-                onBlurValidate={() => validateStepOnBlur("style_inspiration")}
-              />
-            ) : null}
-
-            {currentStepId === "review_submit" ? (
-              <ReviewSubmitStepV4
-                values={values}
-                logistics={logistics}
-                freeTextNote={freeTextNote}
-                catalogMap={catalogMap}
-                featureFlags={featureFlags}
-                linksPausedNoteVisible={builtPreview.linksPausedNoteVisible}
-                errors={errors}
-                registerFieldRef={registerFieldRef}
-                onFieldChange={setFieldValue}
-                onFreeTextNoteChange={handleFreeTextNoteChange}
-                onJumpToStep={goToStepById}
-                onBlurValidate={() => validateStepOnBlur("review_submit")}
-              />
-            ) : null}
           </div>
 
-          {/* Action Bar: Sticky bottom on mobile (unsticks gracefully on mobile input focus), static on desktop */}
+          {/* Action bar. Rendered outside the overflow-hidden card so position:fixed always works.
+              Phone: fixed to the bottom at all times, lifted above the keyboard via visualViewport.
+              Desktop: sticky at the bottom of the form column. */}
           <div
-            className={cn(
-              "border-t border-charcoal/12 bg-white/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur lg:static lg:border-t lg:border-charcoal/8 lg:bg-cream/45 lg:px-8 lg:py-5",
-              isMobileInputFocused
-                ? "static"
-                : "fixed inset-x-0 bottom-0 z-30",
-            )}
+            ref={actionBarRef}
+            onPointerDownCapture={freezeActionBar}
+            onPointerUpCapture={releaseActionBar}
+            onPointerCancelCapture={releaseActionBar}
+            style={
+              keyboardOffset > 0
+                ? { transform: `translate3d(0, -${keyboardOffset}px, 0)` }
+                : undefined
+            }
+            data-v4-action-bar=""
+            className="fixed inset-x-0 bottom-0 z-30 border-t border-charcoal/12 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur lg:sticky lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-[1.6rem] lg:border lg:border-charcoal/10 lg:bg-white/95 lg:px-6 lg:py-4 lg:shadow-soft"
           >
             {submitError ? (
               <p
@@ -1683,7 +1947,7 @@ export function StartOrderWizardV4({
                   <span>Back</span>
                 </button>
               ) : (
-                <span className="hidden text-xs text-charcoal/58 lg:inline">
+                <span className="hidden text-[13px] text-charcoal/65 lg:inline">
                   You can edit any step before sending.
                 </span>
               )}
@@ -1710,7 +1974,7 @@ export function StartOrderWizardV4({
                 <Button
                   type="button"
                   onClick={submitInquiryForm}
-                  disabled={isSubmitting}
+                  aria-busy={isSubmitting || undefined}
                   icon={
                     isSubmitting ? (
                       <LoaderCircle
@@ -1721,21 +1985,23 @@ export function StartOrderWizardV4({
                       <Check className="h-4 w-4" aria-hidden="true" />
                     )
                   }
-                  className="min-h-[48px] flex-1 lg:flex-none lg:px-7"
+                  className="min-h-[48px] flex-1 lg:min-w-[13.5rem] lg:flex-none lg:px-7"
                 >
-                  {isSubmitting ? "Sending request..." : "Send my request"}
+                  {isSubmitting ? "Sending..." : "Send my request"}
                 </Button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Desktop sticky sidebar */}
-        <WizardV4Sidebar
-          values={values}
-          logistics={logistics}
-          catalogMap={catalogMap}
-        />
+        {/* Desktop sticky sidebar (hidden on Review, which already shows everything) */}
+        {!isReviewStep ? (
+          <WizardV4Sidebar
+            values={values}
+            logistics={logistics}
+            catalogMap={catalogMap}
+          />
+        ) : null}
       </div>
 
       {/* Start Over Confirmation Modal */}
@@ -1750,6 +2016,7 @@ export function StartOrderWizardV4({
           }}
         >
           <div
+            ref={startOverModalRef}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="v4-start-over-title"
@@ -1766,7 +2033,7 @@ export function StartOrderWizardV4({
               id="v4-start-over-desc"
               className="mt-2 text-sm leading-6 text-charcoal/72"
             >
-              Start over? This clears everything you&apos;ve entered.
+              This clears everything you&apos;ve entered.
             </p>
             <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
               <Button

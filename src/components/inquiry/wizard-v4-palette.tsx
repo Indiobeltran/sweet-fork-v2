@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Check } from "lucide-react";
 
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   getDescribedBy,
@@ -18,7 +18,7 @@ import {
   type ColorPaletteValue,
   type PaletteState,
 } from "@/components/inquiry/wizard-state";
-import { InlineError } from "@/components/inquiry/wizard-ui";
+import { V4FieldLabel, V4InlineError } from "@/components/inquiry/wizard-v4-field";
 import { MAX_COLOR_PALETTE_LENGTH } from "@/lib/validations/inquiry-limits";
 import { cn } from "@/lib/utils";
 
@@ -121,7 +121,7 @@ export function ColorPaletteSelectorV4({
 
   return (
     <div className="space-y-3">
-      <Label id={`${idPrefix}-palette-label`}>{label}</Label>
+      <V4FieldLabel id={`${idPrefix}-palette-label`}>{label}</V4FieldLabel>
       <p id={helpId} className="text-sm leading-7 text-charcoal/65">
         {helperText}
       </p>
@@ -130,8 +130,8 @@ export function ColorPaletteSelectorV4({
         aria-labelledby={`${idPrefix}-palette-label`}
         aria-describedby={getDescribedBy(helpId, countId, displayedError && errorId)}
         className={cn(
-          "flex flex-wrap gap-2 rounded-[1.35rem] border border-charcoal/8 bg-cream/40 p-2.5",
-          displayedError && "border-rose-300 bg-rose-50/70",
+          "flex flex-wrap gap-2 sm:rounded-[1.35rem] sm:border sm:border-charcoal/8 sm:bg-cream/40 sm:p-2.5",
+          displayedError && "sm:border-rose-300 sm:bg-rose-50/70",
         )}
       >
         {colorPaletteOptions.map((option, index) => {
@@ -169,13 +169,16 @@ export function ColorPaletteSelectorV4({
                 />
               ) : null}
               <span>{option.label}</span>
+              {selected ? (
+                <Check className="-mr-1 h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : null}
             </button>
           );
         })}
       </div>
-      <InlineError id={errorId} message={displayedError} />
+      <V4InlineError id={errorId} message={displayedError} />
       <div>
-        <Label htmlFor={detailsId}>{detailsLabel}</Label>
+        <V4FieldLabel htmlFor={detailsId}>{detailsLabel}</V4FieldLabel>
         <Textarea
           id={detailsId}
           value={selectedNoPreference ? "" : state.customDetails}
@@ -200,7 +203,7 @@ export function ColorPaletteSelectorV4({
           aria-describedby={getDescribedBy(helpId, countId, displayedError && errorId)}
           aria-invalid={Boolean(displayedError)}
         />
-        <p id={countId} className="mt-2 text-xs leading-6 text-charcoal/65">
+        <p id={countId} className="mt-2 text-[13px] leading-6 text-charcoal/65">
           {count} of {maxLength} characters, including selected color names. Longer design ideas belong in the inspiration notes.
         </p>
       </div>

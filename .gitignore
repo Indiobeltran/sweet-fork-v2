@@ -31,3 +31,7 @@ scratch/gallery-import/**/processed/*
 
 # Local database backups (must never be committed)
 db-backups/
+
+# Playwright output
+test-results/
+playwright-report/
