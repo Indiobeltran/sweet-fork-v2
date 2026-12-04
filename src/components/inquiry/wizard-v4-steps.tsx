@@ -1478,7 +1478,7 @@ function CustomizeItemSectionV4({
               {isCake ? (
                 <DisclosureButton
                   open={cakeDetailsOpen}
-                  label="+ Size, tiers and finish"
+                  label="+ Tiers, shape and icing"
                   controlsId={`v4-${item.productType}-cake-details`}
                   onToggle={() => setCakeDetailsOpen((current) => !current)}
                 />
@@ -1491,7 +1491,7 @@ function CustomizeItemSectionV4({
               />
               <DisclosureButton
                 open={itemPaletteOpen}
-                label="+ Different colors for this item"
+                label="+ Colors for this item only"
                 controlsId={`v4-${item.productType}-palette`}
                 onToggle={() => setItemPaletteOpen((current) => !current)}
               />
@@ -1558,7 +1558,7 @@ function CustomizeItemSectionV4({
 
                 <div className="space-y-1.5">
                   <V4FieldLabel htmlFor={`v4-${item.productType}-finish`}>
-                    Finish
+                    Icing and finish
                   </V4FieldLabel>
                   <Select
                     id={`v4-${item.productType}-finish`}
@@ -1622,7 +1622,8 @@ function CustomizeItemSectionV4({
               >
                 <ColorPaletteSelectorV4
                   idPrefix={`item-${item.productType}`}
-                  label={`Color palette for ${productLabel} (Optional)`}
+                  label={`Colors for ${productLabel} only (Optional)`}
+                  helperText={`Only if ${productLabel} should look different from the rest of your order. You'll choose colors for your whole order in the next step.`}
                   value={item.colorPalette}
                   onChange={(nextValue) =>
                     onUpdateItem(item.productType, { colorPalette: nextValue })
@@ -1730,7 +1731,8 @@ export function StyleInspirationStepV4({
       {/* Color palette (Optional) */}
       <ColorPaletteSelectorV4
         idPrefix="overall"
-        label="Color palette (Optional)"
+        label="Colors for your whole order (Optional)"
+        helperText="Pick the colors for everything you're ordering. If you set colors for a single item in Customize Items, I'll use those for that item. Choose No preference if you'd like me to guide the palette."
         value={values.colorPalette}
         onChange={(nextValue) => onFieldChange("colorPalette", nextValue)}
         fieldRef={registerFieldRef("colorPalette")}
@@ -2393,7 +2395,7 @@ export function ReviewSubmitStepV4({
             </div>
             <div className="mt-2.5 space-y-1.5 text-sm leading-6 text-ivory/78">
               <p className="break-words [overflow-wrap:anywhere]">
-                Color palette: {values.colorPalette?.trim() || "No preference shared"}
+                Order colors: {values.colorPalette?.trim() || "No preference shared"}
               </p>
               {allergySummary ? (
                 <p className="break-words [overflow-wrap:anywhere]">

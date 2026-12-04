@@ -972,7 +972,7 @@ export function StartOrderWizardV4({
         "Desserts:",
         selectedSummary,
         "",
-        `Color palette: ${preparedValues.colorPalette ?? "Not set"}`,
+        `Order colors: ${preparedValues.colorPalette ?? "Not set"}`,
         `Inspiration notes: ${preparedValues.inspirationText ?? "Not set"}`,
         `Inspiration links: ${preparedValues.inspirationLinks.join(", ") || "None"}`,
         "",
@@ -1148,7 +1148,7 @@ export function StartOrderWizardV4({
     const confirmedValues = builtPreview.values;
     const isPreviewDryRun = isPreviewDryRunSubmissionResponse(submissionResult);
     return (
-      <section ref={successTopRef} className="section-shell pb-20 pt-4 sm:pt-6">
+      <section ref={successTopRef} className="section-shell pb-2 pt-4 sm:pt-6 lg:pb-12">
         <div className="grain-surface overflow-hidden rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft sm:rounded-[2.4rem] sm:p-10 lg:p-12">
           <div className="max-w-3xl space-y-6">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1261,7 +1261,7 @@ export function StartOrderWizardV4({
   return (
     <section
       ref={wizardTopRef}
-      className="mx-auto max-w-7xl px-3 pb-28 sm:px-8 lg:pb-16"
+      className="mx-auto max-w-7xl px-3 pb-4 sm:px-8 lg:pb-12"
     >
       <div className="grid gap-8 lg:grid-cols-[minmax(0,760px)_minmax(0,1fr)] lg:items-start">
         <div
