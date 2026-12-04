@@ -67,10 +67,14 @@ export function SiteHeader({
 }: Readonly<SiteHeaderProps>) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [compact, setCompact] = useState(false);
   const pathname = usePathname();
   const hideInquiryCta =
     process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true" &&
     pathname === "/start-order";
+  // On the v4 inquiry wizard the desktop utility row slides away after scrolling, so the form
+  // keeps more of the screen. It uses a transform, so page content never shifts.
+  const compactOnScroll = hideInquiryCta;
 
   useEffect(() => {
     setOpen(false);
@@ -90,18 +94,26 @@ export function SiteHeader({
 
   useEffect(() => {
     const handleScroll = () => {
-      setScrolled(window.scrollY > 10);
+      const y = window.scrollY;
+      setScrolled(y > 10);
+      if (!compactOnScroll) {
+        setCompact(false);
+        return;
+      }
+      // Hysteresis keeps the header from flickering near the threshold.
+      setCompact((current) => (current ? y > 20 : y > 120));
     };
 
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+  }, [compactOnScroll]);
 
   return (
     <header
       className={cn(
-        "sticky top-0 z-50 border-b border-[#786446]/14 bg-ivory transition-shadow duration-200",
+        "sticky top-0 z-50 border-b border-[#786446]/14 bg-ivory transition-[box-shadow,transform] duration-200",
+        compact && "lg:-translate-y-11",
         scrolled
           ? "shadow-[0_8px_24px_rgba(40,32,20,0.08)]"
           : "shadow-[0_1px_0_rgba(255,255,255,0.72)]",

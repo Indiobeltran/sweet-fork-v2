@@ -4,6 +4,51 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## v4 Wizard Polish Pass — 2026-12-04
+
+- **Branch:** `claude/kind-heisenberg-y5vgsn`, rebased on `main` at `fc22e4b`, which is PR #22.
+- **Objective:** a UI-only polish pass on the v4 `/start-order` wizard covering P0, P1 and P2, with no payload, validator, analytics or schema changes.
+- **Completed:**
+  - Fixed phone action bar (outside the card, lifted above the keyboard with `visualViewport`, frozen during a tap).
+  - Errors shown only after blur or an attempt, with no top alert, focus and scroll to the first invalid field, and v4-only friendly copy.
+  - Synchronous Send lock with "Sending...".
+  - Header-aware step landing.
+  - Tracker:
+    - percent by step, 100% on Review;
+    - read-only on phone;
+    - only completed steps clickable on desktop.
+  - Sentence-case 14px labels, lowercase "(optional)", no text under 13px.
+  - Checks on selected chips, the budget flexibility option and palette chips.
+  - Time-window chips in a 2-column grid; preferred-contact chips 2-up below 400px.
+  - "Choose how many" for empty counts.
+  - Allergy note as an auto-growing 3-row textarea; line breaks become spaces.
+  - Item colors no longer card-in-card on phone.
+  - Review first on step 5, with labelled lines and an Edit control for contact.
+  - Instagram field full width.
+  - Restore banner: shown once, with a dismiss X; single "Start over"; focus trap in the modal; `inputMode="email"`.
+  - Only valid links counted.
+  - Sidebar hidden on Review.
+  - Compact header on desktop `/start-order`.
+  - Confirmation copy: lowercase pickup/delivery and a correctly pluralized "selection".
+- **New files:**
+  - `src/components/inquiry/wizard-v4-field.tsx`
+  - `playwright.config.ts`
+  - `e2e/start-order-v4.spec.ts`
+  - `e2e/fixtures/mock-supabase.mjs`
+- **New dev dependency:** `@playwright/test@1.63.0`.
+- **Commands run (all passed):**
+  - `npm run lint`
+  - `npm run typecheck`
+  - `npm test` with the flag off and with the flag on (438 + 27 analytics)
+  - `npm run analytics:test`
+  - `npm run build` with the flag off. The first try failed on a transient Google Fonts fetch; the retry passed.
+  - `npm run build` with the flag on
+  - `CONTEXT=deploy-preview` build with the flag on
+  - `npm run test:e2e` (14 checks at 390x844 and 1280x800)
+- **Protected files:** `git diff fc22e4b` shows 0 lines in the protected files and in `wizard-v4-payload-diff.test.ts`.
+- **Next:** watch real phone sessions (iOS Safari keyboard) after deploy. The `visualViewport` lift could not be exercised in headless Chromium, which has no on-screen keyboard.
+- **Open:** none.
+
 ## v4 Wizard Slim Footer & Color Wording — 2026-12-04
 
 - **Branch:** `claude/kind-heisenberg-y5vgsn`, restarted from `main` at `5c170eb` after PR #21 merged.
