@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
+import { buildCanonicalTrailingSlashRedirectUrl } from "@/lib/public-seo";
 import { updateSession } from "@/lib/supabase/middleware";
 
 function isPreviewOrTemporaryHost(hostname: string) {
@@ -36,9 +37,13 @@ export async function middleware(request: NextRequest) {
   }
 
   if (request.nextUrl.pathname.length > 1 && request.nextUrl.pathname.endsWith("/")) {
-    const url = new URL(request.url);
-    url.pathname = url.pathname.replace(/\/+$/, "");
-    return NextResponse.redirect(url, 308);
+    return NextResponse.redirect(
+      buildCanonicalTrailingSlashRedirectUrl(
+        request.nextUrl.pathname,
+        request.nextUrl.search,
+      ),
+      308,
+    );
   }
 
   const response = request.nextUrl.pathname.startsWith("/admin")

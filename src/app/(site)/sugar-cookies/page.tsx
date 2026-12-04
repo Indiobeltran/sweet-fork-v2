@@ -9,9 +9,9 @@ const slug = "sugar-cookies";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Custom Sugar Cookies in Centerville, UT",
+    title: "Custom Sugar Cookies in Centerville, UT | From $48/Dozen",
     description:
-      "Order decorated sugar cookies for birthdays, showers, favors, and dessert tables in Centerville, Utah. Starting at $48 per dozen.",
+      "Order decorated sugar cookies for birthdays, showers, favors, and dessert tables in Centerville, Utah. Starting at $48 per dozen. Request a quote.",
     path: "/sugar-cookies",
   });
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { bakeryEntityId, buildBakeryJsonLd, buildBakeryPriceRange, buildBakeryReference, buildBrandedTitle, buildCanonicalUrl, serializeJsonLd } from "./public-seo.ts";
+import { bakeryEntityId, buildBakeryJsonLd, buildBakeryPriceRange, buildBakeryReference, buildBrandedTitle, buildCanonicalTrailingSlashRedirectUrl, buildCanonicalUrl, serializeJsonLd } from "./public-seo.ts";
 
 describe("public SEO policy", () => {
   it("keeps route canonicals on the apex production origin", () => {
@@ -15,12 +15,36 @@ describe("public SEO policy", () => {
       buildCanonicalUrl("https://branch--sweet-fork-v2.netlify.app/custom-cakes"),
       "https://thesweetfork.com/custom-cakes",
     );
-    assert.equal(buildCanonicalUrl("/"), "https://thesweetfork.com/");
+    assert.equal(buildCanonicalUrl("/"), "https://thesweetfork.com");
+    assert.equal(buildCanonicalUrl("https://www.thesweetfork.com/"), "https://thesweetfork.com");
     const doubleSlashPath = buildCanonicalUrl("https://preview.example//outside.example/gallery?private=value#private");
     assert.equal(new URL(doubleSlashPath).origin, "https://thesweetfork.com");
     assert.equal(new URL(doubleSlashPath).pathname, "//outside.example/gallery");
     assert.equal(new URL(doubleSlashPath).search, "");
     assert.equal(new URL(doubleSlashPath).hash, "");
+  });
+
+  it("builds trailing-slash redirects against the canonical apex origin in one hop", () => {
+    assert.equal(
+      buildCanonicalTrailingSlashRedirectUrl("/custom-cakes/").toString(),
+      "https://thesweetfork.com/custom-cakes",
+    );
+    assert.equal(
+      buildCanonicalTrailingSlashRedirectUrl("/start-order/", "?utm_source=instagram&utm_medium=social").toString(),
+      "https://thesweetfork.com/start-order?utm_source=instagram&utm_medium=social",
+    );
+    assert.equal(
+      buildCanonicalTrailingSlashRedirectUrl("/pricing///").toString(),
+      "https://thesweetfork.com/pricing",
+    );
+    assert.equal(
+      buildCanonicalTrailingSlashRedirectUrl("///").toString(),
+      "https://thesweetfork.com/",
+    );
+    const doubleSlashRedirect = buildCanonicalTrailingSlashRedirectUrl("//outside.example/pricing/", "?a=1");
+    assert.equal(doubleSlashRedirect.origin, "https://thesweetfork.com");
+    assert.equal(doubleSlashRedirect.pathname, "//outside.example/pricing");
+    assert.equal(doubleSlashRedirect.search, "?a=1");
   });
 
   it("includes exactly one brand suffix for plain and already branded titles", () => {

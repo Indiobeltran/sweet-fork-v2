@@ -8,9 +8,9 @@ const slug = "cupcakes";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Custom Cupcakes in Centerville, UT",
+    title: "Custom Cupcakes, Made to Order | From $36/Dozen",
     description:
-      "Order custom cupcakes for birthdays, showers, weddings, and dessert tables in Centerville, Utah. Starting at $36 per dozen.",
+      "Order custom cupcakes for birthdays, showers, weddings, and dessert tables in Centerville, Utah. Starting at $36 per dozen. Request a quote.",
     path: "/cupcakes",
   });
 }

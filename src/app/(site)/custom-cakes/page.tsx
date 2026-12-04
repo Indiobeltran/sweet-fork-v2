@@ -8,7 +8,7 @@ const slug = "custom-cakes";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Custom Cakes in Davis County, Utah",
+    title: "Custom Cakes in Centerville, UT | From $80",
     description:
       "From-scratch custom cakes for Davis County celebrations. Starting at $80, with Centerville pickup and select local delivery. Request a quote.",
     path: "/custom-cakes",

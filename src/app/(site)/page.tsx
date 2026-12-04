@@ -15,9 +15,9 @@ import type { GalleryItem } from "@/types/domain";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Custom Cakes & Desserts in Centerville, UT",
+    title: "Custom Cakes & Desserts, Made to Order | Centerville, UT",
     description:
-      "Order custom cakes, cupcakes, sugar cookies, macarons, and wedding cakes from The Sweet Fork in Centerville, Utah. Local pickup and select delivery.",
+      "Custom cakes, cupcakes, sugar cookies, macarons, and wedding cakes—by custom pre-order with Centerville pickup and select local delivery. Request a quote.",
     path: "/",
   });
 }

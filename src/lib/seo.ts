@@ -15,7 +15,7 @@ const routeTitleOverrides: Record<string, string> = {
   "/faq": "Cake Ordering & Delivery FAQs",
   "/gallery": "Cake & Cookie Gallery in Davis County",
   "/how-to-order": "How To Order",
-  "/pricing": "Custom Cake & Dessert Pricing",
+  "/pricing": "Custom Cake & Dessert Prices in Centerville, UT",
   "/privacy": "Privacy Policy",
   "/terms": "Order Terms & Policies",
 };
@@ -66,6 +66,7 @@ function buildSocialImage({
 
 export async function buildRootMetadata(): Promise<Metadata> {
   const siteUrl = canonicalSiteUrl;
+  const canonicalUrl = buildCanonicalUrl("/");
   const seo = await getPublicSeoData();
   const rootSocialImage = buildSocialImage({
     path: "/",
@@ -85,7 +86,7 @@ export async function buildRootMetadata(): Promise<Metadata> {
     description: seo.defaultDescription,
     category: "food",
     alternates: {
-      canonical: siteUrl,
+      canonical: canonicalUrl,
     },
     openGraph: {
       title: seo.siteName,
@@ -93,7 +94,7 @@ export async function buildRootMetadata(): Promise<Metadata> {
       siteName: seo.siteName,
       locale: "en_US",
       type: "website",
-      url: siteUrl,
+      url: canonicalUrl,
       images: [rootSocialImage],
     },
     twitter: {

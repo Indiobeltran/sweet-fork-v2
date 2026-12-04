@@ -13,6 +13,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   Link2,
   LoaderCircle,
   PartyPopper,
@@ -308,6 +309,7 @@ export function StartOrderWizard({
     createEmptyInquiryValues,
   );
   const [errors, setErrors] = useState<ErrorMap>({});
+  const [showBudgetFlexibility, setShowBudgetFlexibility] = useState(false);
   const [honeypotValue, setHoneypotValue] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1040,31 +1042,37 @@ export function StartOrderWizard({
     event.preventDefault();
   };
 
+  const selectedBudgetRangeOption = budgetRangeOptions.find(
+    (option) => option.value === values.budgetRange,
+  );
+  const isBudgetFlexibilityOpen =
+    showBudgetFlexibility || Boolean(errors.budgetFlexibility);
+
   const currentStepPanel = (
     <div
       className={cn(
-        "rounded-[1.8rem] border px-4 py-4 transition-colors duration-300 sm:px-5 sm:py-5",
+        "flex items-baseline justify-between gap-3 rounded-[1.25rem] border px-3.5 py-2.5 transition-colors duration-300 sm:block sm:rounded-[1.8rem] sm:px-5 sm:py-5",
         hasStarted ? "border-charcoal/10 bg-cream/65 lg:px-5 lg:py-3.5" : "border-charcoal/8 bg-white",
       )}
     >
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+      <p className="hidden text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45 sm:block">
         Current step
       </p>
       <p
         ref={stepHeadingRef}
         tabIndex={-1}
         className={cn(
-          "font-serif tracking-[-0.04em] text-charcoal focus:outline-none",
+          "font-serif tracking-[-0.03em] text-charcoal focus:outline-none sm:tracking-[-0.04em]",
           hasStarted
-            ? "mt-2 text-[1.9rem] leading-none sm:text-3xl lg:text-[1.55rem]"
-            : "mt-3 text-3xl",
+            ? "text-[1.35rem] leading-none sm:mt-2 sm:text-3xl lg:text-[1.55rem]"
+            : "text-[1.35rem] leading-none sm:mt-3 sm:text-3xl",
         )}
       >
         {inquiryStepTitles[currentStep]}
       </p>
       <p
         className={cn(
-          "mt-2 text-sm text-charcoal/65",
+          "hidden text-sm text-charcoal/65 sm:mt-2 sm:block",
           hasStarted ? "leading-6 lg:hidden" : "leading-7",
         )}
       >
@@ -1072,11 +1080,11 @@ export function StartOrderWizard({
       </p>
       <p
         className={cn(
-          "mt-2 text-sm text-charcoal/65",
-          hasStarted ? "leading-6 lg:mt-1.5" : "leading-7",
+          "shrink-0 text-xs font-medium text-charcoal/65 sm:mt-2 sm:text-sm sm:font-normal",
+          hasStarted ? "leading-5 sm:leading-6 lg:mt-1.5" : "leading-5 sm:leading-7",
         )}
       >
-        {currentStep + 1} of {inquiryStepTitles.length}
+        Step {currentStep + 1} of {inquiryStepTitles.length}
       </p>
     </div>
   );
@@ -1173,20 +1181,25 @@ export function StartOrderWizard({
         >
           <div
             className={cn(
-              "border-b border-charcoal/8 px-5 py-5 transition-[padding,background-color] duration-300 sm:px-8",
+              "border-b border-charcoal/8 px-4 py-3.5 transition-[padding,background-color] duration-300 sm:px-8 sm:py-5",
               hasStarted ? "bg-white/92" : "bg-cream/70 sm:py-6",
             )}
           >
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2.5 sm:gap-4">
               <div
                 className={cn(
-                  "flex flex-col gap-4",
+                  "flex flex-col gap-2.5 sm:gap-4",
                   hasStarted && "lg:flex-row lg:items-start lg:justify-between lg:gap-6",
                 )}
               >
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <Badge>Custom dessert inquiry</Badge>
-                  <p className="text-sm text-charcoal/60">
+                  <p
+                    className={cn(
+                      "text-sm text-charcoal/60",
+                      !hasStarted && "hidden sm:block",
+                    )}
+                  >
                     {hasStarted
                       ? "You can go back anytime to update your answers before submitting."
                       : "Tell us what you are planning."}
@@ -1233,27 +1246,30 @@ export function StartOrderWizard({
               ) : null}
 
               {!hasStarted ? (
-                <div className="grid gap-4 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
-                  <div className="min-w-0 space-y-2.5 sm:space-y-3">
-                    <h2 className="font-serif text-[1.7rem] leading-[1.05] tracking-[-0.04em] text-charcoal sm:text-5xl sm:leading-tight">
+                <div className="grid gap-2.5 sm:gap-4 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
+                  <div className="min-w-0 space-y-1.5 sm:space-y-3">
+                    <h2 className="font-serif text-[1.45rem] leading-[1.08] tracking-[-0.03em] text-charcoal sm:text-5xl sm:leading-tight sm:tracking-[-0.04em]">
                       Tell us about your order so we can prepare a custom quote.
                     </h2>
+                    <p className="text-xs font-medium text-charcoal/65 sm:hidden">
+                      Takes ~2 minutes · 5 short steps
+                    </p>
                     <p className="hidden max-w-2xl text-[0.95rem] leading-7 text-charcoal/70 sm:block sm:text-base sm:leading-8">
-                      Choose your desserts, share your event date, share style inspiration, and tell
-                      us the best way to reach you. We&apos;ll review the details and follow up with
-                      next steps.
+                      Takes 2–3 minutes across 5 short steps. Choose your desserts, share your
+                      event date, share style inspiration, and tell us the best way to reach you.
+                      We&apos;ll review the details and follow up with next steps.
                     </p>
                   </div>
                   {currentStepPanel}
                 </div>
               ) : null}
 
-              <div className="space-y-3">
+              <div className="space-y-1.5 sm:space-y-3">
                 <p className="sr-only" aria-live="polite">
                   Step {currentStep + 1} of {inquiryStepTitles.length}: {inquiryStepTitles[currentStep]}.{" "}
                   {inquiryStepDescriptions[currentStep]}
                 </p>
-                <div className="flex items-center justify-between gap-3 text-xs uppercase tracking-[0.18em] text-charcoal/45">
+                <div className="flex items-center justify-between gap-3 text-[11px] uppercase tracking-[0.16em] text-charcoal/55 sm:text-xs sm:tracking-[0.18em] sm:text-charcoal/45">
                   <span>Progress</span>
                   <span>{progressPercentage}% complete</span>
                 </div>
@@ -1263,20 +1279,20 @@ export function StartOrderWizard({
                   aria-valuemin={0}
                   aria-valuenow={progressPercentage}
                   role="progressbar"
-                  className="h-2 overflow-hidden rounded-full bg-charcoal/8"
+                  className="h-1.5 overflow-hidden rounded-full bg-charcoal/8 sm:h-2"
                 >
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-gold to-charcoal"
                     style={{ width: `${progressPercentage}%` }}
                   />
                 </div>
-                <p className="text-sm text-charcoal/58">
+                <p className="text-xs text-charcoal/62 sm:text-sm sm:text-charcoal/58">
                   Fields marked <span className="font-medium text-rose-700" aria-label="required">*</span> are needed for a tailored quote.
                 </p>
               </div>
 
               <div
-                className="grid grid-cols-5 gap-2 pb-1 lg:flex lg:gap-3 lg:overflow-visible lg:pb-0"
+                className="grid grid-cols-5 gap-1.5 pb-0.5 lg:flex lg:gap-3 lg:overflow-visible lg:pb-0"
                 role="list"
                 aria-label="Inquiry steps"
               >
@@ -1296,7 +1312,7 @@ export function StartOrderWizard({
             </div>
           </div>
 
-          <div className="px-5 py-6 sm:px-8 sm:py-10">
+          <div className="px-4 py-4 sm:px-8 sm:py-10">
             <div ref={stepViewportRef} className="scroll-mt-24 sm:scroll-mt-28" />
             <StepAlert
               message={stepHasError ? getStepErrorMessage(currentStep) : undefined}
@@ -1313,8 +1329,8 @@ export function StartOrderWizard({
               />
             </div>
             {currentStep === 0 ? (
-              <div className="space-y-6 sm:space-y-8">
-                <div className="grid gap-3 rounded-[2rem] border border-charcoal/8 bg-cream/60 p-4 sm:grid-cols-[1fr_auto] sm:items-center sm:p-5">
+              <div className="space-y-4 sm:space-y-8">
+                <div className="hidden gap-3 rounded-[2rem] border border-charcoal/8 bg-cream/60 p-4 sm:grid sm:grid-cols-[1fr_auto] sm:items-center sm:p-5">
                   <div className="space-y-2">
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
                       Event details
@@ -1348,7 +1364,7 @@ export function StartOrderWizard({
                     aria-invalid={Boolean(errors.eventType)}
                   />
                   <InlineError id={getErrorDescriptionId("eventType")} message={errors.eventType} />
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 sm:mt-3 sm:gap-2">
                     {eventTypeSuggestions.map((suggestion) => (
                       <SelectionButton
                         key={suggestion}
@@ -1361,7 +1377,7 @@ export function StartOrderWizard({
                   </div>
                 </div>
 
-                <div className="grid gap-6 md:grid-cols-2">
+                <div className="grid gap-4 sm:gap-6 md:grid-cols-2">
                   <div className="min-w-0">
                     <FieldLabel htmlFor="event-date" required>
                       Event date
@@ -1393,13 +1409,15 @@ export function StartOrderWizard({
                       )}
                       aria-invalid={Boolean(errors.eventDate)}
                     />
-                    <p id="event-date-hint" className="mt-2 text-sm text-charcoal/58">
+                    <p id="event-date-hint" className="mt-1.5 text-xs leading-5 text-charcoal/60 sm:mt-2 sm:text-sm">
                       Choose a future date. The Sweet Fork reviews inquiry timing in Mountain Time.
                     </p>
                     <InlineError id={getErrorDescriptionId("eventDate")} message={errors.eventDate} />
                   </div>
                   <div className="min-w-0">
-                    <Label htmlFor="guest-count">Guest count</Label>
+                    <Label htmlFor="guest-count">
+                      Guest count <span className="font-normal text-charcoal/60">(optional)</span>
+                    </Label>
                     <Input
                       id="guest-count"
                       ref={registerFieldRef("guestCount")}
@@ -1423,11 +1441,11 @@ export function StartOrderWizard({
                   </div>
                 </div>
 
-                <div className="grid gap-6 lg:grid-cols-[0.92fr_1.08fr]">
-                  <div className="space-y-3">
+                <div className="grid gap-4 sm:gap-6 lg:grid-cols-[0.92fr_1.08fr]">
+                  <div className="space-y-2.5 sm:space-y-3">
                     <FieldLabel id="fulfillment-type-label" required>Fulfillment type</FieldLabel>
                     <div
-                      className="grid gap-3 sm:grid-cols-2"
+                      className="grid grid-cols-2 gap-2.5 sm:gap-3"
                       role="group"
                       aria-labelledby="fulfillment-type-label"
                       aria-describedby={
@@ -1439,12 +1457,14 @@ export function StartOrderWizard({
                       <SelectionButton
                         active={values.fulfillmentMethod === "pickup"}
                         onClick={() => setFieldValue("fulfillmentMethod", "pickup")}
+                        className="min-h-11 text-center"
                       >
                         Pickup
                       </SelectionButton>
                       <SelectionButton
                         active={values.fulfillmentMethod === "delivery"}
                         onClick={() => setFieldValue("fulfillmentMethod", "delivery")}
+                        className="min-h-11 text-center"
                       >
                         Delivery
                       </SelectionButton>
@@ -1483,96 +1503,139 @@ export function StartOrderWizard({
                   </div>
                 </div>
 
-                <div>
-                  <FieldLabel id="budget-range-label" required>Comfortable budget range</FieldLabel>
-                  <div
-                    className="grid gap-3 md:grid-cols-2"
-                    role="group"
-                    aria-labelledby="budget-range-label"
-                    aria-describedby={
-                      errors.budgetRange ? getErrorDescriptionId("budgetRange") : undefined
-                    }
-                  >
-                    {budgetRangeOptions.map((option, index) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        ref={index === 0 ? registerFieldRef("budgetRange") : undefined}
-                        aria-pressed={values.budgetRange === option.value}
-                        className={cn(
-                          "rounded-[1.4rem] border px-4 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50 sm:rounded-[1.6rem] sm:py-4",
-                          values.budgetRange === option.value
-                            ? "border-charcoal bg-charcoal text-ivory"
-                            : "border-charcoal/10 bg-white hover:border-charcoal/30",
-                          errors.budgetRange && "border-rose-300 bg-rose-50/70",
-                        )}
-                        onClick={() => setFieldValue("budgetRange", option.value)}
-                      >
-                        <p className="text-sm font-semibold">{option.label}</p>
-                        <p
-                          className={cn(
-                            "mt-1 text-xs leading-5 sm:text-sm sm:leading-6",
-                            values.budgetRange === option.value
-                              ? "text-ivory/72"
-                              : "text-charcoal/62",
-                          )}
-                        >
-                          {option.note}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                  <InlineError
-                    id={getErrorDescriptionId("budgetRange")}
-                    message={errors.budgetRange}
-                  />
-                </div>
+                <div className="space-y-3">
+                  <div>
+                    <FieldLabel id="budget-range-label" required>Comfortable budget range</FieldLabel>
+                    <div
+                      className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
+                      role="group"
+                      aria-labelledby="budget-range-label"
+                      aria-describedby={getDescribedBy(
+                        selectedBudgetRangeOption && "budget-range-note",
+                        errors.budgetRange && getErrorDescriptionId("budgetRange"),
+                      )}
+                    >
+                      {budgetRangeOptions.map((option, index) => {
+                        const selected = values.budgetRange === option.value;
+                        const isLastOdd =
+                          index === budgetRangeOptions.length - 1 &&
+                          budgetRangeOptions.length % 2 === 1;
 
-                <div>
-                  <FieldLabel id="budget-flexibility-label" required>Budget flexibility</FieldLabel>
-                  <div
-                    className="grid gap-3 md:grid-cols-3"
-                    role="group"
-                    aria-labelledby="budget-flexibility-label"
-                    aria-describedby={
-                      errors.budgetFlexibility
-                        ? getErrorDescriptionId("budgetFlexibility")
-                        : undefined
-                    }
-                  >
-                    {budgetFlexibilityOptions.map((option, index) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        ref={index === 0 ? registerFieldRef("budgetFlexibility") : undefined}
-                        aria-pressed={values.budgetFlexibility === option.value}
-                        className={cn(
-                          "rounded-[1.6rem] border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50",
-                          values.budgetFlexibility === option.value
-                            ? "border-charcoal bg-charcoal text-ivory"
-                            : "border-charcoal/10 bg-white hover:border-charcoal/30",
-                          errors.budgetFlexibility && "border-rose-300 bg-rose-50/70",
-                        )}
-                        onClick={() => setFieldValue("budgetFlexibility", option.value)}
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            ref={index === 0 ? registerFieldRef("budgetRange") : undefined}
+                            aria-pressed={selected}
+                            className={cn(
+                              "min-h-11 rounded-full border px-3.5 py-2 text-center text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50 sm:px-4",
+                              isLastOdd && "col-span-2 sm:col-span-1",
+                              selected
+                                ? "border-charcoal bg-charcoal text-ivory"
+                                : "border-charcoal/12 bg-white text-charcoal hover:border-charcoal/30",
+                              errors.budgetRange && "border-rose-300 bg-rose-50/70",
+                            )}
+                            onClick={() => setFieldValue("budgetRange", option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedBudgetRangeOption ? (
+                      <p
+                        id="budget-range-note"
+                        className="mt-2 text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
                       >
-                        <p className="text-sm font-semibold">{option.label}</p>
-                        <p
-                          className={cn(
-                            "mt-2 text-sm leading-7",
-                            values.budgetFlexibility === option.value
-                              ? "text-ivory/72"
-                              : "text-charcoal/62",
-                          )}
-                        >
-                          {option.note}
-                        </p>
-                      </button>
-                    ))}
+                        {selectedBudgetRangeOption.note}
+                      </p>
+                    ) : null}
+                    <InlineError
+                      id={getErrorDescriptionId("budgetRange")}
+                      message={errors.budgetRange}
+                    />
                   </div>
-                  <InlineError
-                    id={getErrorDescriptionId("budgetFlexibility")}
-                    message={errors.budgetFlexibility}
-                  />
+
+                  <div className="rounded-[1.25rem] border border-charcoal/10 bg-cream/40 px-3.5 py-2 sm:rounded-[1.5rem] sm:px-4 sm:py-2.5">
+                    <button
+                      type="button"
+                      aria-expanded={isBudgetFlexibilityOpen}
+                      aria-controls="budget-flexibility-panel"
+                      onClick={() => setShowBudgetFlexibility((current) => !current)}
+                      className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50"
+                    >
+                      <span className="min-w-0">
+                        <span id="budget-flexibility-label" className="font-medium text-charcoal">
+                          Budget flexibility:
+                        </span>{" "}
+                        <span className="text-charcoal/70">
+                          {getBudgetFlexibilityLabel(values.budgetFlexibility)}
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-charcoal/65">
+                        <span>{isBudgetFlexibilityOpen ? "Hide" : "Change"}</span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className={cn(
+                            "h-4 w-4 transition-transform duration-200",
+                            isBudgetFlexibilityOpen && "rotate-180",
+                          )}
+                        />
+                      </span>
+                    </button>
+
+                    {isBudgetFlexibilityOpen ? (
+                      <div
+                        id="budget-flexibility-panel"
+                        className="mt-2.5 border-t border-charcoal/8 pt-3"
+                      >
+                        <div
+                          className="grid gap-2.5 md:grid-cols-3"
+                          role="group"
+                          aria-labelledby="budget-flexibility-label"
+                          aria-describedby={
+                            errors.budgetFlexibility
+                              ? getErrorDescriptionId("budgetFlexibility")
+                              : undefined
+                          }
+                        >
+                          {budgetFlexibilityOptions.map((option, index) => (
+                            <button
+                              key={option.value}
+                              type="button"
+                              ref={index === 0 ? registerFieldRef("budgetFlexibility") : undefined}
+                              aria-pressed={values.budgetFlexibility === option.value}
+                              className={cn(
+                                "rounded-[1.25rem] border px-3.5 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50",
+                                values.budgetFlexibility === option.value
+                                  ? "border-charcoal bg-charcoal text-ivory"
+                                  : "border-charcoal/10 bg-white hover:border-charcoal/30",
+                                errors.budgetFlexibility && "border-rose-300 bg-rose-50/70",
+                              )}
+                              onClick={() => setFieldValue("budgetFlexibility", option.value)}
+                            >
+                              <p className="text-sm font-semibold">{option.label}</p>
+                              <p
+                                className={cn(
+                                  "mt-1 text-xs leading-5 sm:text-sm sm:leading-6",
+                                  values.budgetFlexibility === option.value
+                                    ? "text-ivory/75"
+                                    : "text-charcoal/65",
+                                )}
+                              >
+                                {option.note}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <InlineError
+                      id={getErrorDescriptionId("budgetFlexibility")}
+                      message={errors.budgetFlexibility}
+                    />
+                  </div>
                 </div>
               </div>
             ) : null}

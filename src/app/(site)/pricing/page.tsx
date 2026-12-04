@@ -7,9 +7,9 @@ import { buildMetadata } from "@/lib/seo";
 
 export async function generateMetadata() {
   return buildMetadata({
-    title: "Custom Cake & Dessert Pricing",
+    title: "Custom Cake & Dessert Prices in Centerville, UT",
     description:
-      "A starting-price investment guide for custom cakes, wedding cakes, cupcakes, sugar cookies, macarons, and DIY kits in Centerville, Utah.",
+      "See starting prices for custom cakes (from $80), cupcakes, sugar cookies, macarons, and DIY kits in Centerville, Utah. Request a quote.",
     path: "/pricing",
   });
 }
