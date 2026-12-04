@@ -1,6 +1,8 @@
 import { StartOrderWizard } from "@/components/inquiry/start-order-wizard";
+import { StartOrderWizardV4 } from "@/components/inquiry/start-order-wizard-v4";
 import { getStartOrderPageData } from "@/lib/inquiries/catalog";
 import { getGalleryInquiryContext } from "@/lib/inquiries/gallery-context";
+import { isInquiryWizardV4Enabled } from "@/lib/inquiries/wizard-flag";
 import { getGalleryItemsForPlacement } from "@/lib/site/marketing";
 import { buildMetadata } from "@/lib/seo";
 
@@ -26,6 +28,14 @@ export default async function StartOrderPage() {
       ? [context]
       : [];
   });
+
+  if (isInquiryWizardV4Enabled()) {
+    return (
+      <div className="pb-4 pt-0 sm:pb-6 sm:pt-8">
+        <StartOrderWizardV4 {...pageData} galleryContexts={galleryContexts} />
+      </div>
+    );
+  }
 
   return (
     <div className="pb-6 pt-2.5 sm:pt-10">

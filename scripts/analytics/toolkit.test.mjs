@@ -23,9 +23,12 @@ import {
 import { planLegacyKeyEventRetirement } from "./retire-legacy-key-event.mjs";
 import {
   buildSocialSummary,
+  buildVerifiedLeadVersionSummary,
   classifyLeadRows,
   classifySocialSourceMedium,
   createMonthlyPerformanceReport,
+  verifiedInquiryFormVersion,
+  verifiedInquiryFormVersions,
 } from "./monthly-performance-report.mjs";
 import { createInquiryFunnelReport } from "./inquiry-funnel-report.mjs";
 import { createValidationDiagnosticsReport } from "./validation-diagnostics-report.mjs";
@@ -484,6 +487,398 @@ test("separates verified inquiry leads from unverified generate_lead events", ()
     ]).map(({ leadStatus }) => leadStatus),
     ["verified", "unverified"],
   );
+});
+
+test("classifies both v3 and v4 inquiry form versions as verified while rejecting unknown or blank versions", () => {
+  assert.equal(verifiedInquiryFormVersion, "inquiry_wizard_v3");
+  assert.deepEqual(verifiedInquiryFormVersions, [
+    "inquiry_wizard_v3",
+    "inquiry_wizard_v4",
+  ]);
+  assert.deepEqual(
+    classifyLeadRows([
+      { formVersion: "inquiry_wizard_v3", leadCount: 2 },
+      { formVersion: "inquiry_wizard_v4", leadCount: 5 },
+      { formVersion: "(not set)", leadCount: 3 },
+      { formVersion: "", leadCount: 1 },
+      { formVersion: "inquiry_wizard_v2", leadCount: 4 },
+      { formVersion: "inquiry_wizard_v5", leadCount: 1 },
+    ]).map(({ formVersion, leadStatus }) => ({ formVersion, leadStatus })),
+    [
+      { formVersion: "inquiry_wizard_v3", leadStatus: "verified" },
+      { formVersion: "inquiry_wizard_v4", leadStatus: "verified" },
+      { formVersion: "(not set)", leadStatus: "unverified" },
+      { formVersion: "", leadStatus: "unverified" },
+      { formVersion: "inquiry_wizard_v2", leadStatus: "unverified" },
+      { formVersion: "inquiry_wizard_v5", leadStatus: "unverified" },
+    ],
+  );
+  assert.deepEqual(
+    buildVerifiedLeadVersionSummary([
+      { formVersion: "inquiry_wizard_v3", leadCount: 2, leadUsers: 2, leadSessions: 2 },
+      { formVersion: "inquiry_wizard_v4", leadCount: 3, leadUsers: 2, leadSessions: 3 },
+      { formVersion: "inquiry_wizard_v4", leadCount: 1, leadUsers: 1, leadSessions: 1 },
+      { formVersion: "(not set)", leadCount: 9, leadUsers: 9, leadSessions: 9 },
+    ]),
+    [
+      { formVersion: "inquiry_wizard_v3", leadCount: 2, leadUsers: 2, leadSessions: 2 },
+      { formVersion: "inquiry_wizard_v4", leadCount: 4, leadUsers: 3, leadSessions: 4 },
+    ],
+  );
+});
+
+test("monthly report output for v3-only months stays byte-for-byte identical", async () => {
+  const harness = analyticsReportHarness((request) =>
+    request.dimensions.length === 1
+      ? [
+          {
+            sessionSourceMedium: "instagram / social",
+            sessions: 12,
+            totalUsers: 10,
+            keyEvents: 3,
+          },
+        ]
+      : [
+          {
+            sessionSourceMedium: "instagram / social",
+            landingPage: "/custom-cakes",
+            deviceCategory: "mobile",
+            "customEvent:product_category": "custom_cake",
+            "customEvent:budget_bucket": "150_300",
+            "customEvent:lead_time_bucket": "14_to_30_days",
+            "customEvent:form_version": "inquiry_wizard_v3",
+            eventCount: 3,
+            totalUsers: 3,
+            sessions: 3,
+          },
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/",
+            deviceCategory: "desktop",
+            "customEvent:form_version": "(not set)",
+            eventCount: 4,
+            totalUsers: 4,
+            sessions: 4,
+          },
+        ],
+  );
+
+  const result = await createMonthlyPerformanceReport(
+    ["--start", "2026-02-01", "--end", "2026-02-28"],
+    harness.dependencies,
+  );
+
+  assert.deepEqual(result.leadSummary, { verified: 3, unverified: 4 });
+  assert.equal("verifiedLeadByVersion" in result, false);
+  assert.equal(
+    harness.outputs[0].lines.join("\n"),
+    [
+      "Monthly performance: 2026-02-01 through 2026-02-28",
+      "Production hostname: thesweetfork.com; property timezone: America/Denver",
+      "",
+      "Site acquisition",
+      "Source / medium | Sessions | Users | Key events",
+      "--- | --- | --- | ---",
+      "instagram / social | 12 | 10 | 3",
+      "",
+      "Social acquisition (normalized)",
+      "Platform | Attribution | Sessions | Users | Key events",
+      "--- | --- | --- | --- | ---",
+      "instagram | tagged | 12 | 10 | 3",
+      "",
+      "Verified generate_lead performance (inquiry_wizard_v3): 3",
+      "Source / medium | Landing page | Device | Product | Budget | Lead time | Form version | Leads | Users | Sessions",
+      "--- | --- | --- | --- | --- | --- | --- | --- | --- | ---",
+      "instagram / social | /custom-cakes | mobile | custom_cake | 150_300 | 14_to_30_days | inquiry_wizard_v3 | 3 | 3 | 3",
+      "",
+      "Unverified generate_lead events: 4",
+      "Source / medium | Landing page | Device | Form version | Events | Users | Sessions",
+      "--- | --- | --- | --- | --- | --- | ---",
+      "google / organic | / | desktop | (not set) | 4 | 4 | 4",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("monthly and funnel reports count v4-only months under inquiry_wizard_v4", async () => {
+  const monthlyHarness = analyticsReportHarness((request) =>
+    request.dimensions.length === 1
+      ? [
+          {
+            sessionSourceMedium: "instagram / social",
+            sessions: 25,
+            totalUsers: 20,
+            keyEvents: 7,
+          },
+        ]
+      : [
+          {
+            sessionSourceMedium: "instagram / social",
+            landingPage: "/wedding-cakes",
+            deviceCategory: "mobile",
+            "customEvent:product_category": "wedding_cake",
+            "customEvent:budget_bucket": "500_1000",
+            "customEvent:lead_time_bucket": "30_to_90_days",
+            "customEvent:form_version": "inquiry_wizard_v4",
+            eventCount: 5,
+            totalUsers: 4,
+            sessions: 4,
+          },
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/start-order",
+            deviceCategory: "desktop",
+            "customEvent:product_category": "custom_cake",
+            "customEvent:budget_bucket": "150_300",
+            "customEvent:lead_time_bucket": "14_to_30_days",
+            "customEvent:form_version": "inquiry_wizard_v4",
+            eventCount: 2,
+            totalUsers: 2,
+            sessions: 2,
+          },
+          {
+            sessionSourceMedium: "(direct) / (none)",
+            landingPage: "/",
+            deviceCategory: "mobile",
+            "customEvent:form_version": "(not set)",
+            eventCount: 1,
+            totalUsers: 1,
+            sessions: 1,
+          },
+        ],
+  );
+
+  const monthlyResult = await createMonthlyPerformanceReport(
+    ["--start", "2026-05-01", "--end", "2026-05-31"],
+    monthlyHarness.dependencies,
+  );
+
+  assert.deepEqual(monthlyResult.leadSummary, {
+    verified: 7,
+    unverified: 1,
+    byVersion: {
+      inquiry_wizard_v3: 0,
+      inquiry_wizard_v4: 7,
+    },
+  });
+  assert.deepEqual(monthlyResult.verifiedLeadByVersion, [
+    { formVersion: "inquiry_wizard_v3", leadCount: 0, leadUsers: 0, leadSessions: 0 },
+    { formVersion: "inquiry_wizard_v4", leadCount: 7, leadUsers: 6, leadSessions: 6 },
+  ]);
+  assert.equal(monthlyResult.verifiedLeadPerformance.length, 2);
+  assert.ok(
+    monthlyResult.verifiedLeadPerformance.every(
+      (row) => row.formVersion === "inquiry_wizard_v4" && row.leadStatus === "verified",
+    ),
+  );
+  assert.deepEqual(
+    monthlyResult.unverifiedLeadEvents.map((row) => row.formVersion),
+    ["(not set)"],
+  );
+  const monthlyMarkdown = monthlyHarness.outputs[0].lines.join("\n");
+  assert.match(
+    monthlyMarkdown,
+    /Verified generate_lead performance \(inquiry_wizard_v3, inquiry_wizard_v4\): 7 \(inquiry_wizard_v3: 0, inquiry_wizard_v4: 7\)/,
+  );
+  assert.match(
+    monthlyMarkdown,
+    /Verified generate_lead by form version\nForm version \| Leads \| Users \| Sessions\n--- \| --- \| --- \| ---\ninquiry_wizard_v3 \| 0 \| 0 \| 0\ninquiry_wizard_v4 \| 7 \| 6 \| 6/,
+  );
+  assert.match(monthlyMarkdown, /Unverified generate_lead events: 1/);
+
+  const funnelHarness = analyticsReportHarness(() => [
+    {
+      eventName: "inquiry_started",
+      "customEvent:step_id": "step_1",
+      "customEvent:step_name": "product",
+      "customEvent:form_version": "inquiry_wizard_v4",
+      eventCount: 18,
+      totalUsers: 15,
+      sessions: 16,
+    },
+    {
+      eventName: "inquiry_step_completed",
+      "customEvent:step_id": "step_2",
+      "customEvent:step_name": "event_details",
+      "customEvent:form_version": "inquiry_wizard_v4",
+      eventCount: 11,
+      totalUsers: 10,
+      sessions: 10,
+    },
+    {
+      eventName: "generate_lead",
+      "customEvent:step_id": "step_5",
+      "customEvent:step_name": "contact_submit",
+      "customEvent:form_version": "inquiry_wizard_v4",
+      eventCount: 7,
+      totalUsers: 6,
+      sessions: 6,
+    },
+  ]);
+
+  const funnelResult = await createInquiryFunnelReport(
+    ["--start", "2026-05-01", "--end", "2026-05-31"],
+    funnelHarness.dependencies,
+  );
+
+  assert.deepEqual(
+    funnelResult.rows.map(({ eventName, stepId, formVersion, eventCount }) => ({
+      eventName,
+      stepId,
+      formVersion,
+      eventCount,
+    })),
+    [
+      { eventName: "inquiry_started", stepId: "step_1", formVersion: "inquiry_wizard_v4", eventCount: 18 },
+      { eventName: "inquiry_step_completed", stepId: "step_2", formVersion: "inquiry_wizard_v4", eventCount: 11 },
+      { eventName: "generate_lead", stepId: "step_5", formVersion: "inquiry_wizard_v4", eventCount: 7 },
+    ],
+  );
+});
+
+test("monthly report splits mixed v3 and v4 transition months while keeping unknown or blank versions unverified", async () => {
+  const harness = analyticsReportHarness((request) =>
+    request.dimensions.length === 1
+      ? [
+          {
+            sessionSourceMedium: "google / organic",
+            sessions: 90,
+            totalUsers: 74,
+            keyEvents: 9,
+          },
+        ]
+      : [
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/wedding-cakes",
+            deviceCategory: "mobile",
+            "customEvent:product_category": "wedding_cake",
+            "customEvent:budget_bucket": "500_1000",
+            "customEvent:lead_time_bucket": "30_to_90_days",
+            "customEvent:form_version": "inquiry_wizard_v4",
+            eventCount: 4,
+            totalUsers: 3,
+            sessions: 4,
+          },
+          {
+            sessionSourceMedium: "instagram / social",
+            landingPage: "/custom-cakes",
+            deviceCategory: "mobile",
+            "customEvent:product_category": "custom_cake",
+            "customEvent:budget_bucket": "150_300",
+            "customEvent:lead_time_bucket": "14_to_30_days",
+            "customEvent:form_version": "inquiry_wizard_v4",
+            eventCount: 2,
+            totalUsers: 2,
+            sessions: 2,
+          },
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/custom-cakes",
+            deviceCategory: "desktop",
+            "customEvent:product_category": "custom_cake",
+            "customEvent:budget_bucket": "150_300",
+            "customEvent:lead_time_bucket": "14_to_30_days",
+            "customEvent:form_version": "inquiry_wizard_v3",
+            eventCount: 2,
+            totalUsers: 2,
+            sessions: 2,
+          },
+          {
+            sessionSourceMedium: "facebook / social",
+            landingPage: "/cupcakes",
+            deviceCategory: "mobile",
+            "customEvent:product_category": "cupcakes",
+            "customEvent:budget_bucket": "under_150",
+            "customEvent:lead_time_bucket": "7_to_14_days",
+            "customEvent:form_version": "inquiry_wizard_v3",
+            eventCount: 1,
+            totalUsers: 1,
+            sessions: 1,
+          },
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/",
+            deviceCategory: "desktop",
+            "customEvent:form_version": "(not set)",
+            eventCount: 2,
+            totalUsers: 2,
+            sessions: 2,
+          },
+          {
+            sessionSourceMedium: "(direct) / (none)",
+            landingPage: "/start-order",
+            deviceCategory: "mobile",
+            "customEvent:form_version": "",
+            eventCount: 1,
+            totalUsers: 1,
+            sessions: 1,
+          },
+          {
+            sessionSourceMedium: "google / organic",
+            landingPage: "/start-order",
+            deviceCategory: "desktop",
+            "customEvent:form_version": "inquiry_wizard_v2",
+            eventCount: 3,
+            totalUsers: 3,
+            sessions: 3,
+          },
+        ],
+  );
+
+  const result = await createMonthlyPerformanceReport(
+    ["--start", "2026-04-01", "--end", "2026-04-30"],
+    harness.dependencies,
+  );
+
+  assert.deepEqual(result.leadSummary, {
+    verified: 9,
+    unverified: 6,
+    byVersion: {
+      inquiry_wizard_v3: 3,
+      inquiry_wizard_v4: 6,
+    },
+  });
+  assert.deepEqual(result.verifiedLeadByVersion, [
+    { formVersion: "inquiry_wizard_v3", leadCount: 3, leadUsers: 3, leadSessions: 3 },
+    { formVersion: "inquiry_wizard_v4", leadCount: 6, leadUsers: 5, leadSessions: 6 },
+  ]);
+  assert.deepEqual(
+    result.verifiedLeadPerformance.map((row) => ({
+      formVersion: row.formVersion,
+      leadCount: row.leadCount,
+      leadStatus: row.leadStatus,
+    })),
+    [
+      { formVersion: "inquiry_wizard_v4", leadCount: 4, leadStatus: "verified" },
+      { formVersion: "inquiry_wizard_v4", leadCount: 2, leadStatus: "verified" },
+      { formVersion: "inquiry_wizard_v3", leadCount: 2, leadStatus: "verified" },
+      { formVersion: "inquiry_wizard_v3", leadCount: 1, leadStatus: "verified" },
+    ],
+  );
+  assert.deepEqual(
+    result.unverifiedLeadEvents.map((row) => ({
+      formVersion: row.formVersion,
+      leadCount: row.leadCount,
+      leadStatus: row.leadStatus,
+    })),
+    [
+      { formVersion: "(not set)", leadCount: 2, leadStatus: "unverified" },
+      { formVersion: "", leadCount: 1, leadStatus: "unverified" },
+      { formVersion: "inquiry_wizard_v2", leadCount: 3, leadStatus: "unverified" },
+    ],
+  );
+
+  const markdown = harness.outputs[0].lines.join("\n");
+  assert.match(
+    markdown,
+    /Verified generate_lead performance \(inquiry_wizard_v3, inquiry_wizard_v4\): 9 \(inquiry_wizard_v3: 3, inquiry_wizard_v4: 6\)/,
+  );
+  assert.match(
+    markdown,
+    /Verified generate_lead by form version\nForm version \| Leads \| Users \| Sessions\n--- \| --- \| --- \| ---\ninquiry_wizard_v3 \| 3 \| 3 \| 3\ninquiry_wizard_v4 \| 6 \| 5 \| 6/,
+  );
+  assert.match(markdown, /Unverified generate_lead events: 6/);
 });
 
 test("normalizes tagged and referral-only Facebook and Instagram traffic", () => {

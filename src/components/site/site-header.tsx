@@ -68,6 +68,9 @@ export function SiteHeader({
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const pathname = usePathname();
+  const hideInquiryCta =
+    process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true" &&
+    pathname === "/start-order";
 
   useEffect(() => {
     setOpen(false);
@@ -144,25 +147,31 @@ export function SiteHeader({
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
-          <InquiryCtaLink
-            href={defaultInquiryCta.href}
-            ctaLocation="header_desktop"
-            aria-current={pathname === defaultInquiryCta.href ? "page" : undefined}
-            className="inline-flex h-12 items-center justify-center rounded-full bg-charcoal px-5 text-sm font-semibold tracking-[0.02em] text-ivory shadow-[0_16px_34px_rgba(44,36,27,0.16)] transition duration-200 hover:-translate-y-0.5 hover:bg-charcoal/92"
-          >
-            {defaultInquiryCta.label}
-          </InquiryCtaLink>
+          {hideInquiryCta ? (
+            <span aria-hidden="true" className="block w-[148px]" />
+          ) : (
+            <InquiryCtaLink
+              href={defaultInquiryCta.href}
+              ctaLocation="header_desktop"
+              aria-current={pathname === defaultInquiryCta.href ? "page" : undefined}
+              className="inline-flex h-12 items-center justify-center rounded-full bg-charcoal px-5 text-sm font-semibold tracking-[0.02em] text-ivory shadow-[0_16px_34px_rgba(44,36,27,0.16)] transition duration-200 hover:-translate-y-0.5 hover:bg-charcoal/92"
+            >
+              {defaultInquiryCta.label}
+            </InquiryCtaLink>
+          )}
         </div>
 
         <div className="flex items-center gap-2 lg:hidden">
-          <InquiryCtaLink
-            href={defaultInquiryCta.href}
-            ctaLocation="header_mobile"
-            aria-current={pathname === defaultInquiryCta.href ? "page" : undefined}
-            className="inline-flex h-10 items-center justify-center rounded-full border border-charcoal/16 bg-white px-4 text-sm font-medium text-charcoal transition hover:border-charcoal/28 hover:bg-white/95"
-          >
-            Request a Quote
-          </InquiryCtaLink>
+          {!hideInquiryCta ? (
+            <InquiryCtaLink
+              href={defaultInquiryCta.href}
+              ctaLocation="header_mobile"
+              aria-current={pathname === defaultInquiryCta.href ? "page" : undefined}
+              className="inline-flex h-10 items-center justify-center rounded-full border border-charcoal/16 bg-white px-4 text-sm font-medium text-charcoal transition hover:border-charcoal/28 hover:bg-white/95"
+            >
+              Request a Quote
+            </InquiryCtaLink>
+          ) : null}
           <button
             type="button"
             className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-charcoal/16 bg-white text-charcoal transition hover:border-charcoal/28 hover:bg-white/95"
@@ -233,14 +242,16 @@ export function SiteHeader({
               </nav>
             </div>
 
-            <InquiryCtaLink
-              href={defaultInquiryCta.href}
-              ctaLocation="header_mobile_menu"
-              className="mt-6 inline-flex min-h-14 w-full items-center justify-center rounded-full bg-charcoal px-5 py-4 text-center text-sm font-semibold tracking-[0.02em] text-ivory shadow-soft transition duration-200 active:scale-[0.985]"
-              onClick={() => setOpen(false)}
-            >
-              {defaultInquiryCta.label}
-            </InquiryCtaLink>
+            {!hideInquiryCta ? (
+              <InquiryCtaLink
+                href={defaultInquiryCta.href}
+                ctaLocation="header_mobile_menu"
+                className="mt-6 inline-flex min-h-14 w-full items-center justify-center rounded-full bg-charcoal px-5 py-4 text-center text-sm font-semibold tracking-[0.02em] text-ivory shadow-soft transition duration-200 active:scale-[0.985]"
+                onClick={() => setOpen(false)}
+              >
+                {defaultInquiryCta.label}
+              </InquiryCtaLink>
+            ) : null}
           </div>
         </div>
       </div>

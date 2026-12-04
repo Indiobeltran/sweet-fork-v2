@@ -28,3 +28,6 @@ scratch/gallery-import/**/processed/*
 
 # Local Netlify folder
 .netlify
+
+# Local database backups (must never be committed)
+db-backups/

@@ -7,6 +7,14 @@ import {
   trackAnalyticsEventForRuntime,
 } from "./events";
 
+function isPreviewDebugBuild() {
+  return (
+    process.env.NEXT_PUBLIC_GA_DEBUG_MODE === "true" &&
+    (process.env.NEXT_PUBLIC_DEPLOY_CONTEXT === "deploy-preview" ||
+      process.env.NEXT_PUBLIC_DEPLOY_CONTEXT === "branch-deploy")
+  );
+}
+
 function getBrowserRuntime() {
   if (typeof window === "undefined") {
     return null;
@@ -16,6 +24,7 @@ function getBrowserRuntime() {
     measurementId: process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
     nodeEnv: process.env.NODE_ENV,
     pathname: window.location.pathname,
+    previewDebugMode: isPreviewDebugBuild(),
   };
 }
 
