@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
@@ -152,5 +153,53 @@ describe("public SEO policy", () => {
     const serialized = serializeJsonLd(value);
     assert.doesNotMatch(serialized, /<\/script>/i);
     assert.deepEqual(JSON.parse(serialized), value);
+  });
+
+  it("enforces one-hop apex HTTPS edge redirects, middleware canonical 308s, HSTS includeSubDomains, and root canonical alignment", async () => {
+    const [netlifyToml, nextConfig, middlewareSource, seoSource, pricingPageSource, sitemapSource] =
+      await Promise.all([
+        readFile(new URL("../../netlify.toml", import.meta.url), "utf8"),
+        readFile(new URL("../../next.config.ts", import.meta.url), "utf8"),
+        readFile(new URL("../middleware.ts", import.meta.url), "utf8"),
+        readFile(new URL("./seo.ts", import.meta.url), "utf8"),
+        readFile(new URL("../app/(site)/pricing/page.tsx", import.meta.url), "utf8"),
+        readFile(new URL("../app/sitemap.ts", import.meta.url), "utf8"),
+      ]);
+
+    for (const fromUrl of [
+      "http://www.thesweetfork.com/*",
+      "https://www.thesweetfork.com/*",
+      "http://thesweetfork.com/*",
+    ]) {
+      const escaped = fromUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      assert.match(
+        netlifyToml,
+        new RegExp(
+          `\\[\\[redirects\\]\\][\\s\\S]*?from = "${escaped}"\\s+to = "https://thesweetfork\\.com/:splat"\\s+status = 301\\s+force = true`,
+        ),
+      );
+    }
+
+    assert.match(nextConfig, /value:\s*"max-age=31536000; includeSubDomains"/);
+    assert.match(nextConfig, /value:\s*"www\.thesweetfork\.com"/);
+    assert.match(nextConfig, /destination:\s*"https:\/\/thesweetfork\.com\/:path\*"/);
+
+    assert.match(
+      middlewareSource,
+      /buildCanonicalTrailingSlashRedirectUrl\(\s*request\.nextUrl\.pathname,\s*request\.nextUrl\.search,\s*\)/,
+    );
+    assert.match(
+      middlewareSource,
+      /request\.nextUrl\.pathname === "\/category\/"[\s\S]*?retiredUrlMiddlewareResponse\(\)[\s\S]*?buildCanonicalTrailingSlashRedirectUrl/,
+    );
+    assert.match(
+      middlewareSource,
+      /if \(isPreviewOrTemporaryHost\(getRequestHostname\(request\)\)\) \{\s*response\.headers\.set\("X-Robots-Tag", "noindex, nofollow"\);\s*\}\s*return response;/,
+    );
+
+    assert.match(seoSource, /const canonicalUrl = buildCanonicalUrl\("\/"\)/);
+    assert.match(sitemapSource, /url:\s*buildCanonicalUrl\(route\)/);
+    assert.match(seoSource, /"\/pricing":\s*"Custom Cake & Dessert Prices in Centerville, UT"/);
+    assert.match(pricingPageSource, /title:\s*"Custom Cake & Dessert Prices in Centerville, UT"/);
   });
 });

@@ -1329,7 +1329,7 @@ export function StartOrderWizard({
               />
             </div>
             {currentStep === 0 ? (
-              <div className="space-y-4 sm:space-y-8">
+              <div className="flex flex-col gap-4 sm:gap-8">
                 <div className="hidden gap-3 rounded-[2rem] border border-charcoal/8 bg-cream/60 p-4 sm:grid sm:grid-cols-[1fr_auto] sm:items-center sm:p-5">
                   <div className="space-y-2">
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
@@ -1528,7 +1528,7 @@ export function StartOrderWizard({
                             ref={index === 0 ? registerFieldRef("budgetRange") : undefined}
                             aria-pressed={selected}
                             className={cn(
-                              "min-h-11 rounded-full border px-3.5 py-2 text-center text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50 sm:px-4",
+                              "min-h-11 rounded-full border px-2.5 py-2 text-center text-[13px] font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50 sm:px-4 sm:text-sm",
                               isLastOdd && "col-span-2 sm:col-span-1",
                               selected
                                 ? "border-charcoal bg-charcoal text-ivory"
@@ -1566,8 +1566,9 @@ export function StartOrderWizard({
                     >
                       <span className="min-w-0">
                         <span id="budget-flexibility-label" className="font-medium text-charcoal">
-                          Budget flexibility:
-                        </span>{" "}
+                          Budget flexibility
+                        </span>
+                        <span className="font-medium text-charcoal">:</span>{" "}
                         <span className="text-charcoal/70">
                           {getBudgetFlexibilityLabel(values.budgetFlexibility)}
                         </span>
@@ -1584,52 +1585,57 @@ export function StartOrderWizard({
                       </span>
                     </button>
 
-                    {isBudgetFlexibilityOpen ? (
+                    <div
+                      id="budget-flexibility-panel"
+                      hidden={!isBudgetFlexibilityOpen}
+                      className={cn(
+                        "mt-2.5 border-t border-charcoal/8 pt-3",
+                        !isBudgetFlexibilityOpen && "hidden",
+                      )}
+                    >
                       <div
-                        id="budget-flexibility-panel"
-                        className="mt-2.5 border-t border-charcoal/8 pt-3"
+                        className="grid gap-2.5 md:grid-cols-3"
+                        role="group"
+                        aria-labelledby="budget-flexibility-label"
+                        aria-describedby={
+                          errors.budgetFlexibility
+                            ? getErrorDescriptionId("budgetFlexibility")
+                            : undefined
+                        }
                       >
-                        <div
-                          className="grid gap-2.5 md:grid-cols-3"
-                          role="group"
-                          aria-labelledby="budget-flexibility-label"
-                          aria-describedby={
-                            errors.budgetFlexibility
-                              ? getErrorDescriptionId("budgetFlexibility")
-                              : undefined
-                          }
-                        >
-                          {budgetFlexibilityOptions.map((option, index) => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              ref={index === 0 ? registerFieldRef("budgetFlexibility") : undefined}
-                              aria-pressed={values.budgetFlexibility === option.value}
+                        {budgetFlexibilityOptions.map((option, index) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            ref={index === 0 ? registerFieldRef("budgetFlexibility") : undefined}
+                            aria-pressed={values.budgetFlexibility === option.value}
+                            className={cn(
+                              "rounded-[1.25rem] border px-3.5 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50",
+                              values.budgetFlexibility === option.value
+                                ? "border-charcoal bg-charcoal text-ivory"
+                                : "border-charcoal/10 bg-white hover:border-charcoal/30",
+                              errors.budgetFlexibility && "border-rose-300 bg-rose-50/70",
+                            )}
+                            onClick={() => {
+                              setShowBudgetFlexibility(true);
+                              setFieldValue("budgetFlexibility", option.value);
+                            }}
+                          >
+                            <p className="text-sm font-semibold">{option.label}</p>
+                            <p
                               className={cn(
-                                "rounded-[1.25rem] border px-3.5 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/50",
+                                "mt-1 text-xs leading-5 sm:text-sm sm:leading-6",
                                 values.budgetFlexibility === option.value
-                                  ? "border-charcoal bg-charcoal text-ivory"
-                                  : "border-charcoal/10 bg-white hover:border-charcoal/30",
-                                errors.budgetFlexibility && "border-rose-300 bg-rose-50/70",
+                                  ? "text-ivory/75"
+                                  : "text-charcoal/65",
                               )}
-                              onClick={() => setFieldValue("budgetFlexibility", option.value)}
                             >
-                              <p className="text-sm font-semibold">{option.label}</p>
-                              <p
-                                className={cn(
-                                  "mt-1 text-xs leading-5 sm:text-sm sm:leading-6",
-                                  values.budgetFlexibility === option.value
-                                    ? "text-ivory/75"
-                                    : "text-charcoal/65",
-                                )}
-                              >
-                                {option.note}
-                              </p>
-                            </button>
-                          ))}
-                        </div>
+                              {option.note}
+                            </p>
+                          </button>
+                        ))}
                       </div>
-                    ) : null}
+                    </div>
 
                     <InlineError
                       id={getErrorDescriptionId("budgetFlexibility")}

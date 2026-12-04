@@ -37,13 +37,19 @@ export async function middleware(request: NextRequest) {
   }
 
   if (request.nextUrl.pathname.length > 1 && request.nextUrl.pathname.endsWith("/")) {
-    return NextResponse.redirect(
+    const response = NextResponse.redirect(
       buildCanonicalTrailingSlashRedirectUrl(
         request.nextUrl.pathname,
         request.nextUrl.search,
       ),
       308,
     );
+
+    if (isPreviewOrTemporaryHost(getRequestHostname(request))) {
+      response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+
+    return response;
   }
 
   const response = request.nextUrl.pathname.startsWith("/admin")
