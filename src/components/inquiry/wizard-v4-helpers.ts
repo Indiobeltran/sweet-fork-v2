@@ -830,6 +830,90 @@ export function validateWizardV4Step(
   return errors;
 }
 
+const V4_COUNT_FIELD_NOUNS: Record<string, string> = {
+  servings: "servings",
+  weddingServings: "servings",
+  cupcakeCount: "cupcakes",
+  cookieCount: "cookies",
+  macaronCount: "macarons",
+  kitCount: "kits",
+};
+
+const V4_ITEM_FIELD_KEY_PATTERN = /^orderItems\.(\d+)\.([A-Za-z]+)$/;
+
+/** The answer an error key points at, read from the wizard values (used to tell "empty" from "invalid"). */
+export function getV4ErrorFieldValue(values: InquiryFormValues, key: string): unknown {
+  const itemMatch = V4_ITEM_FIELD_KEY_PATTERN.exec(key);
+  if (itemMatch) {
+    const item = values.orderItems[Number(itemMatch[1])];
+    if (!item) {
+      return undefined;
+    }
+    if (itemMatch[2] === "weddingServings") {
+      return item.weddingServings ?? item.servings;
+    }
+    return (item as Record<string, unknown>)[itemMatch[2]];
+  }
+
+  if (key === "orderItems") {
+    return values.orderItems.length > 0 ? values.orderItems : undefined;
+  }
+
+  return (values as Record<string, unknown>)[key];
+}
+
+export function hasV4ErrorFieldValue(values: InquiryFormValues, key: string): boolean {
+  const value = getV4ErrorFieldValue(values, key);
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) =>
+      typeof entry === "string" ? entry.trim().length > 0 : Boolean(entry),
+    );
+  }
+  return value !== undefined && value !== null;
+}
+
+/**
+ * Customer-facing wording for a validation error, applied only when an error is shown in the v4 UI.
+ * The stored error map keeps the validator's message, so analytics error codes and the payload are unchanged.
+ */
+export function getV4ErrorDisplayMessage(
+  key: string,
+  message: string,
+  values: InquiryFormValues,
+): string {
+  if (key === "orderItems") {
+    return "Pick at least one dessert to continue.";
+  }
+
+  const hasValue = hasV4ErrorFieldValue(values, key);
+  const itemMatch = V4_ITEM_FIELD_KEY_PATTERN.exec(key);
+  if (itemMatch && V4_COUNT_FIELD_NOUNS[itemMatch[2]] && !hasValue) {
+    return `Choose how many ${V4_COUNT_FIELD_NOUNS[itemMatch[2]]}.`;
+  }
+
+  switch (key) {
+    case "deliveryZip":
+      return hasValue
+        ? "Enter a 5-digit ZIP code, like 84014."
+        : "Add the ZIP code for delivery.";
+    case "customerName":
+      return hasValue ? "Add your full name." : "Add your name.";
+    case "customerEmail":
+      return hasValue
+        ? "Check the email for a typo. It should look like name@example.com."
+        : "Add your email address.";
+    case "customerPhone":
+      return hasValue
+        ? "Enter a phone number with area code, like (801) 555-0123."
+        : "Add a phone number with area code.";
+    default:
+      return message;
+  }
+}
+
 export function isErrorForStepIdV4(
   fieldKey: string,
   stepId: InquiryWizardV4StepId,

@@ -109,6 +109,7 @@ const {
   getStepCompletedAnalyticsParamsV4,
   getStepErrorMessageV4,
   getV4BudgetGuidance,
+  getV4ErrorDisplayMessage,
   getV4DessertCardDetails,
   getV4FlavorChipsForProduct,
   isPreviewDryRunSubmissionResponse,
@@ -746,6 +747,61 @@ describe("Analytics v4 parity and flag-gated version contract", () => {
   });
 });
 
+describe("Wizard v4 customer-facing error copy", () => {
+  it("remaps validator messages at display time without changing them", () => {
+    const values = createInitialWizardV4Values();
+
+    assert.equal(
+      getV4ErrorDisplayMessage("orderItems", "Select at least one product to continue.", values),
+      "Pick at least one dessert to continue.",
+    );
+    assert.equal(
+      getV4ErrorDisplayMessage("customerEmail", "Enter a valid email address.", {
+        ...values,
+        customerEmail: "jordan@example",
+      }),
+      "Check the email for a typo. It should look like name@example.com.",
+    );
+    assert.equal(
+      getV4ErrorDisplayMessage("customerPhone", "Enter a valid phone number with area code.", {
+        ...values,
+        customerPhone: "555",
+      }),
+      "Enter a phone number with area code, like (801) 555-0123.",
+    );
+    assert.equal(
+      getV4ErrorDisplayMessage("deliveryZip", "Delivery requests need a ZIP code.", values),
+      "Add the ZIP code for delivery.",
+    );
+    // Unknown keys keep the validator's own message.
+    assert.equal(
+      getV4ErrorDisplayMessage("eventDate", "Choose your event date.", values),
+      "Choose your event date.",
+    );
+  });
+
+  it("asks how many when a count is empty, and keeps the minimum message for a low count", () => {
+    const empty = {
+      ...createInitialWizardV4Values(),
+      orderItems: [{ productType: "cupcakes" as const }],
+    } as InquiryFormValues;
+    const low = {
+      ...empty,
+      orderItems: [{ productType: "cupcakes" as const, cupcakeCount: 6 }],
+    } as InquiryFormValues;
+    const minimumMessage = "Cupcakes start at 1 dozen (12).";
+
+    assert.equal(
+      getV4ErrorDisplayMessage("orderItems.0.cupcakeCount", minimumMessage, empty),
+      "Choose how many cupcakes.",
+    );
+    assert.equal(
+      getV4ErrorDisplayMessage("orderItems.0.cupcakeCount", minimumMessage, low),
+      minimumMessage,
+    );
+  });
+});
+
 describe("Wizard v4 source contracts", () => {
   it("verifies start-order-wizard-v4.tsx and wizard-v4-steps.tsx structural safety rules", async () => {
     const wizardUrl = new URL("./start-order-wizard-v4.tsx", import.meta.url);
@@ -774,7 +830,7 @@ describe("Wizard v4 source contracts", () => {
 
     // Instagram is an optional, visible field on the review step (never required)
     assert.match(stepsSource, /id="v4-instagram-handle"/);
-    assert.match(stepsSource, /Instagram \(Optional\)/);
+    assert.match(stepsSource, /Instagram \(optional\)/);
 
     // Customer-facing copy speaks in the owner's first person. The only "Melissa" left is the
     // customer's own greeting in the email fallback draft.

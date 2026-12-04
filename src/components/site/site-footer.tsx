@@ -25,8 +25,8 @@ export function SiteFooter({ legalLinks, site }: Readonly<SiteFooterProps>) {
     // replaces the full footer, and on mobile it reserves room for the fixed Back/Continue bar so
     // nothing sits hidden underneath it.
     return (
-      <footer className="border-t border-charcoal/8 bg-ivory pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-4 text-charcoal lg:pb-6 lg:pt-5">
-        <div className="section-shell flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-charcoal/62">
+      <footer className="border-t border-charcoal/8 bg-ivory pb-[calc(var(--v4-action-bar-height,calc(5.75rem+env(safe-area-inset-bottom)))+0.75rem)] pt-4 text-charcoal lg:pb-6 lg:pt-5">
+        <div className="section-shell flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[13px] text-charcoal/68">
           <p>
             {site.name} · {site.location}
           </p>

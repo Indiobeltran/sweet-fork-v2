@@ -58,6 +58,50 @@ A lifecycle review of the Board (inquiry, quoted, baking, picked up, close out) 
 - Existing orders that already carry the wizard text in `internal_summary` stop sending it to Square on the next push. Their stored value only changes on the next sheet save.
 - Pinned notes created earlier from the wizard summary stay as they are.
 - Storing time, venue and allergy in their own columns at submit time remains a possible follow-up.
+## 2026-12-04 - v4 Inquiry Wizard Polish Pass: Fixed Action Bar, Earned Errors, One-Tap Send
+
+### Status
+
+Implemented on `claude/kind-heisenberg-y5vgsn` (UI only). The payload, the validators, the analytics event names and parameters, and the protected submit files are unchanged.
+
+### Context
+
+Phone testing found four problems that could lose a lead:
+
+- The Back/Continue/Send bar switched between fixed and inline when a field gained or lost focus, so a tap on Send could land on a moving bar and be lost.
+- Errors appeared all at once, both in a top alert and under the fields, and moved the page.
+- Step changes could land with the tracker hidden under the sticky header.
+- Labels, small text and selected states were inconsistent.
+
+### Decision
+
+- **Action bar.** It renders outside the `overflow-hidden` card. On phone it is always `position: fixed`, and `visualViewport` lifts it above the on-screen keyboard. While a pointer is down on the bar its position is frozen until the click lands. Its height is published as `--v4-action-bar-height`, and the slim `/start-order` footer reserves that space. On desktop the bar is sticky at the bottom of the form column.
+- **Errors are earned.** Validator messages stay raw in the `errors` state, so GA error codes from `getInquiryValidationErrorCode` do not change. A separate `revealedErrorKeys` set decides what is shown:
+  - A field's error is revealed on blur, once that field has a value.
+  - All of a step's errors are revealed on a Continue/Send attempt.
+  - Errors for invalid saved values are revealed on draft restore.
+  - Customer-facing copy is remapped only at display time (`getV4ErrorDisplayMessage` in the v4 helpers).
+  - The top `StepAlert` is gone. A failed attempt scrolls the first invalid field below the sticky header and focuses it.
+  - Blur errors are announced once through a single polite live region.
+  - On step 1, the error takes the intro line's place.
+- **Send.** The pending state is set synchronously at the start of the click and guarded by a ref. Send stays enabled and reads "Sending...".
+- **Landing.** A step change scrolls the wizard top to just below the measured sticky-header height and focuses the step heading. On desktop, `/start-order` slides the header's utility row away after scrolling, using a transform so content does not shift.
+- **Labels and states.**
+  - v4-local sentence-case 14px labels and a lowercase "(optional)" mark; the shared `Label` is unchanged.
+  - No v4 text under 13px.
+  - Every selected chip or card is a dark fill with a check and `aria-pressed`.
+- **Review.** It comes first on step 5, with labelled lines and an Edit control for contact. Contact values in the review stay on one line, so the summary never grows while the customer types below it.
+- **Tests.** `@playwright/test` (devDependency only) with `npm run test:e2e`. It covers the bar, layout shift, landing and single-send checks at 390x844 and 1280x800, against a local mock of the menu tables. Every `/api/inquiries` call is intercepted.
+
+### Options Considered
+
+- **Remap error messages inside the validators.** Rejected: it would change GA validation error codes and touch protected files.
+- **Hide the bar while the keyboard is open.** Rejected in favor of lifting it with `visualViewport`, so Send stays reachable.
+- **Shrink the header height on scroll.** Rejected: changing a sticky element's height shifts content. A transform does not.
+
+### Consequences
+
+Rollback is reverting the merge commit. The e2e suite needs a local `next dev`; it is not part of `npm test` or the Netlify build.
 
 ## 2026-12-04 - Slim Footer On The v4 Inquiry Wizard And Clearer Color Wording
 

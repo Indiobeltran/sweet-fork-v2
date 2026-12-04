@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FocusEvent,
+  type ReactNode,
+} from "react";
 import {
   AlertCircle,
   Check,
@@ -34,10 +41,13 @@ import {
   getFieldErrorClass,
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
-import { InlineError, StatRow } from "@/components/inquiry/wizard-ui";
+import { StatRow } from "@/components/inquiry/wizard-ui";
+import {
+  V4FieldLabel,
+  V4InlineError,
+} from "@/components/inquiry/wizard-v4-field";
 import { bakeryAllergenDisclosure } from "@/lib/content/allergen-policy";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -64,6 +74,7 @@ import {
 import {
   MAX_INSPIRATION_LINKS,
   MAX_INSPIRATION_LINKS_TEXT_LENGTH,
+  getInvalidInspirationLinkIndex,
   normalizeInspirationLinks,
 } from "@/lib/validations/inspiration-links";
 import type {
@@ -137,23 +148,6 @@ export function isV4OrderItemReady(item: InquiryProductItem): boolean {
   }
 }
 
-function V4FieldLabel({
-  children,
-  required = false,
-  ...props
-}: ComponentProps<typeof Label> & { required?: boolean }) {
-  return (
-    <Label {...props}>
-      <span>{children}</span>
-      {required ? (
-        <span className="ml-1 text-rose-700" aria-label="required">
-          *
-        </span>
-      ) : null}
-    </Label>
-  );
-}
-
 function ChoiceChip({
   active,
   children,
@@ -181,6 +175,9 @@ function ChoiceChip({
         className,
       )}
     >
+      {active ? (
+        <Check className="-ml-1 mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      ) : null}
       {children}
     </button>
   );
@@ -208,6 +205,58 @@ function DisclosureButton({
       <span aria-hidden="true">{open ? "−" : "+"}</span>
       <span>{label.replace(/^\+\s*/, "")}</span>
     </button>
+  );
+}
+
+function countValidInspirationLinks(links: string[]): number {
+  return normalizeInspirationLinks(links).filter(
+    (link) => getInvalidInspirationLinkIndex([link]) === -1,
+  ).length;
+}
+
+// The allergy note is stored on one line (it becomes one line of the request), so line breaks
+// typed or pasted here are turned into spaces as the customer types.
+function toSingleLine(value: string): string {
+  return value.replace(/[ \t]*[\r\n]+[ \t]*/g, " ");
+}
+
+function AutoGrowTextarea({
+  value,
+  onValueChange,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Textarea>, "onChange" | "rows" | "value"> & {
+  value: string;
+  onValueChange: (value: string) => void;
+}) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) {
+      return;
+    }
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [value]);
+
+  return (
+    <Textarea
+      {...props}
+      ref={textareaRef}
+      rows={3}
+      value={value}
+      onChange={(event) => onValueChange(toSingleLine(event.target.value))}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+        }
+      }}
+      className={cn(
+        "min-h-[88px] resize-none overflow-hidden scroll-mb-28 text-base leading-6",
+        className,
+      )}
+    />
   );
 }
 
@@ -243,9 +292,27 @@ export function SelectDessertsStepV4({
 }) {
   return (
     <div className="space-y-3 sm:space-y-5">
-      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
-        Pick everything you&apos;d like quoted. One request can cover your whole dessert table.
-      </p>
+      {/* The error takes the intro's place (same box), so it is visible right above the cards
+          after a failed Continue and nothing on the page moves. */}
+      <div className="grid">
+        <p
+          className={cn(
+            "text-[13px] leading-[1.35] text-charcoal/70 [grid-area:1/1] sm:text-sm sm:leading-6",
+            errors.orderItems && "invisible",
+          )}
+          aria-hidden={errors.orderItems ? true : undefined}
+        >
+          Pick everything you&apos;d like quoted. One request can cover your whole dessert table.
+        </p>
+        {errors.orderItems ? (
+          <p
+            id={getErrorDescriptionId("orderItems")}
+            className="self-center text-sm font-medium leading-5 text-rose-700 [grid-area:1/1]"
+          >
+            {errors.orderItems}
+          </p>
+        ) : null}
+      </div>
 
       <div
         role="group"
@@ -304,7 +371,7 @@ export function SelectDessertsStepV4({
 
               <div
                 className={cn(
-                  "mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-5",
+                  "mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] leading-5",
                   selected ? "text-ivory/75" : "text-charcoal/62",
                 )}
               >
@@ -320,12 +387,7 @@ export function SelectDessertsStepV4({
         })}
       </div>
 
-      <InlineError
-        id={getErrorDescriptionId("orderItems")}
-        message={errors.orderItems}
-      />
-
-      <p className="text-xs leading-5 text-charcoal/62">
+      <p className="text-[13px] leading-5 text-charcoal/62">
         Starting prices. Orders need at least 2 weeks notice, and wedding cakes 4 to 6
         weeks. Your quote reflects servings, design, and delivery.
       </p>
@@ -357,7 +419,7 @@ export function EventDetailsStepV4({
   ) => void;
   onFulfillmentMethodChange: (method: FulfillmentMethod) => void;
   onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
-  onBlurValidate: () => void;
+  onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
 }) {
   const isPresetEventType = (EVENT_TYPE_CHIPS as readonly string[]).includes(
     values.eventType,
@@ -387,7 +449,7 @@ export function EventDetailsStepV4({
 
   return (
     <div className="space-y-6 sm:space-y-7">
-      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+      <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
         Your date and guest count shape the quote.
       </p>
 
@@ -465,7 +527,7 @@ export function EventDetailsStepV4({
           </div>
         ) : null}
 
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("eventType")}
           message={errors.eventType}
         />
@@ -496,7 +558,7 @@ export function EventDetailsStepV4({
               errors.eventDate ? getErrorDescriptionId("eventDate") : undefined
             }
           />
-          <InlineError
+          <V4InlineError
             id={getErrorDescriptionId("eventDate")}
             message={errors.eventDate}
           />
@@ -504,7 +566,7 @@ export function EventDetailsStepV4({
 
         <div className="space-y-1.5">
           <V4FieldLabel htmlFor="v4-guest-count">
-            How many guests? (Optional)
+            How many guests? (optional)
           </V4FieldLabel>
           <Input
             id="v4-guest-count"
@@ -530,7 +592,7 @@ export function EventDetailsStepV4({
               errors.guestCount ? getErrorDescriptionId("guestCount") : undefined
             }
           />
-          <InlineError
+          <V4InlineError
             id={getErrorDescriptionId("guestCount")}
             message={errors.guestCount}
           />
@@ -554,7 +616,7 @@ export function EventDetailsStepV4({
         <V4FieldLabel id="v4-fulfillment-label">Pickup or delivery</V4FieldLabel>
         <p
           id="v4-fulfillment-help"
-          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+          className="text-[13px] leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
           Pickup is in Centerville, with details shared after booking. I deliver across
           Davis County, Salt Lake County, and nearby Weber County.
@@ -641,7 +703,7 @@ export function EventDetailsStepV4({
                     : undefined
                 }
               />
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId("deliveryZip")}
                 message={errors.deliveryZip}
               />
@@ -649,7 +711,7 @@ export function EventDetailsStepV4({
 
             <div className="space-y-1.5">
               <V4FieldLabel htmlFor="v4-venue-address">
-                Delivery address or venue (Optional)
+                Delivery address or venue (optional)
               </V4FieldLabel>
               <Input
                 id="v4-venue-address"
@@ -669,7 +731,7 @@ export function EventDetailsStepV4({
               />
               <p
                 id="v4-venue-address-help"
-                className="text-xs leading-5 text-charcoal/62"
+                className="text-[13px] leading-5 text-charcoal/62"
               >
                 A venue name, street address, or city is enough for a first quote.
               </p>
@@ -685,7 +747,7 @@ export function EventDetailsStepV4({
         </V4FieldLabel>
         <p
           id="v4-budget-range-help"
-          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+          className="text-[13px] leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
           {budgetGuidance.startingPricesLine
             ? `${budgetGuidance.startingPricesLine} `
@@ -719,13 +781,13 @@ export function EventDetailsStepV4({
           {budgetGuidance.belowRangeNote ? (
             <p
               id="v4-budget-range-note"
-              className="rounded-[1rem] border border-gold/35 bg-cream/60 px-3.5 py-2.5 text-xs leading-5 text-charcoal/80 sm:text-sm sm:leading-6"
+              className="rounded-[1rem] border border-gold/35 bg-cream/60 px-3.5 py-2.5 text-[13px] leading-5 text-charcoal/80 sm:text-sm sm:leading-6"
             >
               {budgetGuidance.belowRangeNote}
             </p>
           ) : null}
         </div>
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("budgetRange")}
           message={errors.budgetRange}
         />
@@ -761,28 +823,41 @@ export function EventDetailsStepV4({
                 aria-pressed={active}
                 onClick={() => onFieldChange("budgetFlexibility", option.value)}
                 className={cn(
-                  "flex min-h-[44px] flex-col justify-start rounded-[1.15rem] border px-3.5 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                  "flex min-h-[44px] items-start justify-between gap-2 rounded-[1.15rem] border px-3.5 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
                   active
                     ? "border-charcoal bg-charcoal text-ivory shadow-soft"
                     : "border-charcoal/14 bg-white text-charcoal hover:border-charcoal/32 hover:bg-cream/35",
                 )}
               >
-                <span className="text-sm font-medium leading-snug">
-                  {option.label}
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm font-medium leading-snug">
+                    {option.label}
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-0.5 text-[13px] leading-5",
+                      active ? "text-ivory/80" : "text-charcoal/65",
+                    )}
+                  >
+                    {option.note}
+                  </span>
                 </span>
                 <span
+                  aria-hidden="true"
                   className={cn(
-                    "mt-0.5 text-xs leading-4",
-                    active ? "text-ivory/75" : "text-charcoal/60",
+                    "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                    active
+                      ? "border-gold bg-gold text-charcoal"
+                      : "border-charcoal/20 text-transparent",
                   )}
                 >
-                  {option.note}
+                  <Check className="h-3 w-3" />
                 </span>
               </button>
             );
           })}
         </div>
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("budgetFlexibility")}
           message={errors.budgetFlexibility}
         />
@@ -791,11 +866,11 @@ export function EventDetailsStepV4({
       {/* Preferred pickup or delivery time */}
       <div className="space-y-2.5">
         <V4FieldLabel id="v4-time-window-label">
-          Preferred pickup or delivery time (Optional)
+          Preferred pickup or delivery time (optional)
         </V4FieldLabel>
         <p
           id="v4-time-window-help"
-          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+          className="text-[13px] leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
           An approximate window helps me plan pickup or delivery. You can change
           this later.
@@ -804,7 +879,7 @@ export function EventDetailsStepV4({
           role="group"
           aria-labelledby="v4-time-window-label"
           aria-describedby="v4-time-window-help"
-          className="flex flex-wrap gap-2"
+          className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
         >
           {TIME_WINDOW_OPTIONS.map((option) => {
             const active = logistics.timeWindow === option.value;
@@ -817,6 +892,7 @@ export function EventDetailsStepV4({
                     timeWindow: active ? undefined : option.value,
                   })
                 }
+                className="w-full px-3 sm:w-auto sm:px-4"
               >
                 {option.label}
               </ChoiceChip>
@@ -855,7 +931,7 @@ function CustomizeItemSectionV4({
     patch: Partial<InquiryProductItem>,
   ) => void;
   onManualCountEdit: (productType: ProductType) => void;
-  onBlurValidate: () => void;
+  onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
   resetEpoch: number;
 }) {
   const productLabel = getV4ProductName(item.productType, catalogItem?.name);
@@ -992,7 +1068,7 @@ function CustomizeItemSectionV4({
             {productLabel}
           </p>
           {ready ? (
-            <p className="mt-0.5 text-xs text-charcoal/60">
+            <p className="mt-0.5 text-[13px] text-charcoal/60">
               {formatSelectedItemSummary(item)}
             </p>
           ) : null}
@@ -1000,7 +1076,7 @@ function CustomizeItemSectionV4({
         <div className="flex shrink-0 items-center gap-2.5">
           <span
             className={cn(
-              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium",
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-medium",
               ready
                 ? "bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200"
                 : countError
@@ -1009,7 +1085,7 @@ function CustomizeItemSectionV4({
             )}
           >
             {ready ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-            <span>{ready ? "Ready" : isCake ? "Add servings" : "Add a count"}</span>
+            <span>{ready ? "Ready" : "Choose how many"}</span>
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -1109,12 +1185,12 @@ function CustomizeItemSectionV4({
               {isSmartDefaulted ? (
                 <p
                   id={`v4-${item.productType}-smart-help`}
-                  className="text-xs leading-5 text-charcoal/65"
+                  className="text-[13px] leading-5 text-charcoal/65"
                 >
                   Based on your guest count. Change it anytime.
                 </p>
               ) : null}
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId(countErrorKey)}
                 message={countError}
               />
@@ -1161,7 +1237,7 @@ function CustomizeItemSectionV4({
               />
               <p
                 id="v4-wedding-servings-help"
-                className="text-xs leading-5 text-charcoal/65"
+                className="text-[13px] leading-5 text-charcoal/65"
               >
                 {weddingStartingAmount !== undefined
                   ? `Wedding cakes start at $${weddingStartingAmount.toLocaleString("en-US")}. `
@@ -1171,12 +1247,12 @@ function CustomizeItemSectionV4({
               {isSmartDefaulted ? (
                 <p
                   id="v4-wedding-smart-help"
-                  className="text-xs leading-5 text-charcoal/65"
+                  className="text-[13px] leading-5 text-charcoal/65"
                 >
                   Based on your guest count. Change it anytime.
                 </p>
               ) : null}
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId(countErrorKey)}
                 message={countError}
               />
@@ -1291,7 +1367,7 @@ function CustomizeItemSectionV4({
                   }
                 />
               ) : null}
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId(countErrorKey)}
                 message={countError}
               />
@@ -1355,17 +1431,17 @@ function CustomizeItemSectionV4({
                   <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId(countErrorKey)}
                 message={countError}
               />
             </div>
           ) : null}
 
-          {/* Flavor (Optional) */}
+          {/* Flavor (optional) */}
           <div className="space-y-2.5">
             <V4FieldLabel htmlFor={`v4-${item.productType}-flavor-other`}>
-              Flavor (Optional)
+              Flavor (optional)
             </V4FieldLabel>
             {flavorChips.length > 0 ? (
               <div
@@ -1403,16 +1479,16 @@ function CustomizeItemSectionV4({
                   : undefined
               }
             />
-            <InlineError
+            <V4InlineError
               id={getErrorDescriptionId(`${prefix}.flavorNotes`)}
               message={errors[`${prefix}.flavorNotes`]}
             />
           </div>
 
-          {/* Design notes for this item (Optional) */}
+          {/* Design notes for this item (optional) */}
           <div className="space-y-1.5">
             <V4FieldLabel htmlFor={`v4-${item.productType}-design-notes`}>
-              Design notes for this item (Optional)
+              Design notes for this item (optional)
             </V4FieldLabel>
             <Textarea
               id={`v4-${item.productType}-design-notes`}
@@ -1437,7 +1513,7 @@ function CustomizeItemSectionV4({
                   : undefined
               }
             />
-            <InlineError
+            <V4InlineError
               id={getErrorDescriptionId(`${prefix}.designNotes`)}
               message={errors[`${prefix}.designNotes`]}
             />
@@ -1447,7 +1523,7 @@ function CustomizeItemSectionV4({
           {item.inspirationNotes ? (
             <div className="space-y-1.5 rounded-[1.25rem] border border-gold/30 bg-cream/55 p-3.5">
               <V4FieldLabel htmlFor={`v4-${item.productType}-gallery-design`}>
-                Saved gallery design (Optional)
+                Saved gallery design (optional)
               </V4FieldLabel>
               <Textarea
                 id={`v4-${item.productType}-gallery-design`}
@@ -1465,7 +1541,7 @@ function CustomizeItemSectionV4({
                   getFieldErrorClass(errors[`${prefix}.inspirationNotes`]),
                 )}
               />
-              <InlineError
+              <V4InlineError
                 id={getErrorDescriptionId(`${prefix}.inspirationNotes`)}
                 message={errors[`${prefix}.inspirationNotes`]}
               />
@@ -1478,7 +1554,7 @@ function CustomizeItemSectionV4({
               {isCake ? (
                 <DisclosureButton
                   open={cakeDetailsOpen}
-                  label="+ Tiers, shape and icing"
+                  label="+ Tiers, shape and icing (optional)"
                   controlsId={`v4-${item.productType}-cake-details`}
                   onToggle={() => setCakeDetailsOpen((current) => !current)}
                 />
@@ -1504,7 +1580,7 @@ function CustomizeItemSectionV4({
               >
                 <div className="space-y-1.5">
                   <V4FieldLabel htmlFor={`v4-${item.productType}-tiers`}>
-                    Tiers
+                    Tiers (optional)
                   </V4FieldLabel>
                   <Input
                     id={`v4-${item.productType}-tiers`}
@@ -1526,7 +1602,7 @@ function CustomizeItemSectionV4({
                     )}
                     aria-invalid={Boolean(errors[`${prefix}.tiers`])}
                   />
-                  <InlineError
+                  <V4InlineError
                     id={getErrorDescriptionId(`${prefix}.tiers`)}
                     message={errors[`${prefix}.tiers`]}
                   />
@@ -1534,7 +1610,7 @@ function CustomizeItemSectionV4({
 
                 <div className="space-y-1.5">
                   <V4FieldLabel htmlFor={`v4-${item.productType}-shape`}>
-                    Shape
+                    Shape (optional)
                   </V4FieldLabel>
                   <Select
                     id={`v4-${item.productType}-shape`}
@@ -1558,7 +1634,7 @@ function CustomizeItemSectionV4({
 
                 <div className="space-y-1.5">
                   <V4FieldLabel htmlFor={`v4-${item.productType}-finish`}>
-                    Icing and finish
+                    Icing and finish (optional)
                   </V4FieldLabel>
                   <Select
                     id={`v4-${item.productType}-finish`}
@@ -1588,7 +1664,7 @@ function CustomizeItemSectionV4({
                 className="space-y-1.5 rounded-[1.25rem] border border-charcoal/10 bg-cream/40 p-4"
               >
                 <V4FieldLabel htmlFor={`v4-${item.productType}-topper-input`}>
-                  Wording or topper (Optional)
+                  Wording or topper (optional)
                 </V4FieldLabel>
                 <Textarea
                   id={`v4-${item.productType}-topper-input`}
@@ -1608,7 +1684,7 @@ function CustomizeItemSectionV4({
                   )}
                   aria-invalid={Boolean(errors[`${prefix}.topperText`])}
                 />
-                <InlineError
+                <V4InlineError
                   id={getErrorDescriptionId(`${prefix}.topperText`)}
                   message={errors[`${prefix}.topperText`]}
                 />
@@ -1618,11 +1694,11 @@ function CustomizeItemSectionV4({
             {itemPaletteOpen ? (
               <div
                 id={`v4-${item.productType}-palette`}
-                className="rounded-[1.25rem] border border-charcoal/10 bg-cream/40 p-4"
+                className="border-t border-charcoal/8 pt-4 sm:rounded-[1.25rem] sm:border sm:border-charcoal/10 sm:bg-cream/40 sm:p-4"
               >
                 <ColorPaletteSelectorV4
                   idPrefix={`item-${item.productType}`}
-                  label={`Colors for ${productLabel} only (Optional)`}
+                  label={`Colors for ${productLabel} only (optional)`}
                   helperText={`Only if ${productLabel} should look different from the rest of your order. You'll choose colors for your whole order in the next step.`}
                   value={item.colorPalette}
                   onChange={(nextValue) =>
@@ -1666,12 +1742,12 @@ export function CustomizeItemsStepV4({
     patch: Partial<InquiryProductItem>,
   ) => void;
   onManualCountEdit: (productType: ProductType) => void;
-  onBlurValidate: () => void;
+  onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
   resetEpoch: number;
 }) {
   return (
     <div className="space-y-4 sm:space-y-5">
-      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+      <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
         Just the basics for each item. I&apos;ll fill in the rest with you.
       </p>
 
@@ -1720,18 +1796,18 @@ export function StyleInspirationStepV4({
   ) => void;
   onInspirationLinksTextChange: (value: string) => void;
   onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
-  onBlurValidate: () => void;
+  onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
 }) {
   return (
     <div className="space-y-6 sm:space-y-7">
-      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+      <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
         All optional. Share what you have and skip what you don&apos;t.
       </p>
 
-      {/* Color palette (Optional) */}
+      {/* Color palette (optional) */}
       <ColorPaletteSelectorV4
         idPrefix="overall"
-        label="Colors for your whole order (Optional)"
+        label="Colors for your whole order (optional)"
         helperText="Pick the colors for everything you're ordering. If you set colors for a single item in Customize Items, I'll use those for that item. Choose No preference if you'd like me to guide the palette."
         value={values.colorPalette}
         onChange={(nextValue) => onFieldChange("colorPalette", nextValue)}
@@ -1740,15 +1816,15 @@ export function StyleInspirationStepV4({
         maxLength={MAX_COLOR_PALETTE_LENGTH}
       />
 
-      {/* Inspiration links (Optional) — ONLY when linkFallbackEnabled */}
+      {/* Inspiration links (optional) — ONLY when linkFallbackEnabled */}
       {featureFlags.linkFallbackEnabled ? (
         <div className="space-y-1.5">
           <V4FieldLabel htmlFor="v4-inspiration-links">
-            Inspiration links (Optional)
+            Inspiration links (optional)
           </V4FieldLabel>
           <p
             id="v4-inspiration-links-help"
-            className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+            className="text-[13px] leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
           >
             Paste Pinterest, Instagram, or website links. Make sure they open
             without signing in.
@@ -1776,22 +1852,22 @@ export function StyleInspirationStepV4({
           />
           <p
             id="v4-inspiration-links-count"
-            className="text-xs leading-5 text-charcoal/65"
+            className="text-[13px] leading-5 text-charcoal/65"
           >
-            {normalizeInspirationLinks(values.inspirationLinks).length} of{" "}
+            {countValidInspirationLinks(values.inspirationLinks)} of{" "}
             {MAX_INSPIRATION_LINKS} links added (one per line).
           </p>
-          <InlineError
+          <V4InlineError
             id={getErrorDescriptionId("inspirationLinks")}
             message={errors.inspirationLinks}
           />
         </div>
       ) : null}
 
-      {/* Theme and overall look (Optional) */}
+      {/* Theme and overall look (optional) */}
       <div className="space-y-1.5">
         <V4FieldLabel htmlFor="v4-inspiration-text">
-          Theme and overall look (Optional)
+          Theme and overall look (optional)
         </V4FieldLabel>
         <Textarea
           id="v4-inspiration-text"
@@ -1815,45 +1891,43 @@ export function StyleInspirationStepV4({
         />
         <p
           id="v4-inspiration-text-count"
-          className="text-xs leading-5 text-charcoal/65"
+          className="text-[13px] leading-5 text-charcoal/65"
         >
           {values.inspirationText?.length ?? 0} of {MAX_INSPIRATION_NOTES_LENGTH}{" "}
           characters.
         </p>
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("inspirationText")}
           message={errors.inspirationText}
         />
       </div>
 
-      {/* Allergies or ingredient notes (Optional) */}
+      {/* Allergies or ingredient notes (optional) */}
       <div className="space-y-2.5">
         <V4FieldLabel htmlFor="v4-allergy-notes">
-          Allergies or ingredient notes (Optional)
+          Allergies or ingredient notes (optional)
         </V4FieldLabel>
         <p
           id="v4-allergy-policy"
-          className="rounded-[1.1rem] border border-charcoal/10 bg-cream/55 px-3.5 py-2.5 text-xs leading-5 text-charcoal/75 sm:text-sm sm:leading-6"
+          className="rounded-[1.1rem] border border-charcoal/10 bg-cream/55 px-3.5 py-2.5 text-[13px] leading-5 text-charcoal/75 sm:text-sm sm:leading-6"
         >
           {bakeryAllergenDisclosure}
         </p>
-        <Input
+        <AutoGrowTextarea
           id="v4-allergy-notes"
-          type="text"
           value={logistics.allergyNotes ?? ""}
           maxLength={MAX_ALLERGY_NOTES_LENGTH}
-          onChange={(event) =>
+          onValueChange={(nextValue) =>
             onLogisticsChange({
-              allergyNotes: event.target.value || undefined,
+              allergyNotes: nextValue || undefined,
             })
           }
           placeholder="Allergies or ingredients to avoid"
-          className="scroll-mb-28 text-base"
           aria-describedby="v4-allergy-policy v4-allergy-help"
         />
         <p
           id="v4-allergy-help"
-          className="text-xs leading-5 text-charcoal/65"
+          className="text-[13px] leading-5 text-charcoal/65"
         >
           I&apos;ll let you know what&apos;s possible before you book.
         </p>
@@ -1865,6 +1939,80 @@ export function StyleInspirationStepV4({
         you can send inspiration photos by text or email.
       </div>
     </div>
+  );
+}
+
+const REVIEW_EDIT_CLASS =
+  "inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-white/20 px-3.5 text-[13px] font-medium text-ivory/90 transition hover:border-white/40 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60";
+
+function ReviewCardV4({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="min-w-0 rounded-[1.25rem] border border-white/12 bg-white/[0.05] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h4 className="text-sm font-semibold text-ivory">{title}</h4>
+        {actions ? <div className="-mr-1 flex items-center gap-2">{actions}</div> : null}
+      </div>
+      <div className="mt-1.5 space-y-1">{children}</div>
+    </div>
+  );
+}
+
+function ReviewLineV4({
+  label,
+  children,
+  preserveLines = false,
+  singleLine = false,
+  stacked = false,
+}: {
+  label: string;
+  children: ReactNode;
+  preserveLines?: boolean;
+  // Values the customer is typing below on this step stay on one line, so the summary above
+  // the field never changes height while they type.
+  singleLine?: boolean;
+  stacked?: boolean;
+}) {
+  return (
+    <p
+      className={cn(
+        "grid gap-x-3 text-sm leading-6",
+        stacked
+          ? "grid-cols-1 sm:grid-cols-[9rem_minmax(0,1fr)]"
+          : "grid-cols-[8.25rem_minmax(0,1fr)] sm:grid-cols-[9rem_minmax(0,1fr)]",
+      )}
+    >
+      <span className={cn("text-ivory/65", stacked && "text-[13px] leading-5 sm:text-sm sm:leading-6")}>
+        {label}
+      </span>
+      <span
+        title={singleLine && typeof children === "string" ? children : undefined}
+        className={cn(
+          "min-w-0 text-ivory/90",
+          singleLine
+            ? "truncate"
+            : "break-words [overflow-wrap:anywhere]",
+          preserveLines && !singleLine && "whitespace-pre-wrap",
+        )}
+      >
+        {children}
+      </span>
+    </p>
+  );
+}
+
+function ReviewDetailV4({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <p className="mt-0.5 break-words text-[13px] leading-5 text-ivory/80 [overflow-wrap:anywhere]">
+      <span className="text-ivory/62">{label}:</span> {children}
+    </p>
   );
 }
 
@@ -1896,7 +2044,7 @@ export function ReviewSubmitStepV4({
   ) => void;
   onFreeTextNoteChange: (value: string) => void;
   onJumpToStep: (stepId: InquiryWizardV4StepId) => void;
-  onBlurValidate: () => void;
+  onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
 }) {
   const isPresetHowHeard = Boolean(
     values.howDidYouHear &&
@@ -1949,9 +2097,216 @@ export function ReviewSubmitStepV4({
 
   return (
     <div className="space-y-6 sm:space-y-7">
-      <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
-        Last step. Tell me how to reach you, then review and send.
+      <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
+        Last step. Check your request, tell me how to reach you, then send.
       </p>
+
+      {/* Review: first on the page so customers can check everything before adding contact details */}
+      <section
+        aria-labelledby="v4-review-heading"
+        className="min-w-0 rounded-[1.6rem] border border-charcoal/10 bg-charcoal px-4 py-4 text-ivory sm:px-6 sm:py-6"
+      >
+        <div className="flex items-center gap-2.5">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-gold" aria-hidden="true" />
+          <h3 id="v4-review-heading" className="text-base font-medium text-ivory">
+            Review your request
+          </h3>
+        </div>
+
+        <div className="mt-3.5 grid min-w-0 gap-3">
+          <ReviewCardV4
+            title="Event details"
+            actions={
+              <button
+                type="button"
+                onClick={() => onJumpToStep("event_details")}
+                aria-label="Edit event details"
+                className={REVIEW_EDIT_CLASS}
+              >
+                Edit
+              </button>
+            }
+          >
+            <ReviewLineV4 label="Date">
+              {values.eventDate ? formatDate(values.eventDate) : "Not set yet"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Occasion">
+              {values.eventType || "Not set yet"}
+            </ReviewLineV4>
+            {values.guestCount ? (
+              <ReviewLineV4 label="Guests">About {values.guestCount}</ReviewLineV4>
+            ) : null}
+            <ReviewLineV4 label="Pickup or delivery">
+              {values.fulfillmentMethod === "delivery"
+                ? `Delivery${values.deliveryZip ? `, ZIP ${values.deliveryZip}` : ""}`
+                : "Pickup in Centerville"}
+            </ReviewLineV4>
+            {values.fulfillmentMethod === "delivery" &&
+            logistics.venueAddress?.trim() ? (
+              <ReviewLineV4 label="Address">
+                {logistics.venueAddress.trim()}
+              </ReviewLineV4>
+            ) : null}
+            <ReviewLineV4 label="Time">{timeWindowLabel ?? "Flexible"}</ReviewLineV4>
+            <ReviewLineV4 label="Budget">
+              {getBudgetRangeLabel(values.budgetRange)},{" "}
+              {getBudgetFlexibilityLabel(values.budgetFlexibility).toLowerCase()}
+            </ReviewLineV4>
+          </ReviewCardV4>
+
+          <ReviewCardV4
+            title="Desserts"
+            actions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => onJumpToStep("select_desserts")}
+                  aria-label="Add or remove desserts"
+                  className={REVIEW_EDIT_CLASS}
+                >
+                  Add or remove
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJumpToStep("customize_items")}
+                  aria-label="Edit dessert details"
+                  className={REVIEW_EDIT_CLASS}
+                >
+                  Edit
+                </button>
+              </>
+            }
+          >
+            <ul className="space-y-2">
+              {values.orderItems.map((item) => (
+                <li
+                  key={item.productType}
+                  className="rounded-[1rem] bg-white/6 px-3.5 py-2.5"
+                >
+                  <p className="text-sm font-medium leading-6 text-ivory">
+                    {getV4ProductName(
+                      item.productType,
+                      catalogMap[item.productType]?.name,
+                    )}
+                    <span className="font-normal text-ivory/78">
+                      {" "}
+                      · {formatSelectedItemSummary(item)}
+                    </span>
+                  </p>
+                  {item.flavorNotes ? (
+                    <ReviewDetailV4 label="Flavors">{item.flavorNotes}</ReviewDetailV4>
+                  ) : null}
+                  {item.designNotes ? (
+                    <ReviewDetailV4 label="Design">{item.designNotes}</ReviewDetailV4>
+                  ) : null}
+                  {item.topperText ? (
+                    <ReviewDetailV4 label="Wording or topper">
+                      {item.topperText}
+                    </ReviewDetailV4>
+                  ) : null}
+                  {item.colorPalette ? (
+                    <ReviewDetailV4 label="Colors">{item.colorPalette}</ReviewDetailV4>
+                  ) : null}
+                  {item.inspirationNotes ? (
+                    <ReviewDetailV4 label="Gallery">
+                      {item.inspirationNotes}
+                    </ReviewDetailV4>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </ReviewCardV4>
+
+          <ReviewCardV4
+            title="Style and inspiration"
+            actions={
+              <button
+                type="button"
+                onClick={() => onJumpToStep("style_inspiration")}
+                aria-label="Edit style and inspiration"
+                className={REVIEW_EDIT_CLASS}
+              >
+                Edit
+              </button>
+            }
+          >
+            <ReviewLineV4 label="Order colors">
+              {values.colorPalette?.trim() || "No preference shared"}
+            </ReviewLineV4>
+            {allergySummary ? (
+              <ReviewLineV4 label="Allergies">{allergySummary}</ReviewLineV4>
+            ) : null}
+            {featureFlags.linkFallbackEnabled && normalizedLinks.length > 0 ? (
+              <ReviewLineV4 label="Links">
+                {normalizedLinks.length}{" "}
+                {normalizedLinks.length === 1 ? "link" : "links"}
+              </ReviewLineV4>
+            ) : null}
+            {values.inspirationText?.trim() ? (
+              <ReviewLineV4 label="Theme" preserveLines>
+                {values.inspirationText.trim()}
+              </ReviewLineV4>
+            ) : null}
+            {!featureFlags.linkFallbackEnabled && linksPausedNoteVisible ? (
+              <div
+                role="status"
+                className="mt-1 flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/15 px-3 py-2 text-[13px] leading-5 text-amber-100"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Links are paused right now, so they were not attached. You
+                  can send them after I reply.
+                </span>
+              </div>
+            ) : null}
+          </ReviewCardV4>
+
+          <ReviewCardV4
+            title="Your contact details"
+            actions={
+              <button
+                type="button"
+                onClick={() => {
+                  const field = document.getElementById("v4-customer-name");
+                  field?.focus({ preventScroll: true });
+                  field?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                aria-label="Edit contact details"
+                className={REVIEW_EDIT_CLASS}
+              >
+                Edit
+              </button>
+            }
+          >
+            <ReviewLineV4 label="Name" stacked singleLine>
+              {values.customerName.trim() || "Add below"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Phone" stacked singleLine>
+              {values.customerPhone.trim() || "Add below"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Email" stacked singleLine>
+              {values.customerEmail.trim() || "Add below"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Instagram" stacked singleLine>
+              {values.instagramHandle?.trim() || "Not added"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Quote via" stacked singleLine>
+              {values.preferredContact === "text"
+                ? "Text"
+                : values.preferredContact === "email"
+                  ? "Email"
+                  : "Phone call"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Found me via" stacked singleLine>
+              {values.howDidYouHear?.trim() || "Not added"}
+            </ReviewLineV4>
+            <ReviewLineV4 label="Note" stacked singleLine>
+              {freeTextNote.trim() || "Not added"}
+            </ReviewLineV4>
+          </ReviewCardV4>
+        </div>
+      </section>
+
 
       {/* 1. How should I send your quote? */}
       <div className="space-y-2">
@@ -1966,7 +2321,7 @@ export function ReviewSubmitStepV4({
               ? getErrorDescriptionId("preferredContact")
               : undefined
           }
-          className="grid grid-cols-3 gap-2"
+          className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3"
         >
           {PREFERRED_CONTACT_OPTIONS.map((option, index) => (
             <ChoiceChip
@@ -1982,7 +2337,7 @@ export function ReviewSubmitStepV4({
             </ChoiceChip>
           ))}
         </div>
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("preferredContact")}
           message={errors.preferredContact}
         />
@@ -2015,7 +2370,7 @@ export function ReviewSubmitStepV4({
             errors.customerName ? getErrorDescriptionId("customerName") : undefined
           }
         />
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("customerName")}
           message={errors.customerName}
         />
@@ -2053,11 +2408,11 @@ export function ReviewSubmitStepV4({
           />
           <p
             id="v4-customer-phone-help"
-            className="text-xs leading-5 text-charcoal/62"
+            className="text-[13px] leading-5 text-charcoal/62"
           >
             {phoneHelpText}
           </p>
-          <InlineError
+          <V4InlineError
             id={getErrorDescriptionId("customerPhone")}
             message={errors.customerPhone}
           />
@@ -2071,6 +2426,7 @@ export function ReviewSubmitStepV4({
             id="v4-customer-email"
             ref={registerFieldRef("customerEmail")}
             type="email"
+            inputMode="email"
             autoComplete="email"
             autoCapitalize="off"
             spellCheck={false}
@@ -2094,20 +2450,20 @@ export function ReviewSubmitStepV4({
           />
           <p
             id="v4-customer-email-help"
-            className="text-xs leading-5 text-charcoal/62"
+            className="text-[13px] leading-5 text-charcoal/62"
           >
             {emailHelpText}
           </p>
-          <InlineError
+          <V4InlineError
             id={getErrorDescriptionId("customerEmail")}
             message={errors.customerEmail}
           />
         </div>
       </div>
 
-      {/* Instagram (Optional) */}
+      {/* Instagram (optional) */}
       <div className="space-y-1.5">
-        <V4FieldLabel htmlFor="v4-instagram-handle">Instagram (Optional)</V4FieldLabel>
+        <V4FieldLabel htmlFor="v4-instagram-handle">Instagram (optional)</V4FieldLabel>
         <Input
           id="v4-instagram-handle"
           ref={registerFieldRef("instagramHandle")}
@@ -2124,7 +2480,7 @@ export function ReviewSubmitStepV4({
           onBlur={onBlurValidate}
           placeholder="@yourhandle"
           className={cn(
-            "max-w-md scroll-mb-28 text-base",
+            "scroll-mb-28 text-base",
             getFieldErrorClass(errors.instagramHandle),
           )}
           aria-invalid={Boolean(errors.instagramHandle)}
@@ -2133,19 +2489,19 @@ export function ReviewSubmitStepV4({
             errors.instagramHandle && getErrorDescriptionId("instagramHandle"),
           )}
         />
-        <p id="v4-instagram-help" className="text-xs leading-5 text-charcoal/62">
+        <p id="v4-instagram-help" className="text-[13px] leading-5 text-charcoal/62">
           Handy if you&apos;d like to share inspiration photos by DM.
         </p>
-        <InlineError
+        <V4InlineError
           id={getErrorDescriptionId("instagramHandle")}
           message={errors.instagramHandle}
         />
       </div>
 
-      {/* 5. How did you find The Sweet Fork? (Optional) */}
+      {/* 5. How did you find The Sweet Fork? (optional) */}
       <div className="space-y-2.5">
         <V4FieldLabel id="v4-how-heard-label">
-          How did you find The Sweet Fork? (Optional)
+          How did you find The Sweet Fork? (optional)
         </V4FieldLabel>
         <div
           role="group"
@@ -2205,18 +2561,18 @@ export function ReviewSubmitStepV4({
         ) : null}
       </div>
 
-      {/* 6. + Add a note (Optional) */}
+      {/* 6. + Add a note (optional) */}
       <div className="space-y-3">
         <DisclosureButton
           open={noteOpen}
-          label="+ Add a note (Optional)"
+          label="+ Add a note (optional)"
           controlsId="v4-additional-note-panel"
           onToggle={() => setNoteOpen((current) => !current)}
         />
         {noteOpen ? (
           <div id="v4-additional-note-panel" className="space-y-1.5">
             <V4FieldLabel htmlFor="v4-additional-note">
-              Additional note (Optional)
+              Additional note (optional)
             </V4FieldLabel>
             <Textarea
               id="v4-additional-note"
@@ -2239,7 +2595,7 @@ export function ReviewSubmitStepV4({
             />
             <p
               id="v4-additional-note-count"
-              className="text-xs leading-5 text-charcoal/65"
+              className="text-[13px] leading-5 text-charcoal/65"
             >
               {remainingChars} characters remaining.
             </p>
@@ -2248,226 +2604,12 @@ export function ReviewSubmitStepV4({
                 Please shorten your note so it can be included.
               </p>
             ) : null}
-            <InlineError
+            <V4InlineError
               id={getErrorDescriptionId("additionalNotes")}
               message={errors.additionalNotes}
             />
           </div>
         ) : null}
-      </div>
-
-      {/* 8. Review Cards */}
-      <div className="min-w-0 rounded-[1.75rem] border border-charcoal/10 bg-charcoal px-4 py-5 text-ivory sm:px-6 sm:py-6">
-        <div className="flex items-center gap-2.5">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-gold" aria-hidden="true" />
-          <h3 className="text-sm font-medium tracking-[0.01em] text-ivory">
-            Review your request
-          </h3>
-        </div>
-
-        <div className="mt-4 grid min-w-0 gap-3.5">
-          {/* Event details card */}
-          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-ivory">Event details</p>
-              <button
-                type="button"
-                onClick={() => onJumpToStep("event_details")}
-                aria-label="Edit event details"
-                className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-              >
-                Edit
-              </button>
-            </div>
-            <div className="mt-2.5 space-y-1.5 text-sm leading-6 text-ivory/78">
-              <p className="break-words [overflow-wrap:anywhere]">
-                {values.eventType || "Occasion not set"}
-              </p>
-              <p>
-                {values.eventDate ? formatDate(values.eventDate) : "Date not set"}
-                {values.guestCount ? ` · ~${values.guestCount} guests` : ""}
-              </p>
-              <p className="break-words [overflow-wrap:anywhere]">
-                {values.fulfillmentMethod === "delivery"
-                  ? `Delivery${values.deliveryZip ? ` · ZIP ${values.deliveryZip}` : ""}`
-                  : "Pickup in Centerville"}
-              </p>
-              {values.fulfillmentMethod === "delivery" &&
-              logistics.venueAddress?.trim() ? (
-                <p className="break-words text-ivory/72 [overflow-wrap:anywhere]">
-                  Delivery address: {logistics.venueAddress.trim()}
-                </p>
-              ) : null}
-              {timeWindowLabel ? (
-                <p className="text-ivory/72">Preferred time: {timeWindowLabel}</p>
-              ) : null}
-              <p className="text-ivory/72">
-                {getBudgetRangeLabel(values.budgetRange)} ·{" "}
-                {getBudgetFlexibilityLabel(values.budgetFlexibility)}
-              </p>
-            </div>
-          </div>
-
-          {/* Selected desserts & customizations card */}
-          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium text-ivory">
-                Selected desserts &amp; customizations
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onJumpToStep("select_desserts")}
-                  aria-label="Add or remove desserts"
-                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-                >
-                  Add or remove
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onJumpToStep("customize_items")}
-                  aria-label="Edit dessert details"
-                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-                >
-                  Edit
-                </button>
-              </div>
-            </div>
-            <div className="mt-2.5 space-y-2.5">
-              {values.orderItems.map((item) => (
-                <div
-                  key={item.productType}
-                  className="rounded-[1.1rem] border border-white/10 bg-white/5 px-3.5 py-3 text-sm text-ivory/78"
-                >
-                  <p className="font-medium text-ivory">
-                    {getV4ProductName(
-                      item.productType,
-                      catalogMap[item.productType]?.name,
-                    )}{" "}
-                    <span className="font-normal text-ivory/70">
-                      · {formatSelectedItemSummary(item)}
-                    </span>
-                  </p>
-                  {item.flavorNotes ? (
-                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
-                      Flavors: {item.flavorNotes}
-                    </p>
-                  ) : null}
-                  {item.designNotes ? (
-                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
-                      Design: {item.designNotes}
-                    </p>
-                  ) : null}
-                  {item.topperText ? (
-                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
-                      Wording / topper: {item.topperText}
-                    </p>
-                  ) : null}
-                  {item.colorPalette ? (
-                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
-                      Colors: {item.colorPalette}
-                    </p>
-                  ) : null}
-                  {item.inspirationNotes ? (
-                    <p className="mt-1 break-words text-xs leading-5 text-ivory/70 [overflow-wrap:anywhere]">
-                      Gallery: {item.inspirationNotes}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Style & Inspiration card */}
-          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-ivory">
-                Style &amp; Inspiration
-              </p>
-              <button
-                type="button"
-                onClick={() => onJumpToStep("style_inspiration")}
-                aria-label="Edit style and inspiration"
-                className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-              >
-                Edit
-              </button>
-            </div>
-            <div className="mt-2.5 space-y-1.5 text-sm leading-6 text-ivory/78">
-              <p className="break-words [overflow-wrap:anywhere]">
-                Order colors: {values.colorPalette?.trim() || "No preference shared"}
-              </p>
-              {allergySummary ? (
-                <p className="break-words [overflow-wrap:anywhere]">
-                  Allergy or ingredient notes: {allergySummary}
-                </p>
-              ) : null}
-              {featureFlags.linkFallbackEnabled ? (
-                normalizedLinks.length > 0 ? (
-                  <p>
-                    Inspiration links: {normalizedLinks.length}{" "}
-                    {normalizedLinks.length === 1 ? "link" : "links"}
-                  </p>
-                ) : null
-              ) : linksPausedNoteVisible ? (
-                <div
-                  role="status"
-                  className="mt-2 flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/15 px-3 py-2 text-xs leading-5 text-amber-100"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    Links are paused right now, so they were not attached. You
-                    can send them after I reply.
-                  </span>
-                </div>
-              ) : null}
-              {values.inspirationText?.trim() ? (
-                <p className="whitespace-pre-wrap break-words text-ivory/72 [overflow-wrap:anywhere]">
-                  {values.inspirationText.trim()}
-                </p>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Contact & note card */}
-          <div className="min-w-0 rounded-[1.35rem] border border-white/12 bg-white/6 p-4">
-            <p className="text-sm font-medium text-ivory">Contact &amp; note</p>
-            <div className="mt-2.5 space-y-1 text-sm leading-6 text-ivory/78">
-              <p className="break-words [overflow-wrap:anywhere]">
-                {values.customerName.trim() || "Name not entered yet"}
-              </p>
-              <p className="break-words [overflow-wrap:anywhere]">
-                {values.customerPhone.trim() || "Phone not entered yet"}
-              </p>
-              <p className="break-words [overflow-wrap:anywhere]">
-                {values.customerEmail.trim() || "Email not entered yet"}
-              </p>
-              {values.instagramHandle?.trim() ? (
-                <p className="break-words [overflow-wrap:anywhere]">
-                  Instagram: {values.instagramHandle.trim()}
-                </p>
-              ) : null}
-              <p className="text-ivory/70">
-                Quote via:{" "}
-                {values.preferredContact === "text"
-                  ? "Text"
-                  : values.preferredContact === "email"
-                    ? "Email"
-                    : "Phone call"}
-              </p>
-              {values.howDidYouHear?.trim() ? (
-                <p className="text-ivory/70">
-                  Heard via: {values.howDidYouHear.trim()}
-                </p>
-              ) : null}
-              {freeTextNote.trim() ? (
-                <p className="whitespace-pre-wrap break-words pt-1 text-ivory/72 [overflow-wrap:anywhere]">
-                  Note: {freeTextNote.trim()}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* 9. Mobile collapsible "What happens next?" */}
@@ -2529,7 +2671,7 @@ export function WizardV4Sidebar({
       <div className="rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+            <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
               What happens next
             </p>
             <h2 className="mt-2.5 font-serif text-[1.9rem] leading-tight tracking-[-0.03em] text-charcoal">
@@ -2554,7 +2696,7 @@ export function WizardV4Sidebar({
       </div>
 
       <div className="rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+        <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
           Inquiry snapshot
         </p>
         <div className="mt-3 space-y-0.5">
