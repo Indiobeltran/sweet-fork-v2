@@ -392,7 +392,7 @@ describe("start-order wizard source contracts", () => {
     );
 
     for (const contract of [
-      /eventType: z\.string\(\)\.trim\(\)\.min\(2, "Tell us what you are celebrating\."\)/,
+      /eventType: z\.string\(\)\.trim\(\)\.min\(2, "Tell me what you're celebrating\."\)/,
       /\.min\(1, "Choose your event date\."\)/,
       /budgetRange: z\.enum\(budgetRangeValues/,
       /budgetFlexibility: z\.enum\(budgetFlexibilityValues/,

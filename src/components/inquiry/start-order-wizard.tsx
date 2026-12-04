@@ -75,7 +75,13 @@ import {
 } from "@/lib/validations/inquiry";
 import { submitInquiryRequest } from "@/lib/inquiries/client-submit";
 import { MAX_INSPIRATION_LINKS, MAX_INSPIRATION_LINKS_TEXT_LENGTH, normalizeInspirationLinks } from "@/lib/validations/inspiration-links";
-import { MAX_COLOR_PALETTE_LENGTH, MAX_INSPIRATION_NOTES_LENGTH, MAX_ITEM_COLOR_PALETTE_LENGTH } from "@/lib/validations/inquiry-limits";
+import {
+  MAX_COLOR_PALETTE_LENGTH,
+  MAX_GUEST_COUNT,
+  MAX_INSPIRATION_NOTES_LENGTH,
+  MAX_ITEM_COLOR_PALETTE_LENGTH,
+  MAX_ORDER_ITEM_COUNT,
+} from "@/lib/validations/inquiry-limits";
 import {
   applyGalleryInquiryContext,
   clearGalleryInquirySelection,
@@ -1424,7 +1430,7 @@ export function StartOrderWizard({
                       type="number"
                       inputMode="numeric"
                       min={1}
-                      max={1000}
+                      max={MAX_GUEST_COUNT}
                       step={1}
                       value={values.guestCount ?? ""}
                       onChange={(event) => setNumericValue("guestCount", event.target.value)}
@@ -1836,7 +1842,7 @@ export function StartOrderWizard({
                             type="number"
                             inputMode="numeric"
                             min={1}
-                            max={activeItem.productType === "wedding-cake" ? 600 : 500}
+                            max={MAX_ORDER_ITEM_COUNT}
                             step={1}
                             value={
                               activeItem.productType === "wedding-cake"
@@ -1975,7 +1981,7 @@ export function StartOrderWizard({
                           type="number"
                           inputMode="numeric"
                           min={12}
-                          max={500}
+                          max={MAX_ORDER_ITEM_COUNT}
                           step={1}
                           value={activeItem.cupcakeCount ?? ""}
                           onBlur={() => validateStepOnBlur(2)}
@@ -2018,7 +2024,7 @@ export function StartOrderWizard({
                           type="number"
                           inputMode="numeric"
                           min={12}
-                          max={500}
+                          max={MAX_ORDER_ITEM_COUNT}
                           step={1}
                           value={activeItem.cookieCount ?? ""}
                           onBlur={() => validateStepOnBlur(2)}
@@ -2061,7 +2067,7 @@ export function StartOrderWizard({
                           type="number"
                           inputMode="numeric"
                           min={12}
-                          max={500}
+                          max={MAX_ORDER_ITEM_COUNT}
                           step={1}
                           value={activeItem.macaronCount ?? ""}
                           onBlur={() => validateStepOnBlur(2)}
@@ -2104,7 +2110,7 @@ export function StartOrderWizard({
                           type="number"
                           inputMode="numeric"
                           min={1}
-                          max={40}
+                          max={MAX_ORDER_ITEM_COUNT}
                           step={1}
                           value={activeItem.kitCount ?? ""}
                           onBlur={() => validateStepOnBlur(2)}

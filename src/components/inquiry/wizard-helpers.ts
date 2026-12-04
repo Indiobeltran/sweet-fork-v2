@@ -115,22 +115,30 @@ export function isErrorForStep(key: string, stepIndex: number) {
   );
 }
 
+function formatItemCount(count: number | undefined, singular: string, plural: string) {
+  if (count === undefined) {
+    return `? ${plural}`;
+  }
+
+  return `${count.toLocaleString("en-US")} ${count === 1 ? singular : plural}`;
+}
+
 export function formatSelectedItemSummary(item: InquiryProductItem) {
   switch (item.productType) {
     case "custom-cake":
-      return `${item.servings ?? "?"} servings`;
+      return formatItemCount(item.servings, "serving", "servings");
     case "wedding-cake":
-      return `${item.weddingServings ?? item.servings ?? "?"} servings`;
+      return formatItemCount(item.weddingServings ?? item.servings, "serving", "servings");
     case "cupcakes":
-      return `${item.cupcakeCount ?? "?"} cupcakes`;
+      return formatItemCount(item.cupcakeCount, "cupcake", "cupcakes");
     case "sugar-cookies":
-      return `${item.cookieCount ?? "?"} cookies`;
+      return formatItemCount(item.cookieCount, "cookie", "cookies");
     case "macarons":
-      return `${item.macaronCount ?? "?"} macarons`;
+      return formatItemCount(item.macaronCount, "macaron", "macarons");
     case "diy-kit":
-      return `${item.kitCount ?? "?"} kits`;
+      return formatItemCount(item.kitCount, "kit", "kits");
     default:
-      return `${item.quantity} item${item.quantity === 1 ? "" : "s"}`;
+      return formatItemCount(item.quantity, "item", "items");
   }
 }
 

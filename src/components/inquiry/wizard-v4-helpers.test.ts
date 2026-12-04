@@ -90,12 +90,14 @@ const {
   // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 } = await import("../../lib/inquiries/netlify-bridge.ts");
 const {
+  inquiryContactSchema,
+  inquiryItemSchema,
   normalizeInquiryFormValues,
   // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 } = await import("../../lib/validations/inquiry.ts");
 const {
   MAX_ADDITIONAL_NOTES_LENGTH,
-  MAX_DIETARY_OTHER_LENGTH,
+  MAX_ALLERGY_NOTES_LENGTH,
   MAX_FLAVOR_NOTES_LENGTH,
   MAX_VENUE_ADDRESS_LENGTH,
   buildWizardV4Payload,
@@ -103,7 +105,10 @@ const {
   createEmptyWizardV4Logistics,
   createInitialWizardV4Values,
   getAdditionalNotesRemainingLength,
+  getLeadTimeNotice,
   getStepCompletedAnalyticsParamsV4,
+  getStepErrorMessageV4,
+  getV4BudgetGuidance,
   getV4DessertCardDetails,
   getV4FlavorChipsForProduct,
   isPreviewDryRunSubmissionResponse,
@@ -111,6 +116,7 @@ const {
   parseFlavorNotes,
   serializeFlavorNotes,
   submitWizardV4InquiryRequest,
+  validateWizardV4Step,
   // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 } = await import("./wizard-v4-helpers.ts");
 
@@ -271,8 +277,7 @@ describe("Phase 1B composeAdditionalNotes and parseAdditionalNotesToLogistics", 
     const logistics: WizardV4Logistics = {
       timeWindow: "midday",
       venueAddress: "123 Main Street, Bountiful",
-      dietaryChips: ["Nut-free", "Dairy-free", "Other"],
-      dietaryOther: "no artificial coloring",
+      allergyNotes: "Nut allergy in the family, no artificial coloring",
     };
     const freeText = "Gate code is 1234.\nPlease call when 10 minutes away.";
 
@@ -283,7 +288,7 @@ describe("Phase 1B composeAdditionalNotes and parseAdditionalNotesToLogistics", 
       composed.value,
       "Preferred time: Midday (12 to 3 p.m.)\n" +
         "Delivery address or venue: 123 Main Street, Bountiful\n" +
-        "Dietary needs: Nut-free, Dairy-free, Other: no artificial coloring\n\n" +
+        "Allergy or ingredient notes: Nut allergy in the family, no artificial coloring\n\n" +
         "Gate code is 1234.\nPlease call when 10 minutes away.",
     );
 
@@ -294,61 +299,58 @@ describe("Phase 1B composeAdditionalNotes and parseAdditionalNotesToLogistics", 
     });
   });
 
-  it("omits empty Other dietary text and omits Dietary needs entirely if Other is the only chip", () => {
-    const withKnownAndEmptyOther = composeAdditionalNotes(
-      {
-        dietaryChips: ["Nut-free", "Other"],
-        dietaryOther: "   ",
-      },
-      "pickup",
-    );
-    assert.equal(withKnownAndEmptyOther.value, "Dietary needs: Nut-free");
+  it("omits a blank allergy note and trims a filled one onto a single line", () => {
+    const blank = composeAdditionalNotes({ allergyNotes: "   " }, "pickup");
+    assert.equal(blank.value, undefined);
 
-    const onlyEmptyOther = composeAdditionalNotes(
-      {
-        dietaryChips: ["Other"],
-        dietaryOther: "   ",
-      },
+    const filled = composeAdditionalNotes(
+      { allergyNotes: "  Sesame allergy\nplease  " },
       "pickup",
     );
-    assert.equal(onlyEmptyOther.value, undefined);
+    assert.equal(filled.value, "Allergy or ingredient notes: Sesame allergy please");
+  });
+
+  it("reads legacy Dietary needs lines into the allergy note", () => {
+    const parsed = parseAdditionalNotesToLogistics(
+      "Dietary needs: Gluten-free, Vegan, Other: no food dye\n\nThanks!",
+    );
+    assert.equal(parsed.logistics.allergyNotes, "Gluten-free, Vegan, no food dye");
+    assert.equal(parsed.freeText, "Thanks!");
   });
 
   it("leaves unrecognized lines intact inside freeText while extracting valid Phase 1B lines", () => {
     const raw = [
       "Preferred time: Midnight (invalid label)",
       "Preferred time: Evening (after 6 p.m.)",
-      "Dietary needs: Paleo, Keto",
-      "Dietary needs: Gluten-free, Vegan",
+      "Allergy or ingredient notes: Sesame allergy",
+      "Allergy or ingredient notes: a second line stays in the note",
       "",
       "Please pack cupcakes in two separate boxes.",
     ].join("\n");
 
     const parsed = parseAdditionalNotesToLogistics(raw);
     assert.equal(parsed.logistics.timeWindow, "evening");
-    assert.deepEqual(parsed.logistics.dietaryChips, ["Gluten-free", "Vegan"]);
-    assert.equal(parsed.logistics.dietaryOther, undefined);
+    assert.equal(parsed.logistics.allergyNotes, "Sesame allergy");
     assert.equal(
       parsed.freeText,
       [
         "Preferred time: Midnight (invalid label)",
-        "Dietary needs: Paleo, Keto",
+        "Allergy or ingredient notes: a second line stays in the note",
         "",
         "Please pack cupcakes in two separate boxes.",
       ].join("\n"),
     );
   });
 
-  it("handles max-length edge case (200-char address + 80-char Other + 2000-char free text)", () => {
+  it("handles max-length edge case (200-char address + 200-char allergy note + 2000-char free text)", () => {
     const address200 = "A".repeat(MAX_VENUE_ADDRESS_LENGTH);
-    const other80 = "B".repeat(MAX_DIETARY_OTHER_LENGTH);
+    const allergy200 = "B".repeat(MAX_ALLERGY_NOTES_LENGTH);
     const free2000 = "C".repeat(MAX_ADDITIONAL_NOTES_LENGTH);
 
     const logistics: WizardV4Logistics = {
       timeWindow: "afternoon",
       venueAddress: `${address200}OVERFLOW_IGNORED`,
-      dietaryChips: ["Gluten-free", "Nut-free", "Dairy-free", "Egg-free", "Vegan", "Other"],
-      dietaryOther: `${other80}OVERFLOW_IGNORED`,
+      allergyNotes: `${allergy200}OVERFLOW_IGNORED`,
     };
 
     const remainingInfo = getAdditionalNotesRemainingLength(logistics, "delivery");
@@ -371,7 +373,7 @@ describe("Phase 1B composeAdditionalNotes and parseAdditionalNotesToLogistics", 
 
     const parsed = parseAdditionalNotesToLogistics(composed.value);
     assert.equal(parsed.logistics.venueAddress, address200);
-    assert.equal(parsed.logistics.dietaryOther, other80);
+    assert.equal(parsed.logistics.allergyNotes, allergy200);
     assert.equal(parsed.freeText.length, remainingInfo.maxFreeTextLength);
   });
 });
@@ -407,29 +409,31 @@ describe("Phase 1B intake-review heuristic checks (Spec 6.6)", () => {
     assert.deepEqual(review.attentionNotes, []);
   });
 
-  it("triggers expected allergen disclosure (and no complexity false trigger) for dietary line", () => {
-    const review = buildInquiryIntakeReview(
-      createCompleteIntakeInquiry({
-        additionalNotes:
-          "Dietary needs: Nut-free, Dairy-free, Other: no artificial coloring",
-      }),
-      createBaseEstimate(),
-      referenceDate,
-    );
+  it("triggers expected allergen disclosure (and no complexity false trigger) for allergy and legacy dietary lines", () => {
+    for (const additionalNotes of [
+      "Allergy or ingredient notes: Nut allergy in the family, no artificial coloring",
+      "Dietary needs: Nut-free, Dairy-free, Other: no artificial coloring",
+    ]) {
+      const review = buildInquiryIntakeReview(
+        createCompleteIntakeInquiry({ additionalNotes }),
+        createBaseEstimate(),
+        referenceDate,
+      );
 
-    assert.equal(review.status, "needs_follow_up");
-    assert.deepEqual(review.missingFlags, []);
-    assert.equal(review.attentionNotes.length, 1);
-    assert.match(review.attentionNotes[0], /Allergen\/dietary mention/i);
-    assert.match(review.smsDraft, /home kitchen/i);
-    assert.match(review.emailBody, /home kitchen/i);
+      assert.equal(review.status, "needs_follow_up");
+      assert.deepEqual(review.missingFlags, []);
+      assert.equal(review.attentionNotes.length, 1);
+      assert.match(review.attentionNotes[0], /Allergen\/dietary mention/i);
+      assert.match(review.smsDraft, /home kitchen/i);
+      assert.match(review.emailBody, /home kitchen/i);
+    }
   });
 
-  it("behaves cleanly when all 3 lines are combined alone or with a free-text note, including 200-char address and 80-char Other", () => {
+  it("behaves cleanly when all 3 lines are combined alone or with a free-text note, including 200-char address and 200-char allergy note", () => {
     const threeLines = [
       "Preferred time: Midday (12 to 3 p.m.)",
       "Delivery address or venue: 123 Main Street, Bountiful",
-      "Dietary needs: Nut-free, Dairy-free, Other: no artificial coloring",
+      "Allergy or ingredient notes: Nut allergy in the family, no artificial coloring",
     ].join("\n");
 
     for (const notes of [
@@ -441,9 +445,9 @@ describe("Phase 1B intake-review heuristic checks (Spec 6.6)", () => {
           0,
           "Delivery address or venue: ".length + MAX_VENUE_ADDRESS_LENGTH,
         ),
-        `Dietary needs: Other: ${"no red dye ".repeat(8)}`.slice(
+        `Allergy or ingredient notes: ${"no red dye ".repeat(25)}`.slice(
           0,
-          "Dietary needs: Other: ".length + MAX_DIETARY_OTHER_LENGTH,
+          "Allergy or ingredient notes: ".length + MAX_ALLERGY_NOTES_LENGTH,
         ),
       ].join("\n"),
     ]) {
@@ -582,23 +586,49 @@ describe("Flavor chip serialization and dessert card metadata", () => {
     assert.equal(capped.length, MAX_FLAVOR_NOTES_LENGTH);
   });
 
-  it("derives v4 dessert card details from pricingMatrix and supports catalogStartingAt override", () => {
+  it("derives v4 dessert card details from pricingMatrix and prefers live catalog name, price, and rule", () => {
     const cakeCard = getV4DessertCardDetails("custom-cake");
-    assert.equal(cakeCard.title, "Custom Cake");
+    assert.equal(cakeCard.title, "Custom Cakes");
     assert.equal(cakeCard.priceLine, "From $80");
-    assert.equal(cakeCard.badge, undefined);
+    assert.equal(cakeCard.startingAmount, 80);
+    assert.deepEqual(cakeCard.detailLines, ["Single tier, about 10 to 20 servings"]);
+
+    const liveCakeCard = getV4DessertCardDetails("custom-cake", {
+      name: "Custom Cakes",
+      startingAt: 85,
+      pricingRule: "Single-tier celebration cakes for roughly 10 to 20 servings.",
+    });
+    assert.equal(liveCakeCard.priceLine, "From $85");
+    assert.deepEqual(liveCakeCard.detailLines, [
+      "Single-tier celebration cakes for roughly 10 to 20 servings",
+    ]);
 
     const weddingCard = getV4DessertCardDetails("wedding-cake");
-    assert.equal(weddingCard.title, "Wedding Cake");
+    assert.equal(weddingCard.title, "Wedding Cakes");
     assert.equal(weddingCard.priceLine, "From $300");
-    assert.equal(weddingCard.badge, "Consultation-led");
+    assert.equal(weddingCard.startingAmount, 300);
+    assert.deepEqual(weddingCard.detailLines, [
+      "Tasting boxes available",
+      "Book 4 to 6 weeks ahead",
+    ]);
 
-    const cupcakesCard = getV4DessertCardDetails("cupcakes", 42);
+    const cupcakesCard = getV4DessertCardDetails("cupcakes", { startingAt: 42 });
     assert.equal(cupcakesCard.priceLine, "From $42 per dozen");
-    assert.equal(cupcakesCard.minimumLine, "1 dozen minimum");
+    assert.deepEqual(cupcakesCard.detailLines, ["1 dozen minimum"]);
 
-    const diyCard = getV4DessertCardDetails("diy-kit");
+    const cookiesCard = getV4DessertCardDetails("sugar-cookies");
+    assert.equal(cookiesCard.priceLine, "From $48 per dozen");
+    assert.equal(cookiesCard.detailLines[0], "1 dozen minimum");
+
+    const diyCard = getV4DessertCardDetails("diy-kit", { name: "DIY Kits" });
+    assert.equal(diyCard.title, "DIY Kits");
     assert.equal(diyCard.priceLine, "From $25 per kit");
+    assert.equal(
+      [cakeCard, weddingCard, cupcakesCard, cookiesCard, diyCard].some((card) =>
+        card.detailLines.some((line) => /notice|consultation/i.test(line)),
+      ),
+      false,
+    );
   });
 });
 
@@ -718,13 +748,23 @@ describe("Wizard v4 source contracts", () => {
     assert.doesNotMatch(combined, /type=["']number["']/);
     assert.doesNotMatch(combined, /type=["']file["']/);
 
-    // No customer instagramHandle input in v4 wizard
-    assert.doesNotMatch(combined, /instagram-handle|instagramHandle/);
+    // Instagram is an optional, visible field on the review step (never required)
+    assert.match(stepsSource, /id="v4-instagram-handle"/);
+    assert.match(stepsSource, /Instagram \(Optional\)/);
+
+    // Customer-facing copy speaks in the owner's first person. The only "Melissa" left is the
+    // customer's own greeting in the email fallback draft.
+    assert.deepEqual(combined.match(/Melissa/g) ?? [], ["Melissa"]);
+    assert.match(wizardSource, /"Hello Melissa,"/);
+
+    // Dietary chips are gone: the allergen disclosure and a free-text note replace them
+    assert.doesNotMatch(combined, /Gluten-free|Nut-free|Dairy-free|Egg-free|"Vegan"/);
+    assert.match(stepsSource, /bakeryAllergenDisclosure/);
 
     // Confirmation photos note copy present
     assert.match(
       combined,
-      /Inspiration photos\? Hold onto them\. You can send them after Melissa replies\./,
+      /Inspiration photos\? Hold onto them\. You can send them after I reply\./,
     );
 
     // Single post-persistence generate_lead emission path
@@ -1377,7 +1417,7 @@ describe("Item 1: GA4 v4-in-v3 event & param-key subset guard and step identity 
 });
 
 describe("Item 3: instagramHandle parity across v3, v4, DB persistence, and Netlify Forms", () => {
-  it("normalizes v3 untouched, v3 cleared, and v4 payloads identically to undefined (null in DB, omitted from Netlify Forms)", async () => {
+  it("normalizes v3 and v4 Instagram handles identically: blank becomes undefined (null in DB), a handle is kept, Netlify Forms omits it", async () => {
     const baseInquiry = createCompleteIntakeInquiry();
 
     const v3Untouched = normalizeInquiryFormValues({
@@ -1397,17 +1437,29 @@ describe("Item 3: instagramHandle parity across v3, v4, DB persistence, and Netl
       createEmptyWizardV4Logistics(),
       { linkFallbackEnabled: true },
     ).values;
-    const v4BuiltFromStaleDraft = buildWizardV4Payload(
-      { ...baseInquiry, instagramHandle: "@stale_handle" },
+    const v4BuiltFromWhitespace = buildWizardV4Payload(
+      { ...baseInquiry, instagramHandle: "   " },
       createEmptyWizardV4Logistics(),
       { linkFallbackEnabled: true },
     ).values;
+    const v4BuiltFromProfileUrl = buildWizardV4Payload(
+      { ...baseInquiry, instagramHandle: "https://www.instagram.com/the_sweet_fork/" },
+      createEmptyWizardV4Logistics(),
+      { linkFallbackEnabled: true },
+    ).values;
+    const v3BuiltFromProfileUrl = normalizeInquiryFormValues({
+      ...baseInquiry,
+      instagramHandle: "https://www.instagram.com/the_sweet_fork/",
+    });
 
     assert.equal(v3Untouched.instagramHandle, undefined);
     assert.equal(v3ClearedEmpty.instagramHandle, undefined);
     assert.equal(v3ClearedWhitespace.instagramHandle, undefined);
     assert.equal(v4BuiltFromUndefined.instagramHandle, undefined);
-    assert.equal(v4BuiltFromStaleDraft.instagramHandle, undefined);
+    assert.equal(v4BuiltFromWhitespace.instagramHandle, undefined);
+    assert.equal(v4BuiltFromProfileUrl.instagramHandle, "@the_sweet_fork");
+    assert.equal(v4BuiltFromProfileUrl.instagramHandle, v3BuiltFromProfileUrl.instagramHandle);
+    assert.equal(inquiryContactSchema.safeParse(v4BuiltFromProfileUrl).success, true);
 
     // Matches submit.ts:190 -> instagram_handle: parsed.data.instagramHandle ?? null
     const submitSource = await readFile(
@@ -1423,7 +1475,7 @@ describe("Item 3: instagramHandle parity across v3, v4, DB persistence, and Netl
       v3ClearedEmpty,
       v3ClearedWhitespace,
       v4BuiltFromUndefined,
-      v4BuiltFromStaleDraft,
+      v4BuiltFromWhitespace,
     ]) {
       assert.equal(candidate.instagramHandle ?? null, null);
     }
@@ -1451,5 +1503,103 @@ describe("Item 3: instagramHandle parity across v3, v4, DB persistence, and Netl
       fieldNames.some((name) => name.toLowerCase().includes("instagram")),
       false,
     );
+  });
+});
+
+describe("Owner decisions: 2-week notice, wedding price minimum, no batch maximum", () => {
+  function itemsOnly(orderItems: InquiryFormValues["orderItems"]): InquiryFormValues {
+    return { ...createInitialWizardV4Values(), orderItems };
+  }
+
+  it("accepts any wedding serving count and large batches without a customer-facing cap", () => {
+    for (const orderItems of [
+      [{ productType: "wedding-cake", quantity: 1, weddingServings: 12 }],
+      [{ productType: "diy-kit", quantity: 1, kitCount: 120 }],
+      [{ productType: "cupcakes", quantity: 1, cupcakeCount: 600 }],
+      [{ productType: "custom-cake", quantity: 1, servings: 750 }],
+      [{ productType: "macarons", quantity: 1, macaronCount: 10_000 }],
+    ] as InquiryFormValues["orderItems"][]) {
+      assert.deepEqual(validateWizardV4Step("customize_items", itemsOnly(orderItems)), {});
+      assert.equal(inquiryItemSchema.safeParse(orderItems[0]).success, true);
+    }
+  });
+
+  it("keeps the 1 dozen minimum and asks for a count when one is missing", () => {
+    const errors = validateWizardV4Step(
+      "customize_items",
+      itemsOnly([
+        { productType: "cupcakes", quantity: 1, cupcakeCount: 11 },
+        { productType: "diy-kit", quantity: 1 },
+        { productType: "custom-cake", quantity: 1 },
+      ] as InquiryFormValues["orderItems"]),
+    );
+    assert.equal(errors["orderItems.0.cupcakeCount"], "Cupcakes start at 1 dozen (12).");
+    assert.equal(errors["orderItems.1.kitCount"], "Add how many kits you need.");
+    assert.equal(errors["orderItems.2.servings"], "Add an estimated serving count.");
+    assert.equal(
+      getStepErrorMessageV4("customize_items", errors, [
+        { productType: "cupcakes", quantity: 1 },
+        { productType: "diy-kit", quantity: 1 },
+        { productType: "custom-cake", quantity: 1 },
+      ]),
+      "Add servings for Custom Cakes, a count for Cupcakes, and a count for DIY Kits before continuing.",
+    );
+  });
+
+  it("explains the technical ceiling kindly instead of a raw schema message", () => {
+    const errors = validateWizardV4Step(
+      "customize_items",
+      itemsOnly([{ productType: "sugar-cookies", quantity: 1, cookieCount: 10_001 }] as InquiryFormValues["orderItems"]),
+    );
+    assert.match(errors["orderItems.0.cookieCount"], /For more than 10,000, enter 10,000 here and add the full number in your notes\./);
+  });
+
+  it("surfaces the $300 wedding minimum when the budget range sits below it", () => {
+    const wedding = [{ productType: "wedding-cake", quantity: 1 }] as InquiryFormValues["orderItems"];
+    const low = getV4BudgetGuidance(wedding, "under-150");
+    assert.equal(low.startingPricesLine, "Starting prices: Wedding Cakes from $300.");
+    assert.equal(
+      low.belowRangeNote,
+      "Wedding cakes start at $300. I'll still review your request and suggest the best fit for your budget.",
+    );
+    assert.equal(getV4BudgetGuidance(wedding, "300-600").belowRangeNote, null);
+    assert.equal(getV4BudgetGuidance(wedding, "not-sure").belowRangeNote, null);
+
+    const mixed = [
+      { productType: "wedding-cake", quantity: 1 },
+      { productType: "cupcakes", quantity: 1 },
+    ] as InquiryFormValues["orderItems"];
+    assert.equal(
+      getV4BudgetGuidance(mixed, "150-300").belowRangeNote,
+      "Together, your selections start at about $336. I'll suggest the best fit for your budget.",
+    );
+
+    const small = [
+      { productType: "custom-cake", quantity: 1 },
+      { productType: "macarons", quantity: 1 },
+    ] as InquiryFormValues["orderItems"];
+    const smallGuidance = getV4BudgetGuidance(small, "under-150", {
+      "custom-cake": { startingAt: 80, name: "Custom Cakes" },
+    });
+    assert.equal(
+      smallGuidance.startingPricesLine,
+      "Starting prices: Custom Cakes from $80 and Macarons from $30 per dozen.",
+    );
+    assert.equal(smallGuidance.belowRangeNote, null);
+    assert.deepEqual(getV4BudgetGuidance([], "under-150"), {
+      startingPricesLine: null,
+      belowRangeNote: null,
+    });
+  });
+
+  it("speaks in first person and keeps rush terms visible for short-notice weddings", () => {
+    const wedding = [{ productType: "wedding-cake", quantity: 1 }] as InquiryFormValues["orderItems"];
+    const notice = getLeadTimeNotice("2026-08-10", wedding, "2026-08-01");
+    assert.ok(notice);
+    assert.match(notice.primaryMessage, /4 to 6 weeks ahead/);
+    assert.match(notice.primaryMessage, /rush fee of up to 25%/);
+    assert.match(notice.primaryMessage, /I'll confirm quickly\.$/);
+    assert.doesNotMatch(notice.primaryMessage, /Melissa/);
+    assert.equal(getLeadTimeNotice("2026-08-20", [], "2026-08-01"), null);
   });
 });

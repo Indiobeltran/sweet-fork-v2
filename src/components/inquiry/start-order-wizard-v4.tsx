@@ -49,6 +49,7 @@ import { StepAlert } from "@/components/inquiry/wizard-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
+import { siteConfig } from "@/lib/content/site-content";
 import {
   INQUIRY_FORM_VERSION,
   consumeInquiryStarted,
@@ -70,6 +71,7 @@ import {
   getBudgetRangeLabel,
   getStepIdByIndexV4,
   getStepIndexByIdV4,
+  getV4ProductName,
   inquiryStepDescriptionsV4,
   inquiryStepTitlesV4,
   type InquiryFeatureFlags,
@@ -82,12 +84,12 @@ import {
   type GalleryInquiryContext,
 } from "@/lib/inquiries/gallery-context";
 import type { InquiryCatalogItem } from "@/lib/inquiries/types";
-import { getProductDisplayLabel } from "@/lib/pricing";
 import { cn, formatDate } from "@/lib/utils";
 import {
   getMinimumInquiryDate,
   type InquiryFormValues,
 } from "@/lib/validations/inquiry";
+import { MAX_ORDER_ITEM_COUNT } from "@/lib/validations/inquiry-limits";
 import type {
   FulfillmentMethod,
   InquiryProductItem,
@@ -333,14 +335,21 @@ export function StartOrderWizardV4({
     );
   }, [currentStepId, hasRestoredDraft]);
 
-  // Silent smart-default servings from guestCount (never fires inquiry_started, never overwrites user-typed values)
+  // Silent smart-default servings from guestCount (never fires inquiry_started, never overwrites user-typed values).
+  // Only when the cake is the sole dessert: with several desserts the guests are shared, so the count is left to the customer.
   useEffect(() => {
     if (currentStepId !== "customize_items") {
       return;
     }
 
     const guestCount = values.guestCount;
-    if (typeof guestCount !== "number" || !Number.isFinite(guestCount)) {
+    if (
+      typeof guestCount !== "number" ||
+      !Number.isInteger(guestCount) ||
+      guestCount < 1 ||
+      guestCount > MAX_ORDER_ITEM_COUNT ||
+      values.orderItems.length !== 1
+    ) {
       return;
     }
 
@@ -351,9 +360,7 @@ export function StartOrderWizardV4({
       if (
         item.productType === "custom-cake" &&
         item.servings === undefined &&
-        !manuallyEditedCountsRef.current.has("custom-cake") &&
-        guestCount >= 1 &&
-        guestCount <= 500
+        !manuallyEditedCountsRef.current.has("custom-cake")
       ) {
         changed = true;
         newlyDefaulted.push("custom-cake");
@@ -364,9 +371,7 @@ export function StartOrderWizardV4({
         item.productType === "wedding-cake" &&
         item.weddingServings === undefined &&
         item.servings === undefined &&
-        !manuallyEditedCountsRef.current.has("wedding-cake") &&
-        guestCount >= 20 &&
-        guestCount <= 600
+        !manuallyEditedCountsRef.current.has("wedding-cake")
       ) {
         changed = true;
         newlyDefaulted.push("wedding-cake");
@@ -929,12 +934,26 @@ export function StartOrderWizardV4({
     const selectedSummary =
       preparedValues.orderItems.length > 0
         ? preparedValues.orderItems
-            .map(
-              (item) =>
-                `${getProductDisplayLabel(item.productType)}: ${formatSelectedItemSummary(item)}`,
+            .map((item) =>
+              [
+                `${getV4ProductName(item.productType, catalogMap[item.productType]?.name)}: ${formatSelectedItemSummary(item)}`,
+                item.flavorNotes ? `  Flavors: ${item.flavorNotes}` : "",
+                item.designNotes ? `  Design: ${item.designNotes}` : "",
+                item.topperText ? `  Wording or topper: ${item.topperText}` : "",
+                item.colorPalette ? `  Colors: ${item.colorPalette}` : "",
+                item.inspirationNotes ? `  Gallery: ${item.inspirationNotes}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
             )
             .join("\n")
         : "No dessert selections yet";
+    const preferredContactLabel =
+      preparedValues.preferredContact === "text"
+        ? "Text"
+        : preparedValues.preferredContact === "phone"
+          ? "Phone call"
+          : "Email";
 
     const body = encodeURIComponent(
       [
@@ -943,9 +962,9 @@ export function StartOrderWizardV4({
         "I started an inquiry on the website and would like to send the details by email.",
         "",
         `Event type: ${preparedValues.eventType || "Not set"}`,
-        `Event date: ${preparedValues.eventDate || "Not set"}`,
+        `Event date: ${preparedValues.eventDate ? formatDate(preparedValues.eventDate) : "Not set"}`,
         `Guest count: ${preparedValues.guestCount ?? "Not set"}`,
-        `Fulfillment: ${preparedValues.fulfillmentMethod}`,
+        `Fulfillment: ${preparedValues.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup in Centerville"}`,
         `Delivery ZIP: ${preparedValues.deliveryZip ?? "Not needed / not set"}`,
         `Budget range: ${getBudgetRangeLabel(preparedValues.budgetRange)}`,
         `Budget flexibility: ${getBudgetFlexibilityLabel(preparedValues.budgetFlexibility)}`,
@@ -960,14 +979,15 @@ export function StartOrderWizardV4({
         `Name: ${preparedValues.customerName || "Not set"}`,
         `Email: ${preparedValues.customerEmail || "Not set"}`,
         `Phone: ${preparedValues.customerPhone || "Not set"}`,
-        `Preferred contact: ${preparedValues.preferredContact}`,
+        `Instagram: ${preparedValues.instagramHandle ?? "Not set"}`,
+        `Preferred contact: ${preferredContactLabel}`,
         `How I heard about you: ${preparedValues.howDidYouHear ?? "Not set"}`,
         "",
         `Additional notes: ${preparedValues.additionalNotes ?? "None"}`,
       ].join("\n"),
     );
 
-    return `mailto:thesweetfork@yahoo.com?subject=${subject}&body=${body}`;
+    return `mailto:${siteConfig.email}?subject=${subject}&body=${body}`;
   };
 
   const validateFullInquiryForSubmit = () => {
@@ -1156,11 +1176,11 @@ export function StartOrderWizardV4({
                 <span className="font-semibold text-charcoal">
                   {submissionResult.referenceCode}
                 </span>
-                . Melissa will review your desserts, event timing, and style
+                . I&apos;ll review your desserts, event timing, and style
                 details and reply within 24 to 48 hours with a tailored quote.
               </p>
               <p className="rounded-[1.25rem] border border-charcoal/10 bg-cream/60 px-4 py-3 text-sm leading-6 text-charcoal/80">
-                Inspiration photos? Hold onto them. You can send them after Melissa replies.
+                Inspiration photos? Hold onto them. You can send them after I reply.
               </p>
             </div>
 
@@ -1177,19 +1197,29 @@ export function StartOrderWizardV4({
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
-                  Items included
+                  Desserts
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
-                  {confirmedValues.orderItems.length} selection
-                  {confirmedValues.orderItems.length === 1 ? "" : "s"}
+                  {confirmedValues.orderItems.length > 0
+                    ? confirmedValues.orderItems
+                        .map((item) =>
+                          getV4ProductName(
+                            item.productType,
+                            catalogMap[item.productType]?.name,
+                          ),
+                        )
+                        .join(", ")
+                    : "To be confirmed"}
                 </p>
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
                   Fulfillment
                 </p>
-                <p className="mt-2 text-lg font-medium capitalize text-charcoal">
-                  {confirmedValues.fulfillmentMethod}
+                <p className="mt-2 text-lg font-medium text-charcoal">
+                  {confirmedValues.fulfillmentMethod === "delivery"
+                    ? "Delivery"
+                    : "Pickup in Centerville"}
                 </p>
               </div>
             </div>
@@ -1202,8 +1232,8 @@ export function StartOrderWizardV4({
                 <div>
                   <p className="font-medium">1. Review</p>
                   <p className="mt-1 text-sm leading-6 text-ivory/72">
-                    Melissa reviews your selected desserts, serving counts, and
-                    event details together.
+                    I review your selected desserts, serving counts, and event
+                    details together.
                   </p>
                 </div>
                 <div>
@@ -1216,8 +1246,8 @@ export function StartOrderWizardV4({
                 <div>
                   <p className="font-medium">3. Reserve</p>
                   <p className="mt-1 text-sm leading-6 text-ivory/72">
-                    Once you approve the quote, a deposit secures your date on
-                    the calendar.
+                    Once you approve the quote, a 50% deposit reserves your
+                    date on the calendar.
                   </p>
                 </div>
               </div>
@@ -1264,8 +1294,8 @@ export function StartOrderWizardV4({
             </div>
 
             <p className="mt-0.5 text-[11px] leading-[1.25] text-charcoal/68 sm:mt-1.5 sm:text-sm sm:leading-6">
-              About 3 minutes. Melissa replies within 24 to 48 hours with a
-              tailored quote.
+              About 3 minutes. I reply within 24 to 48 hours with a tailored
+              quote.
             </p>
 
             {/* Mobile 5-segment labeled tracker */}
@@ -1444,7 +1474,7 @@ export function StartOrderWizardV4({
                 role="status"
                 className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[1.25rem] border border-gold/30 bg-cream/70 px-3.5 py-2 text-xs text-charcoal sm:mb-5 sm:px-4 sm:py-2.5 sm:text-sm"
               >
-                <span>Welcome back. We saved your progress.</span>
+                <span>Welcome back. Your progress was saved.</span>
                 <button
                   type="button"
                   onClick={() => setShowStartOverModal(true)}
@@ -1465,8 +1495,8 @@ export function StartOrderWizardV4({
                   {galleryContext.title}
                 </p>
                 <p className="mt-1.5 text-xs leading-5 text-charcoal/70 sm:text-sm sm:leading-6">
-                  Add this reference to your inquiry, then tell us what you
-                  would like to make your own.
+                  Add this reference to your inquiry, then tell me what
+                  you&apos;d like to make your own.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <Button
@@ -1511,13 +1541,13 @@ export function StartOrderWizardV4({
                 </p>
                 <p className="mt-1">
                   {submissionUnavailableMessage ??
-                    "You can still prepare your inquiry details here, then email The Sweet Fork directly from the review step."}
+                    "You can still prepare your inquiry details here, then email me directly from the review step."}
                 </p>
               </div>
             ) : catalogSource === "fallback" ? (
               <div className="mb-4 rounded-[1.35rem] border border-charcoal/10 bg-cream/70 px-4 py-2.5 text-xs leading-5 text-charcoal/68 sm:mb-5 sm:text-sm">
-                Dessert options are available while The Sweet Fork refreshes a
-                few menu details.
+                I&apos;m refreshing a few menu details. Your quote will confirm
+                current pricing.
               </div>
             ) : null}
 
@@ -1560,6 +1590,7 @@ export function StartOrderWizardV4({
               <EventDetailsStepV4
                 values={values}
                 logistics={logistics}
+                catalogMap={catalogMap}
                 minimumEventDate={minimumEventDate}
                 errors={errors}
                 registerFieldRef={registerFieldRef}

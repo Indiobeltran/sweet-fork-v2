@@ -75,7 +75,7 @@ export function ColorPaletteSelectorV4({
   error,
   maxLength = MAX_COLOR_PALETTE_LENGTH,
   label = "Color Palette",
-  helperText = "Select one or more color families, then add exact shades or colors to avoid. Choose No preference if you would like The Sweet Fork to guide the palette.",
+  helperText = "Select one or more color families, then add exact shades or colors to avoid. Choose No preference if you'd like me to guide the palette.",
   detailsLabel = "Specific colors or palette details (optional)",
   detailsPlaceholder = "Specific tones, venue colors, invitation palette, or anything to avoid",
 }: ColorPaletteSelectorV4Props) {

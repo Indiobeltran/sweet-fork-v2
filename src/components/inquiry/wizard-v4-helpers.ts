@@ -5,14 +5,16 @@ import {
   faqItems,
   pricingMatrix,
   productPageContent,
-  productTypesForForms,
   siteConfig,
 } from "@/lib/content/site-content";
 import {
   INQUIRY_STEP_ORDER_V4,
   buildV4DessertCardDetails,
   extractV4FlavorChipsForProduct,
+  getV4ProductName,
+  resolveBudgetRangeValues,
   type InquiryWizardV4StepId,
+  type V4DessertCardCatalogInput,
   type V4DessertCardDetails,
 } from "@/lib/inquiries/config";
 import type { InquirySubmissionResponse } from "@/lib/inquiries/types";
@@ -30,6 +32,7 @@ import {
 import {
   MAX_INSPIRATION_NOTES_LENGTH,
   MAX_ITEM_COLOR_PALETTE_LENGTH,
+  MAX_ORDER_ITEM_COUNT,
 } from "@/lib/validations/inquiry-limits";
 import { normalizeInspirationLinks } from "@/lib/validations/inspiration-links";
 import { sanitizeOptionalTextValue } from "@/lib/validations/text";
@@ -52,7 +55,9 @@ export const TIME_WINDOW_OPTIONS = [
 
 export type TimeWindowValue = (typeof TIME_WINDOW_OPTIONS)[number]["value"];
 
-export const DIETARY_CHIP_OPTIONS = [
+// Earlier v4 drafts stored dietary chips. They are read once and folded into the allergy note;
+// the form no longer offers them because every order is made in a shared home kitchen.
+const LEGACY_DIETARY_CHIP_OPTIONS = [
   "Gluten-free",
   "Nut-free",
   "Dairy-free",
@@ -61,10 +66,8 @@ export const DIETARY_CHIP_OPTIONS = [
   "Other",
 ] as const;
 
-export type DietaryChipOption = (typeof DIETARY_CHIP_OPTIONS)[number];
-
 export const MAX_VENUE_ADDRESS_LENGTH = 200;
-export const MAX_DIETARY_OTHER_LENGTH = 80;
+export const MAX_ALLERGY_NOTES_LENGTH = 200;
 export const MAX_ADDITIONAL_NOTES_LENGTH = 2000;
 export const MAX_FLAVOR_NOTES_LENGTH = 600;
 
@@ -75,8 +78,7 @@ export const WIZARD_DRAFT_V2_VERSION = 2 as const;
 export type WizardV4Logistics = {
   timeWindow?: TimeWindowValue;
   venueAddress?: string;
-  dietaryChips?: DietaryChipOption[];
-  dietaryOther?: string;
+  allergyNotes?: string;
 };
 
 export type LeadTimeNotice = {
@@ -98,7 +100,8 @@ type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const PREFERRED_TIME_PREFIX = "Preferred time: ";
 const DELIVERY_VENUE_PREFIX = "Delivery address or venue: ";
-const DIETARY_NEEDS_PREFIX = "Dietary needs: ";
+const ALLERGY_NOTES_PREFIX = "Allergy or ingredient notes: ";
+const LEGACY_DIETARY_NEEDS_PREFIX = "Dietary needs: ";
 
 const dateKeyPattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 const countFieldPattern =
@@ -110,10 +113,7 @@ const timeWindowByValue = new Map<string, (typeof TIME_WINDOW_OPTIONS)[number]>(
 const timeWindowByLabel = new Map<string, TimeWindowValue>(
   TIME_WINDOW_OPTIONS.map((option) => [option.label, option.value]),
 );
-const dietaryChipSet = new Set<string>(DIETARY_CHIP_OPTIONS);
-const nonOtherDietaryChipSet = new Set<string>(
-  DIETARY_CHIP_OPTIONS.filter((chip) => chip !== "Other"),
-);
+const legacyDietaryChipSet = new Set<string>(LEGACY_DIETARY_CHIP_OPTIONS);
 const v4StepIdSet = new Set<string>(INQUIRY_STEP_ORDER_V4);
 const productTypeSet = new Set<string>(productTypes);
 const budgetRangeSet = new Set<string>(budgetRangeValues);
@@ -129,19 +129,11 @@ const V1_INDEX_TO_STEP_ID: readonly InquiryWizardV4StepId[] = [
   "review_submit",
 ];
 
-const formLabelByProductType = new Map<ProductType, string>(
-  productTypesForForms.map((entry) => [entry.value, entry.label]),
-);
-
 export function getV4DessertCardDetails(
   productType: ProductType,
-  catalogStartingAt?: number,
+  catalogItem?: V4DessertCardCatalogInput,
 ): V4DessertCardDetails {
-  return buildV4DessertCardDetails(
-    productType,
-    { pricingMatrix, productTypesForForms },
-    catalogStartingAt,
-  );
+  return buildV4DessertCardDetails(productType, { pricingMatrix }, catalogItem);
 }
 
 export function getV4FlavorChipsForProduct(productType: ProductType): string[] {
@@ -162,9 +154,15 @@ export function createEmptyWizardV4Logistics(): WizardV4Logistics {
   return {
     timeWindow: undefined,
     venueAddress: undefined,
-    dietaryChips: [],
-    dietaryOther: undefined,
+    allergyNotes: undefined,
   };
+}
+
+function cleanAllergyNotes(value: string | undefined): string | undefined {
+  const cleaned = sanitizeOptionalTextValue(value)
+    ?.slice(0, MAX_ALLERGY_NOTES_LENGTH)
+    .trim();
+  return cleaned ? cleaned : undefined;
 }
 
 export function buildStructuredLogisticsLines(
@@ -189,28 +187,9 @@ export function buildStructuredLogisticsLines(
     }
   }
 
-  const selectedDietary = new Set(logistics.dietaryChips ?? []);
-  const dietaryItems: string[] = [];
-
-  for (const chip of DIETARY_CHIP_OPTIONS) {
-    if (!selectedDietary.has(chip)) {
-      continue;
-    }
-
-    if (chip === "Other") {
-      const otherText = sanitizeOptionalTextValue(logistics.dietaryOther)
-        ?.slice(0, MAX_DIETARY_OTHER_LENGTH)
-        .trim();
-      if (otherText) {
-        dietaryItems.push(`Other: ${otherText}`);
-      }
-    } else {
-      dietaryItems.push(chip);
-    }
-  }
-
-  if (dietaryItems.length > 0) {
-    lines.push(`${DIETARY_NEEDS_PREFIX}${dietaryItems.join(", ")}`);
+  const allergyNotes = cleanAllergyNotes(logistics.allergyNotes);
+  if (allergyNotes) {
+    lines.push(`${ALLERGY_NOTES_PREFIX}${allergyNotes}`);
   }
 
   return lines;
@@ -347,59 +326,13 @@ export function composeAdditionalNotes(
   };
 }
 
-function parseDietaryNeedsBody(
-  body: string,
-): { chips: DietaryChipOption[]; other?: string } | null {
-  if (!body) {
-    return null;
-  }
-
-  let knownTokens: string[] = [];
-  let otherText: string | undefined;
-
-  if (body.startsWith("Other: ")) {
-    otherText = body.slice("Other: ".length).trim();
-  } else {
-    const otherMarkerIndex = body.indexOf(", Other: ");
-    if (otherMarkerIndex !== -1) {
-      knownTokens = body
-        .slice(0, otherMarkerIndex)
-        .split(",")
-        .map((token) => token.trim());
-      otherText = body.slice(otherMarkerIndex + ", Other: ".length).trim();
-    } else {
-      knownTokens = body.split(",").map((token) => token.trim());
-    }
-  }
-
-  const matchedChips: DietaryChipOption[] = [];
-  const seen = new Set<string>();
-
-  for (const token of knownTokens) {
-    if (!nonOtherDietaryChipSet.has(token)) {
-      return null;
-    }
-    if (!seen.has(token)) {
-      seen.add(token);
-      matchedChips.push(token as DietaryChipOption);
-    }
-  }
-
-  if (otherText !== undefined) {
-    if (otherText.length === 0 || otherText.length > MAX_DIETARY_OTHER_LENGTH) {
-      return null;
-    }
-    matchedChips.push("Other");
-  }
-
-  if (matchedChips.length === 0) {
-    return null;
-  }
-
-  return {
-    chips: matchedChips,
-    other: otherText,
-  };
+/** Turns a legacy "Dietary needs: " body (chips plus an optional "Other: " note) into plain note text. */
+function convertLegacyDietaryBody(body: string): string | undefined {
+  const parts = body
+    .split(",")
+    .map((part) => part.trim().replace(/^Other:\s*/, ""))
+    .filter(Boolean);
+  return cleanAllergyNotes(parts.join(", "));
 }
 
 export function parseAdditionalNotesToLogistics(additionalNotes?: string): {
@@ -435,15 +368,20 @@ export function parseAdditionalNotesToLogistics(additionalNotes?: string): {
       }
     }
 
-    if (
-      (logistics.dietaryChips?.length ?? 0) === 0 &&
-      trimmed.startsWith(DIETARY_NEEDS_PREFIX)
-    ) {
-      const body = trimmed.slice(DIETARY_NEEDS_PREFIX.length).trim();
-      const parsedDietary = parseDietaryNeedsBody(body);
-      if (parsedDietary) {
-        logistics.dietaryChips = parsedDietary.chips;
-        logistics.dietaryOther = parsedDietary.other;
+    if (!logistics.allergyNotes && trimmed.startsWith(ALLERGY_NOTES_PREFIX)) {
+      const note = trimmed.slice(ALLERGY_NOTES_PREFIX.length).trim();
+      if (note.length > 0 && note.length <= MAX_ALLERGY_NOTES_LENGTH) {
+        logistics.allergyNotes = note;
+        continue;
+      }
+    }
+
+    if (!logistics.allergyNotes && trimmed.startsWith(LEGACY_DIETARY_NEEDS_PREFIX)) {
+      const note = convertLegacyDietaryBody(
+        trimmed.slice(LEGACY_DIETARY_NEEDS_PREFIX.length).trim(),
+      );
+      if (note) {
+        logistics.allergyNotes = note;
         continue;
       }
     }
@@ -604,13 +542,15 @@ export function getLeadTimeNotice(
     (item) => item.productType === "wedding-cake",
   );
 
+  const isRush = daysOut < 14;
   let primaryMessage: string | null = null;
   if (hasWedding && daysOut < 28) {
+    primaryMessage = isRush
+      ? "Wedding cakes are best booked 4 to 6 weeks ahead, and dates less than 2 weeks away are rush orders. Rush orders depend on availability and can include a rush fee of up to 25%. Send your request and I'll confirm quickly."
+      : "Wedding cakes are best booked 4 to 6 weeks ahead. Send your request and I'll confirm availability.";
+  } else if (isRush) {
     primaryMessage =
-      "Wedding inquiries are best submitted 4 to 6 weeks ahead. Send your request and Melissa will confirm availability.";
-  } else if (daysOut < 14) {
-    primaryMessage =
-      "Short notice: rush orders may be accommodated with less than 2 weeks notice, subject to availability, and can include a rush fee of up to 25%. Send your request and Melissa will confirm quickly.";
+      "Your date is less than 2 weeks away, so this would be a rush order. Rush orders depend on availability and can include a rush fee of up to 25%. Send your request and I'll confirm quickly.";
   }
 
   if (!primaryMessage) {
@@ -620,7 +560,7 @@ export function getLeadTimeNotice(
   if (daysOut <= 2) {
     return {
       primaryMessage,
-      urgentLine: `For events in the next 2 days, a text to ${siteConfig.phone} is the fastest way to check.`,
+      urgentLine: `For events in the next 2 days, texting me at ${siteConfig.phone} is the fastest way to check.`,
     };
   }
 
@@ -686,7 +626,6 @@ export function buildWizardV4Payload(
     ...values,
     deliveryZip:
       values.fulfillmentMethod === "delivery" ? values.deliveryZip : undefined,
-    instagramHandle: undefined,
     orderItems,
     inspirationLinks,
     inspirationText,
@@ -697,6 +636,34 @@ export function buildWizardV4Payload(
     values: normalized,
     linksPausedNoteVisible,
   };
+}
+
+const ORDER_COUNT_CEILING_MESSAGE = `For more than ${MAX_ORDER_ITEM_COUNT.toLocaleString(
+  "en-US",
+)}, enter ${MAX_ORDER_ITEM_COUNT.toLocaleString(
+  "en-US",
+)} here and add the full number in your notes.`;
+
+function getV4CountError(
+  value: number | undefined,
+  minimum: number,
+  belowMinimumMessage: string,
+): string | null {
+  if (value === undefined || value < minimum) {
+    return belowMinimumMessage;
+  }
+
+  if (value > MAX_ORDER_ITEM_COUNT) {
+    return ORDER_COUNT_CEILING_MESSAGE;
+  }
+
+  return null;
+}
+
+function setV4CountError(errors: ErrorMap, key: string, message: string | null) {
+  if (message) {
+    errors[key] = message;
+  }
 }
 
 function applyV4OrderItemValidation(
@@ -718,33 +685,49 @@ function applyV4OrderItemValidation(
     }
 
     if (item.productType === "wedding-cake") {
-      const effectiveServings = item.weddingServings ?? item.servings;
-      if (effectiveServings === undefined || effectiveServings < 20) {
+      const weddingError = getV4CountError(
+        item.weddingServings ?? item.servings,
+        1,
+        "Add an estimated serving count.",
+      );
+      if (weddingError) {
         delete errors[`${prefix}.servings`];
-        errors[`${prefix}.weddingServings`] =
-          "Wedding cakes start at 20 servings. Enter 20 or more.";
+        errors[`${prefix}.weddingServings`] = weddingError;
       }
     } else if (item.productType === "custom-cake") {
-      if (item.servings === undefined || item.servings < 1) {
-        errors[`${prefix}.servings`] = "Add an estimated serving count.";
-      }
+      setV4CountError(
+        errors,
+        `${prefix}.servings`,
+        getV4CountError(item.servings, 1, "Add an estimated serving count."),
+      );
     } else if (item.productType === "cupcakes") {
-      if (item.cupcakeCount === undefined || item.cupcakeCount < 12) {
-        errors[`${prefix}.cupcakeCount`] = "Cupcakes start at 1 dozen (12).";
-      }
+      setV4CountError(
+        errors,
+        `${prefix}.cupcakeCount`,
+        getV4CountError(item.cupcakeCount, 12, "Cupcakes start at 1 dozen (12)."),
+      );
     } else if (item.productType === "sugar-cookies") {
-      if (item.cookieCount === undefined || item.cookieCount < 12) {
-        errors[`${prefix}.cookieCount`] =
-          "Cookies are made by the dozen. Enter 12 or more.";
-      }
+      setV4CountError(
+        errors,
+        `${prefix}.cookieCount`,
+        getV4CountError(
+          item.cookieCount,
+          12,
+          "Cookies are made by the dozen. Enter 12 or more.",
+        ),
+      );
     } else if (item.productType === "macarons") {
-      if (item.macaronCount === undefined || item.macaronCount < 12) {
-        errors[`${prefix}.macaronCount`] = "Macarons start at 1 dozen (12).";
-      }
+      setV4CountError(
+        errors,
+        `${prefix}.macaronCount`,
+        getV4CountError(item.macaronCount, 12, "Macarons start at 1 dozen (12)."),
+      );
     } else if (item.productType === "diy-kit") {
-      if (item.kitCount === undefined || item.kitCount < 1 || item.kitCount > 40) {
-        errors[`${prefix}.kitCount`] = "Choose 1 to 40 kits.";
-      }
+      setV4CountError(
+        errors,
+        `${prefix}.kitCount`,
+        getV4CountError(item.kitCount, 1, "Add how many kits you need."),
+      );
     }
   });
 }
@@ -916,6 +899,88 @@ function formatEnglishList(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
+export type V4BudgetGuidance = {
+  startingPricesLine: string | null;
+  belowRangeNote: string | null;
+};
+
+/**
+ * Budget help tailored to the desserts in the request: their starting prices, and a calm note when the
+ * chosen range sits below what those desserts start at (for example a wedding cake under $300).
+ */
+export function getV4BudgetGuidance(
+  orderItems: InquiryFormValues["orderItems"],
+  budgetRange: InquiryFormValues["budgetRange"],
+  catalogMap: Partial<Record<ProductType, V4DessertCardCatalogInput>> = {},
+): V4BudgetGuidance {
+  const selectedTypes = productTypes.filter((productType) =>
+    orderItems.some((item) => item.productType === productType),
+  );
+
+  if (selectedTypes.length === 0) {
+    return { startingPricesLine: null, belowRangeNote: null };
+  }
+
+  const cards = selectedTypes.map((productType) => ({
+    productType,
+    details: getV4DessertCardDetails(productType, catalogMap[productType]),
+  }));
+  const priced = cards.filter(({ details }) => details.priceLine);
+  const startingPricesLine =
+    priced.length > 0
+      ? `Starting prices: ${formatEnglishList(
+          priced.map(
+            ({ details }) => `${details.title} ${details.priceLine.replace(/^From /, "from ")}`,
+          ),
+        )}.`
+      : null;
+
+  const range = budgetRange ? resolveBudgetRangeValues(budgetRange) : null;
+  const maximum = range?.maximum ?? null;
+
+  if (maximum === null) {
+    return { startingPricesLine, belowRangeNote: null };
+  }
+
+  const weddingAmount = cards.find(({ productType }) => productType === "wedding-cake")
+    ?.details.startingAmount;
+
+  if (weddingAmount !== undefined && weddingAmount > maximum) {
+    return {
+      startingPricesLine,
+      belowRangeNote: `Wedding cakes start at $${weddingAmount.toLocaleString(
+        "en-US",
+      )}. I'll still review your request and suggest the best fit for your budget.`,
+    };
+  }
+
+  const minimumTotal = cards.reduce(
+    (total, { details }) => total + (details.startingAmount ?? 0),
+    0,
+  );
+
+  if (cards.length > 1 && minimumTotal > maximum) {
+    return {
+      startingPricesLine,
+      belowRangeNote: `Together, your selections start at about $${minimumTotal.toLocaleString(
+        "en-US",
+      )}. I'll suggest the best fit for your budget.`,
+    };
+  }
+
+  if (cards.length === 1 && minimumTotal > maximum) {
+    const [{ details }] = cards;
+    return {
+      startingPricesLine,
+      belowRangeNote: `${details.title} start at $${minimumTotal.toLocaleString(
+        "en-US",
+      )}. I'll suggest the best fit for your budget.`,
+    };
+  }
+
+  return { startingPricesLine, belowRangeNote: null };
+}
+
 export function getStepErrorMessageV4(
   stepId: InquiryWizardV4StepId,
   errors: ErrorMap = {},
@@ -947,7 +1012,7 @@ export function getStepErrorMessageV4(
             failingProductTypes.has(productType),
           );
           const phrases = orderedTypes.map((productType) => {
-            const label = formLabelByProductType.get(productType) ?? productType;
+            const label = getV4ProductName(productType);
             return productType === "custom-cake" ||
               productType === "wedding-cake"
               ? `servings for ${label}`
@@ -1131,35 +1196,45 @@ function parseDraftV2Logistics(value: unknown): WizardV4Logistics | null {
     0,
     MAX_VENUE_ADDRESS_LENGTH,
   );
-  const dietaryChips = Array.isArray(source.dietaryChips)
-    ? Array.from(
-        new Set(
-          source.dietaryChips.filter(
-            (chip): chip is DietaryChipOption =>
-              typeof chip === "string" && dietaryChipSet.has(chip),
-          ),
-        ),
-      )
-    : [];
-  const dietaryOther = getOptionalString(source.dietaryOther)?.slice(
-    0,
-    MAX_DIETARY_OTHER_LENGTH,
-  );
+  const allergyNotes =
+    cleanAllergyNotes(getOptionalString(source.allergyNotes)) ??
+    convertLegacyDraftDietary(source.dietaryChips, source.dietaryOther);
 
   return {
     timeWindow,
     venueAddress,
-    dietaryChips,
-    dietaryOther,
+    allergyNotes,
   };
+}
+
+/** Folds dietary chips saved by earlier v4 drafts into the allergy note so nothing the customer typed is lost. */
+function convertLegacyDraftDietary(
+  chipsValue: unknown,
+  otherValue: unknown,
+): string | undefined {
+  const chips = Array.isArray(chipsValue)
+    ? Array.from(
+        new Set(
+          chipsValue.filter(
+            (chip): chip is string =>
+              typeof chip === "string" && legacyDietaryChipSet.has(chip) && chip !== "Other",
+          ),
+        ),
+      )
+    : [];
+  const other =
+    Array.isArray(chipsValue) && chipsValue.includes("Other")
+      ? getOptionalString(otherValue)
+      : undefined;
+
+  return cleanAllergyNotes([...chips, other].filter(Boolean).join(", "));
 }
 
 function isLogisticsEmpty(logistics: WizardV4Logistics): boolean {
   return (
     !logistics.timeWindow &&
     !logistics.venueAddress?.trim() &&
-    (logistics.dietaryChips?.length ?? 0) === 0 &&
-    !logistics.dietaryOther?.trim()
+    !logistics.allergyNotes?.trim()
   );
 }
 
@@ -1197,8 +1272,7 @@ export function createWizardDraftV2({
     logistics: {
       timeWindow: logistics.timeWindow,
       venueAddress: logistics.venueAddress,
-      dietaryChips: logistics.dietaryChips ? [...logistics.dietaryChips] : [],
-      dietaryOther: logistics.dietaryOther,
+      allergyNotes: logistics.allergyNotes,
     },
     freeTextNote: freeTextNote || undefined,
   };
@@ -1421,8 +1495,7 @@ export function hasMeaningfulWizardV4State(
       values.additionalNotes?.trim() ||
       logistics?.timeWindow ||
       logistics?.venueAddress?.trim() ||
-      (logistics?.dietaryChips?.length ?? 0) > 0 ||
-      logistics?.dietaryOther?.trim() ||
+      logistics?.allergyNotes?.trim() ||
       freeTextNote?.trim(),
   );
 }

@@ -885,7 +885,7 @@ function getFallbackLeadTime(productType: ProductType) {
     item.product.toLowerCase().includes(productType.replace("-", " ").split(" ")[0]),
   );
 
-  return fallbackRow?.leadTime ?? (productType === "wedding-cake" ? "4+ weeks" : "1-2 weeks");
+  return fallbackRow?.leadTime ?? (productType === "wedding-cake" ? "4-6 weeks" : "2 weeks");
 }
 
 function getFallbackPricingRule(productType: ProductType) {

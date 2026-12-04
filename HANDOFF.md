@@ -4,6 +4,35 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Inquiry Wizard v4 Accuracy, Voice & Conversion Fixes — 2026-12-04
+
+- **Branch / objective:** `claude/kind-heisenberg-y5vgsn`, from `main` at `f4d2682`. The owner asked for every fix found in the v4 review to be applied and merged to `main` through a PR, with explicit authorization in this session. v4 is live; rollback is the `NEXT_PUBLIC_INQUIRY_WIZARD_V4=false` flag (back to v3) or a revert of the merge commit.
+- **Completed:** see the DECISIONS.md entry of 2026-12-04 for the full list. In short:
+  - 2-week notice everywhere; weddings 4 to 6 weeks.
+  - No wedding serving minimum; the $300 wedding price minimum is surfaced instead.
+  - No batch maximum; 10,000 technical ceilings only.
+  - First-person v4 copy.
+  - Dietary chips replaced by the allergen disclosure and an optional allergy note.
+  - Optional Instagram field restored.
+  - Dessert cards read the live catalog (name, price, pricing rule).
+  - Budget guidance shows starting prices and a note when the chosen range sits below the selection's starting price.
+  - The smart-default cake servings only apply for a single selected cake.
+  - The mailto fallback now carries per-item details.
+  - Correct singular and plural item summaries ("1 kit") with thousands separators.
+  - The how-to-order accent now says "All custom orders need at least 2 weeks notice."
+- **Commands run:**
+  - `npm test`: 436 + 27 pass.
+  - `npm run typecheck`: passed.
+  - `npm run lint`: passed.
+  - `npm run build`: passed with the v4 flag on and off.
+  - Playwright walkthrough of `/start-order` at mobile 390x844 and desktop 1280x900 against a local mock Supabase: all 5 steps through success, no console errors. The submit API was stubbed, so no real submission was sent.
+- **Still needed:**
+  - After the Netlify production deploy, the owner should send one real test inquiry and confirm the "Allergy or ingredient notes" and Instagram values reach Studio and the notification email.
+- **Known issues / open decisions:**
+  - Is fondant offered? Finish options were not changed; confirm against the menu.
+  - v3 copy is still in third person. Change it only if v3 comes back into use.
+  - Admin default booking-notice strings say "Most custom orders need at least 2 weeks notice"; left as is.
+
 ## /start-order Inquiry Wizard v4 Redesign (Phase 1 + Phase 1B) — 2026-12-03
 
 - **Current branch / objective / status:** `antigravity/start-order-wizard-v4` (branched from `main` at `9827bb5`). Implemented and locally verified The Sweet Fork `/start-order` Inquiry Wizard v4 Redesign (Phase 1 + approved Phase 1B) behind `NEXT_PUBLIC_INQUIRY_WIZARD_V4` (default off). Pre-merge fixes (exact dry-run banner copy, `sweet-fork-v2.netlify.app` 301 redirect) landed; with owner authorization the work is committed on this branch, pushed, and a PR to `main` is opened — **NOT merged** and not flag-flipped.

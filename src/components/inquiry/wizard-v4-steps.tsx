@@ -13,18 +13,17 @@ import {
 
 import { ColorPaletteSelectorV4 } from "@/components/inquiry/wizard-v4-palette";
 import {
-  DIETARY_CHIP_OPTIONS,
-  MAX_DIETARY_OTHER_LENGTH,
+  MAX_ALLERGY_NOTES_LENGTH,
   MAX_FLAVOR_NOTES_LENGTH,
   MAX_VENUE_ADDRESS_LENGTH,
   TIME_WINDOW_OPTIONS,
   getAdditionalNotesRemainingLength,
   getLeadTimeNotice,
+  getV4BudgetGuidance,
   getV4DessertCardDetails,
   getV4FlavorChipsForProduct,
   parseFlavorNotes,
   serializeFlavorNotes,
-  type DietaryChipOption,
   type TimeWindowValue,
   type WizardV4Logistics,
 } from "@/components/inquiry/wizard-v4-helpers";
@@ -36,6 +35,7 @@ import {
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
 import { InlineError, StatRow } from "@/components/inquiry/wizard-ui";
+import { bakeryAllergenDisclosure } from "@/lib/content/allergen-policy";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -47,18 +47,19 @@ import {
   eventTypeSuggestions,
   getBudgetFlexibilityLabel,
   getBudgetRangeLabel,
+  getV4ProductName,
   icingStyleOptions,
   type InquiryFeatureFlags,
   type InquiryWizardV4StepId,
 } from "@/lib/inquiries/config";
 import type { InquiryCatalogItem } from "@/lib/inquiries/types";
-import { getProductDisplayLabel } from "@/lib/pricing";
 import { cn, formatDate } from "@/lib/utils";
 import type { InquiryFormValues } from "@/lib/validations/inquiry";
 import {
   MAX_COLOR_PALETTE_LENGTH,
   MAX_INSPIRATION_NOTES_LENGTH,
   MAX_ITEM_COLOR_PALETTE_LENGTH,
+  MAX_ORDER_ITEM_COUNT,
 } from "@/lib/validations/inquiry-limits";
 import {
   MAX_INSPIRATION_LINKS,
@@ -73,11 +74,12 @@ import type {
 
 const EVENT_TYPE_CHIPS = eventTypeSuggestions.slice(0, 6);
 
+// Presets record exactly what the chip says, so the review and the quote show the same number.
 const CUSTOM_CAKE_SERVING_PRESETS = [
-  { label: "8-12", value: 10 },
-  { label: "15-20", value: 18 },
-  { label: "25-35", value: 30 },
-  { label: "40-60", value: 50 },
+  { label: "10", value: 10 },
+  { label: "20", value: 20 },
+  { label: "30", value: 30 },
+  { label: "50", value: 50 },
 ] as const;
 
 const DOZEN_COUNT_PRESETS = [12, 24, 36, 48] as const;
@@ -107,42 +109,29 @@ export function parseNumericTextInput(raw: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function isCountInRange(value: number | undefined, minimum: number): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= minimum &&
+    value <= MAX_ORDER_ITEM_COUNT
+  );
+}
+
 export function isV4OrderItemReady(item: InquiryProductItem): boolean {
   switch (item.productType) {
     case "custom-cake":
-      return (
-        typeof item.servings === "number" &&
-        item.servings >= 1 &&
-        item.servings <= 500
-      );
-    case "wedding-cake": {
-      const servings = item.weddingServings ?? item.servings;
-      return typeof servings === "number" && servings >= 20 && servings <= 600;
-    }
+      return isCountInRange(item.servings, 1);
+    case "wedding-cake":
+      return isCountInRange(item.weddingServings ?? item.servings, 1);
     case "cupcakes":
-      return (
-        typeof item.cupcakeCount === "number" &&
-        item.cupcakeCount >= 12 &&
-        item.cupcakeCount <= 500
-      );
+      return isCountInRange(item.cupcakeCount, 12);
     case "sugar-cookies":
-      return (
-        typeof item.cookieCount === "number" &&
-        item.cookieCount >= 12 &&
-        item.cookieCount <= 500
-      );
+      return isCountInRange(item.cookieCount, 12);
     case "macarons":
-      return (
-        typeof item.macaronCount === "number" &&
-        item.macaronCount >= 12 &&
-        item.macaronCount <= 500
-      );
+      return isCountInRange(item.macaronCount, 12);
     case "diy-kit":
-      return (
-        typeof item.kitCount === "number" &&
-        item.kitCount >= 1 &&
-        item.kitCount <= 40
-      );
+      return isCountInRange(item.kitCount, 1);
     default:
       return true;
   }
@@ -232,29 +221,9 @@ function formatTimeWindowLabel(value: TimeWindowValue | undefined): string | nul
   );
 }
 
-function formatDietarySummary(logistics: WizardV4Logistics): string | null {
-  const chips = logistics.dietaryChips ?? [];
-  if (chips.length === 0) {
-    return null;
-  }
-
-  const parts: string[] = [];
-  for (const chip of DIETARY_CHIP_OPTIONS) {
-    if (!chips.includes(chip)) {
-      continue;
-    }
-
-    if (chip === "Other") {
-      const other = logistics.dietaryOther?.trim();
-      if (other) {
-        parts.push(`Other: ${other}`);
-      }
-    } else {
-      parts.push(chip);
-    }
-  }
-
-  return parts.length > 0 ? parts.join(", ") : null;
+function formatAllergySummary(logistics: WizardV4Logistics): string | null {
+  const note = logistics.allergyNotes?.trim();
+  return note ? note : null;
 }
 
 type RegisterFieldRef = (key: string) => (element: HTMLElement | null) => void;
@@ -288,10 +257,7 @@ export function SelectDessertsStepV4({
       >
         {catalog.map((item, index) => {
           const selected = selectedProductTypes.has(item.productType);
-          const details = getV4DessertCardDetails(
-            item.productType,
-            item.startingAt,
-          );
+          const details = getV4DessertCardDetails(item.productType, item);
 
           return (
             <button
@@ -309,23 +275,9 @@ export function SelectDessertsStepV4({
             >
               <div className="flex w-full items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-serif text-[1.25rem] font-medium leading-tight tracking-[-0.02em]">
-                      {details.title}
-                    </span>
-                    {details.badge ? (
-                      <span
-                        className={cn(
-                          "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-[0.02em]",
-                          selected
-                            ? "bg-gold/25 text-ivory"
-                            : "bg-gold/15 text-charcoal",
-                        )}
-                      >
-                        {details.badge}
-                      </span>
-                    ) : null}
-                  </div>
+                  <span className="font-serif text-[1.25rem] font-medium leading-tight tracking-[-0.02em]">
+                    {details.title}
+                  </span>
                   {details.priceLine ? (
                     <p
                       className={cn(
@@ -356,11 +308,12 @@ export function SelectDessertsStepV4({
                   selected ? "text-ivory/75" : "text-charcoal/62",
                 )}
               >
-                {details.minimumLine ? <span>{details.minimumLine}</span> : null}
-                {details.minimumLine && details.leadTimeLine ? (
-                  <span aria-hidden="true">·</span>
-                ) : null}
-                {details.leadTimeLine ? <span>{details.leadTimeLine}</span> : null}
+                {details.detailLines.map((line, lineIndex) => (
+                  <span key={line} className="inline-flex items-center gap-x-2">
+                    {lineIndex > 0 ? <span aria-hidden="true">·</span> : null}
+                    <span>{line}</span>
+                  </span>
+                ))}
               </div>
             </button>
           );
@@ -373,7 +326,8 @@ export function SelectDessertsStepV4({
       />
 
       <p className="text-xs leading-5 text-charcoal/62">
-        Starting prices. Your quote reflects servings, design, and delivery.
+        Starting prices. Orders need at least 2 weeks notice, and wedding cakes 4 to 6
+        weeks. Your quote reflects servings, design, and delivery.
       </p>
     </div>
   );
@@ -382,6 +336,7 @@ export function SelectDessertsStepV4({
 export function EventDetailsStepV4({
   values,
   logistics,
+  catalogMap,
   minimumEventDate,
   errors,
   registerFieldRef,
@@ -392,6 +347,7 @@ export function EventDetailsStepV4({
 }: {
   values: InquiryFormValues;
   logistics: WizardV4Logistics;
+  catalogMap: Partial<Record<ProductType, InquiryCatalogItem>>;
   minimumEventDate: string;
   errors: ErrorMap;
   registerFieldRef: RegisterFieldRef;
@@ -423,6 +379,11 @@ export function EventDetailsStepV4({
   }, [isPresetEventType, otherEventSelected, values.eventType]);
 
   const leadTimeNotice = getLeadTimeNotice(values.eventDate, values.orderItems);
+  const budgetGuidance = getV4BudgetGuidance(
+    values.orderItems,
+    values.budgetRange,
+    catalogMap,
+  );
 
   return (
     <div className="space-y-6 sm:space-y-7">
@@ -488,7 +449,7 @@ export function EventDetailsStepV4({
               maxLength={80}
               onChange={(event) => onFieldChange("eventType", event.target.value)}
               onBlur={onBlurValidate}
-              placeholder="Graduation, baby shower, retirement..."
+              placeholder="Graduation, retirement, holiday party..."
               className={cn(
                 "scroll-mb-28 text-base",
                 getFieldErrorClass(errors.eventType),
@@ -591,9 +552,17 @@ export function EventDetailsStepV4({
       {/* Pickup or delivery */}
       <div className="space-y-3">
         <V4FieldLabel id="v4-fulfillment-label">Pickup or delivery</V4FieldLabel>
+        <p
+          id="v4-fulfillment-help"
+          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+        >
+          Pickup is in Centerville, with details shared after booking. I deliver across
+          Davis County, Salt Lake County, and nearby Weber County.
+        </p>
         <div
           role="group"
           aria-labelledby="v4-fulfillment-label"
+          aria-describedby="v4-fulfillment-help"
           className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
         >
           {(
@@ -718,14 +687,17 @@ export function EventDetailsStepV4({
           id="v4-budget-range-help"
           className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
-          Pick what feels comfortable. Most custom cakes start at $80. Not sure is
-          fine, Melissa will guide you.
+          {budgetGuidance.startingPricesLine
+            ? `${budgetGuidance.startingPricesLine} `
+            : null}
+          Pick what feels comfortable. Not sure is fine, I&apos;ll guide you.
         </p>
         <div
           role="group"
           aria-labelledby="v4-budget-range-label"
           aria-describedby={getDescribedBy(
             "v4-budget-range-help",
+            budgetGuidance.belowRangeNote && "v4-budget-range-note",
             errors.budgetRange && getErrorDescriptionId("budgetRange"),
           )}
           className="flex flex-wrap gap-2"
@@ -742,6 +714,16 @@ export function EventDetailsStepV4({
               {option.label}
             </ChoiceChip>
           ))}
+        </div>
+        <div aria-live="polite">
+          {budgetGuidance.belowRangeNote ? (
+            <p
+              id="v4-budget-range-note"
+              className="rounded-[1rem] border border-gold/35 bg-cream/60 px-3.5 py-2.5 text-xs leading-5 text-charcoal/80 sm:text-sm sm:leading-6"
+            >
+              {budgetGuidance.belowRangeNote}
+            </p>
+          ) : null}
         </div>
         <InlineError
           id={getErrorDescriptionId("budgetRange")}
@@ -815,8 +797,8 @@ export function EventDetailsStepV4({
           id="v4-time-window-help"
           className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
-          An approximate window helps Melissa plan pickup or delivery. You can
-          change this later.
+          An approximate window helps me plan pickup or delivery. You can change
+          this later.
         </p>
         <div
           role="group"
@@ -876,10 +858,13 @@ function CustomizeItemSectionV4({
   onBlurValidate: () => void;
   resetEpoch: number;
 }) {
-  const productLabel =
-    catalogItem?.name ?? getProductDisplayLabel(item.productType);
+  const productLabel = getV4ProductName(item.productType, catalogItem?.name);
   const isCake =
     item.productType === "custom-cake" || item.productType === "wedding-cake";
+  const weddingStartingAmount =
+    item.productType === "wedding-cake"
+      ? getV4DessertCardDetails("wedding-cake", catalogItem).startingAmount
+      : undefined;
   const prefix = `orderItems.${itemIndex}`;
   const ready = isV4OrderItemReady(item);
 
@@ -1018,11 +1003,13 @@ function CustomizeItemSectionV4({
               "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium",
               ready
                 ? "bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200"
-                : "bg-rose-50 text-rose-800 ring-1 ring-inset ring-rose-200",
+                : countError
+                  ? "bg-rose-50 text-rose-800 ring-1 ring-inset ring-rose-200"
+                  : "bg-cream/70 text-charcoal/75 ring-1 ring-inset ring-charcoal/12",
             )}
           >
             {ready ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-            <span>{ready ? "Ready" : "Needs a count"}</span>
+            <span>{ready ? "Ready" : isCake ? "Add servings" : "Add a count"}</span>
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -1176,6 +1163,9 @@ function CustomizeItemSectionV4({
                 id="v4-wedding-servings-help"
                 className="text-xs leading-5 text-charcoal/65"
               >
+                {weddingStartingAmount !== undefined
+                  ? `Wedding cakes start at $${weddingStartingAmount.toLocaleString("en-US")}. `
+                  : null}
                 Most weddings plan one serving per guest.
               </p>
               {isSmartDefaulted ? (
@@ -1354,10 +1344,10 @@ function CustomizeItemSectionV4({
                 <button
                   type="button"
                   aria-label="Increase kit count"
-                  disabled={(item.kitCount ?? 0) >= 40}
+                  disabled={(item.kitCount ?? 0) >= MAX_ORDER_ITEM_COUNT}
                   onClick={() =>
                     onUpdateItem("diy-kit", {
-                      kitCount: Math.min(40, (item.kitCount ?? 0) + 1),
+                      kitCount: Math.min(MAX_ORDER_ITEM_COUNT, (item.kitCount ?? 0) + 1),
                     })
                   }
                   className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-charcoal/16 bg-white text-charcoal transition hover:border-charcoal/35 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
@@ -1681,7 +1671,7 @@ export function CustomizeItemsStepV4({
   return (
     <div className="space-y-4 sm:space-y-5">
       <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
-        Just the basics for each item. Melissa will fill in the rest with you.
+        Just the basics for each item. I&apos;ll fill in the rest with you.
       </p>
 
       <div className="space-y-3.5">
@@ -1731,21 +1721,6 @@ export function StyleInspirationStepV4({
   onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
   onBlurValidate: () => void;
 }) {
-  const selectedDietary = logistics.dietaryChips ?? [];
-  const otherDietarySelected = selectedDietary.includes("Other");
-
-  const toggleDietaryChip = (chip: DietaryChipOption) => {
-    const exists = selectedDietary.includes(chip);
-    const nextChips = exists
-      ? selectedDietary.filter((entry) => entry !== chip)
-      : [...selectedDietary, chip];
-
-    onLogisticsChange({
-      dietaryChips: nextChips,
-      ...(chip === "Other" && exists ? { dietaryOther: undefined } : {}),
-    });
-  };
-
   return (
     <div className="space-y-6 sm:space-y-7">
       <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
@@ -1849,59 +1824,43 @@ export function StyleInspirationStepV4({
         />
       </div>
 
-      {/* Allergies or dietary needs (Optional) */}
+      {/* Allergies or ingredient notes (Optional) */}
       <div className="space-y-2.5">
-        <V4FieldLabel id="v4-dietary-label">
-          Allergies or dietary needs (Optional)
+        <V4FieldLabel htmlFor="v4-allergy-notes">
+          Allergies or ingredient notes (Optional)
         </V4FieldLabel>
         <p
-          id="v4-dietary-help"
-          className="text-xs leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
+          id="v4-allergy-policy"
+          className="rounded-[1.1rem] border border-charcoal/10 bg-cream/55 px-3.5 py-2.5 text-xs leading-5 text-charcoal/75 sm:text-sm sm:leading-6"
         >
-          So Melissa can plan flavors safely. Details can be confirmed in the
-          quote.
+          {bakeryAllergenDisclosure}
         </p>
-        <div
-          role="group"
-          aria-labelledby="v4-dietary-label"
-          aria-describedby="v4-dietary-help"
-          className="flex flex-wrap gap-2"
+        <Input
+          id="v4-allergy-notes"
+          type="text"
+          value={logistics.allergyNotes ?? ""}
+          maxLength={MAX_ALLERGY_NOTES_LENGTH}
+          onChange={(event) =>
+            onLogisticsChange({
+              allergyNotes: event.target.value || undefined,
+            })
+          }
+          placeholder="Allergies or ingredients to avoid"
+          className="scroll-mb-28 text-base"
+          aria-describedby="v4-allergy-policy v4-allergy-help"
+        />
+        <p
+          id="v4-allergy-help"
+          className="text-xs leading-5 text-charcoal/65"
         >
-          {DIETARY_CHIP_OPTIONS.map((chip) => (
-            <ChoiceChip
-              key={chip}
-              active={selectedDietary.includes(chip)}
-              onClick={() => toggleDietaryChip(chip)}
-            >
-              {chip}
-            </ChoiceChip>
-          ))}
-        </div>
-        {otherDietarySelected ? (
-          <div className="pt-1">
-            <Input
-              id="v4-dietary-other"
-              type="text"
-              value={logistics.dietaryOther ?? ""}
-              maxLength={MAX_DIETARY_OTHER_LENGTH}
-              onChange={(event) =>
-                onLogisticsChange({
-                  dietaryOther: event.target.value || undefined,
-                })
-              }
-              placeholder="Please describe"
-              aria-label="Describe other allergy or dietary need"
-              className="max-w-md scroll-mb-28 text-base"
-            />
-          </div>
-        ) : null}
+          I&apos;ll let you know what&apos;s possible before you book.
+        </p>
       </div>
 
       {/* Static Photos note box (NO file upload) */}
       <div className="rounded-[1.4rem] border border-charcoal/10 bg-cream/55 px-4 py-4 text-sm leading-6 text-charcoal/75 sm:px-5">
-        Have photos or screenshots? No need to upload anything. After Melissa
-        replies, you can send inspiration photos by text or email as part of
-        next steps.
+        Have photos or screenshots? No need to upload anything. After I reply,
+        you can send inspiration photos by text or email.
       </div>
     </div>
   );
@@ -1973,19 +1932,29 @@ export function ReviewSubmitStepV4({
   }, [errors.additionalNotes]);
 
   const timeWindowLabel = formatTimeWindowLabel(logistics.timeWindow);
-  const dietarySummary = formatDietarySummary(logistics);
+  const allergySummary = formatAllergySummary(logistics);
   const normalizedLinks = normalizeInspirationLinks(values.inspirationLinks);
+  const phoneHelpText =
+    values.preferredContact === "text"
+      ? "I'll text your quote here."
+      : values.preferredContact === "phone"
+        ? "I'll call this number to go over your quote."
+        : "For quick questions about your order.";
+  const emailHelpText =
+    values.preferredContact === "email"
+      ? "I'll email your quote here."
+      : "For your receipt and order details.";
 
   return (
     <div className="space-y-6 sm:space-y-7">
       <p className="text-xs leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
-        Last step. Tell us how to reach you, then review and send.
+        Last step. Tell me how to reach you, then review and send.
       </p>
 
-      {/* 1. How should Melissa send your quote? */}
+      {/* 1. How should I send your quote? */}
       <div className="space-y-2">
         <V4FieldLabel id="v4-preferred-contact-label">
-          How should Melissa send your quote?
+          How should I send your quote?
         </V4FieldLabel>
         <div
           role="group"
@@ -2084,7 +2053,7 @@ export function ReviewSubmitStepV4({
             id="v4-customer-phone-help"
             className="text-xs leading-5 text-charcoal/62"
           >
-            Melissa texts quote updates and pickup details.
+            {phoneHelpText}
           </p>
           <InlineError
             id={getErrorDescriptionId("customerPhone")}
@@ -2125,7 +2094,7 @@ export function ReviewSubmitStepV4({
             id="v4-customer-email-help"
             className="text-xs leading-5 text-charcoal/62"
           >
-            Your quote and receipt go here.
+            {emailHelpText}
           </p>
           <InlineError
             id={getErrorDescriptionId("customerEmail")}
@@ -2134,10 +2103,47 @@ export function ReviewSubmitStepV4({
         </div>
       </div>
 
-      {/* 5. How did you hear about us? (Optional) */}
+      {/* Instagram (Optional) */}
+      <div className="space-y-1.5">
+        <V4FieldLabel htmlFor="v4-instagram-handle">Instagram (Optional)</V4FieldLabel>
+        <Input
+          id="v4-instagram-handle"
+          ref={registerFieldRef("instagramHandle")}
+          type="text"
+          value={values.instagramHandle ?? ""}
+          maxLength={80}
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(event) =>
+            onFieldChange("instagramHandle", event.target.value || undefined)
+          }
+          onBlur={onBlurValidate}
+          placeholder="@yourhandle"
+          className={cn(
+            "max-w-md scroll-mb-28 text-base",
+            getFieldErrorClass(errors.instagramHandle),
+          )}
+          aria-invalid={Boolean(errors.instagramHandle)}
+          aria-describedby={getDescribedBy(
+            "v4-instagram-help",
+            errors.instagramHandle && getErrorDescriptionId("instagramHandle"),
+          )}
+        />
+        <p id="v4-instagram-help" className="text-xs leading-5 text-charcoal/62">
+          Handy if you&apos;d like to share inspiration photos by DM.
+        </p>
+        <InlineError
+          id={getErrorDescriptionId("instagramHandle")}
+          message={errors.instagramHandle}
+        />
+      </div>
+
+      {/* 5. How did you find The Sweet Fork? (Optional) */}
       <div className="space-y-2.5">
         <V4FieldLabel id="v4-how-heard-label">
-          How did you hear about us? (Optional)
+          How did you find The Sweet Fork? (Optional)
         </V4FieldLabel>
         <div
           role="group"
@@ -2189,8 +2195,8 @@ export function ReviewSubmitStepV4({
               onChange={(event) =>
                 onFieldChange("howDidYouHear", event.target.value || undefined)
               }
-              placeholder="Tell us where you found The Sweet Fork"
-              aria-label="How did you hear about us?"
+              placeholder="Tell me where you found The Sweet Fork"
+              aria-label="How did you find The Sweet Fork?"
               className="max-w-md scroll-mb-28 text-base"
             />
           </div>
@@ -2218,7 +2224,7 @@ export function ReviewSubmitStepV4({
               maxLength={Math.max(0, remainingInfo.maxFreeTextLength)}
               onChange={(event) => onFreeTextNoteChange(event.target.value)}
               onBlur={onBlurValidate}
-              placeholder="Anything else we should know?"
+              placeholder="Anything else I should know?"
               className={cn(
                 "min-h-[104px] scroll-mb-28 text-base",
                 getFieldErrorClass(errors.additionalNotes),
@@ -2265,6 +2271,7 @@ export function ReviewSubmitStepV4({
               <button
                 type="button"
                 onClick={() => onJumpToStep("event_details")}
+                aria-label="Edit event details"
                 className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
               >
                 Edit
@@ -2305,17 +2312,19 @@ export function ReviewSubmitStepV4({
               <p className="text-sm font-medium text-ivory">
                 Selected desserts &amp; customizations
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onJumpToStep("select_desserts")}
-                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/15 px-3 text-xs font-medium text-ivory/80 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
+                  aria-label="Add or remove desserts"
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
                 >
-                  Desserts
+                  Add or remove
                 </button>
                 <button
                   type="button"
                   onClick={() => onJumpToStep("customize_items")}
+                  aria-label="Edit dessert details"
                   className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
                 >
                   Edit
@@ -2329,8 +2338,10 @@ export function ReviewSubmitStepV4({
                   className="rounded-[1.1rem] border border-white/10 bg-white/5 px-3.5 py-3 text-sm text-ivory/78"
                 >
                   <p className="font-medium text-ivory">
-                    {catalogMap[item.productType]?.name ??
-                      getProductDisplayLabel(item.productType)}{" "}
+                    {getV4ProductName(
+                      item.productType,
+                      catalogMap[item.productType]?.name,
+                    )}{" "}
                     <span className="font-normal text-ivory/70">
                       · {formatSelectedItemSummary(item)}
                     </span>
@@ -2374,6 +2385,7 @@ export function ReviewSubmitStepV4({
               <button
                 type="button"
                 onClick={() => onJumpToStep("style_inspiration")}
+                aria-label="Edit style and inspiration"
                 className="inline-flex min-h-[44px] items-center rounded-full border border-white/18 px-3.5 text-xs font-medium uppercase tracking-[0.14em] text-ivory/85 transition hover:border-white/35 hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
               >
                 Edit
@@ -2383,16 +2395,18 @@ export function ReviewSubmitStepV4({
               <p className="break-words [overflow-wrap:anywhere]">
                 Color palette: {values.colorPalette?.trim() || "No preference shared"}
               </p>
-              {dietarySummary ? (
+              {allergySummary ? (
                 <p className="break-words [overflow-wrap:anywhere]">
-                  Dietary needs: {dietarySummary}
+                  Allergy or ingredient notes: {allergySummary}
                 </p>
               ) : null}
               {featureFlags.linkFallbackEnabled ? (
-                <p>
-                  Inspiration links: {normalizedLinks.length}{" "}
-                  {normalizedLinks.length === 1 ? "link" : "links"}
-                </p>
+                normalizedLinks.length > 0 ? (
+                  <p>
+                    Inspiration links: {normalizedLinks.length}{" "}
+                    {normalizedLinks.length === 1 ? "link" : "links"}
+                  </p>
+                ) : null
               ) : linksPausedNoteVisible ? (
                 <div
                   role="status"
@@ -2401,7 +2415,7 @@ export function ReviewSubmitStepV4({
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     Links are paused right now, so they were not attached. You
-                    can send them after Melissa replies.
+                    can send them after I reply.
                   </span>
                 </div>
               ) : null}
@@ -2426,6 +2440,11 @@ export function ReviewSubmitStepV4({
               <p className="break-words [overflow-wrap:anywhere]">
                 {values.customerEmail.trim() || "Email not entered yet"}
               </p>
+              {values.instagramHandle?.trim() ? (
+                <p className="break-words [overflow-wrap:anywhere]">
+                  Instagram: {values.instagramHandle.trim()}
+                </p>
+              ) : null}
               <p className="text-ivory/70">
                 Quote via:{" "}
                 {values.preferredContact === "text"
@@ -2473,16 +2492,16 @@ export function ReviewSubmitStepV4({
             className="space-y-2 border-t border-charcoal/8 px-4 py-3.5 text-sm leading-6 text-charcoal/70"
           >
             <p>
-              1. Melissa reviews your desserts, event timing, and inspiration
-              details together.
+              1. I review your desserts, event timing, and inspiration details
+              together.
             </p>
             <p>
-              2. You&apos;ll receive a tailored quote within 24 to 48 hours via
+              2. You&apos;ll receive a tailored quote within 24 to 48 hours by
               your preferred contact method.
             </p>
             <p>
-              3. Once you approve the quote, a deposit secures your date on the
-              calendar.
+              3. Once you approve the quote, a 50% deposit reserves your date on
+              the calendar.
             </p>
           </div>
         ) : null}
@@ -2501,7 +2520,7 @@ export function WizardV4Sidebar({
   catalogMap: Record<ProductType, InquiryCatalogItem>;
 }) {
   const timeWindowLabel = formatTimeWindowLabel(logistics.timeWindow);
-  const dietarySummary = formatDietarySummary(logistics);
+  const allergySummary = formatAllergySummary(logistics);
 
   return (
     <aside className="hidden space-y-5 lg:sticky lg:top-24 lg:block">
@@ -2519,15 +2538,15 @@ export function WizardV4Sidebar({
         </div>
         <div className="mt-4 space-y-2.5 text-sm leading-6 text-charcoal/68">
           <p>
-            1. Melissa reviews your event details, selected desserts, and
-            inspiration together.
+            1. I review your event details, selected desserts, and inspiration
+            together.
           </p>
           <p>
             2. A tailored quote and next steps are sent within 24 to 48 hours.
           </p>
           <p>
-            3. Once everything looks right, a deposit secures your date on the
-            calendar.
+            3. Once everything looks right, a 50% deposit reserves your date on
+            the calendar.
           </p>
         </div>
       </div>
@@ -2544,8 +2563,10 @@ export function WizardV4Sidebar({
                 ? values.orderItems
                     .map(
                       (item) =>
-                        catalogMap[item.productType]?.name ??
-                        getProductDisplayLabel(item.productType),
+                        getV4ProductName(
+                          item.productType,
+                          catalogMap[item.productType]?.name,
+                        ),
                     )
                     .join(", ")
                 : "None yet"
@@ -2572,8 +2593,8 @@ export function WizardV4Sidebar({
             label="Budget"
             value={getBudgetRangeLabel(values.budgetRange)}
           />
-          {dietarySummary ? (
-            <StatRow label="Dietary" value={dietarySummary} />
+          {allergySummary ? (
+            <StatRow label="Allergy notes" value={allergySummary} />
           ) : null}
         </div>
       </div>
