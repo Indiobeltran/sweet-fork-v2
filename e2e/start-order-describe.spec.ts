@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-// "In my own words" on /start-order, at 390x844 (phone) and 1280x800 (desktop).
+// "Describe your order" on /start-order, at 390x844 (phone) and 1280x800 (desktop).
 // /api/inquiries/describe and /api/inquiries are always intercepted: no model call, no real inquiry.
 
 const NOTE = "Birthday cake for my son's party, about 25 people. He loves strawberry. One guest is allergic to nuts.";
@@ -55,7 +55,7 @@ async function mockDescribe(page: Page, status: number, body: unknown) {
 }
 
 async function openDescribe(page: Page) {
-  await press(page, page.getByRole("button", { name: "In my own words" }));
+  await press(page, page.getByRole("button", { name: "Describe your order", exact: true }));
   await expect(page.locator("#v4-describe-note")).toBeVisible();
 }
 
@@ -70,22 +70,26 @@ async function sendFromReview(page: Page) {
 test.describe("describe: the second door", () => {
   test("the form is preselected; the other door swaps in the note box and hides the action bar", async ({ page }) => {
     await openWizard(page);
-    await expect(page.getByRole("button", { name: "Step by step", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Fill out the form", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("group", { name: "Dessert selections" })).toBeVisible();
 
     await openDescribe(page);
-    await expect(page.getByRole("button", { name: "In my own words" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("Tell me about your order").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Describe your order", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // One box, not "step 1 of 5": the step tracker and the required-fields line are hidden here.
+    await expect(page.getByText(/Step 1 of 5/).locator("visible=true")).toHaveCount(0);
+    await expect(page.getByText(/Fields marked/).locator("visible=true")).toHaveCount(0);
+    // The top choice is the only way back (no second "step by step" link).
+    await expect(page.locator("[data-describe-panel]").getByRole("button")).toHaveCount(1);
     await expect(page.locator("[data-v4-action-bar]")).toBeHidden();
     await expect(page.getByRole("link", { name: "How your note is handled" })).toHaveAttribute("href", "/privacy#describe-note");
     // No "AI" label anywhere on the order screen.
     await expect(page.locator("main")).not.toContainText(/\bAI\b/);
 
-    await press(page, page.getByRole("button", { name: "Step by step", exact: true }));
+    await press(page, page.getByRole("button", { name: "Fill out the form", exact: true }));
     await expect(page.getByRole("group", { name: "Dessert selections" })).toBeVisible();
     await expect(page.locator("[data-v4-action-bar]")).toBeVisible();
-    await expect(page.getByText("Select Desserts").first()).toBeVisible();
-    await expect(page.getByText("Tell me about your order")).toHaveCount(0);
+    await expect(page.getByText(/Step 1 of 5/).locator("visible=true").first()).toBeVisible();
+    await expect(page.getByText("Select Desserts").locator("visible=true").first()).toBeVisible();
   });
 
   test("a too-short note asks for more and sends nothing", async ({ page }) => {
@@ -93,7 +97,7 @@ test.describe("describe: the second door", () => {
     await openWizard(page);
     await openDescribe(page);
     await page.locator("#v4-describe-note").fill("cake please");
-    await press(page, page.getByRole("button", { name: "Sort my note" }));
+    await press(page, page.getByRole("button", { name: "Fill in my form" }));
     await expect(page.getByText("Tell me a little more")).toBeVisible();
     expect(calls).toHaveLength(0);
   });
@@ -116,9 +120,9 @@ test.describe("describe: quick check", () => {
     await openWizard(page);
     await openDescribe(page);
     await page.locator("#v4-describe-note").fill(NOTE);
-    await press(page, page.getByRole("button", { name: "Sort my note" }));
+    await press(page, page.getByRole("button", { name: "Fill in my form" }));
 
-    await expect(page.getByRole("heading", { name: "Here's what I caught" })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Did I get this right?" })).toBeFocused();
     const check = page.locator("[data-describe-check]");
     await expect(check).toContainText("25 servings");
     await expect(check).toContainText("strawberry");
@@ -126,11 +130,11 @@ test.describe("describe: quick check", () => {
     await expect(page.locator("[data-describe-allergen]")).toContainText("home kitchen");
     // Date, dessert and occasion are known: only pickup/delivery and time of day are asked.
     await expect(check.getByRole("group", { name: "Pickup or delivery?" })).toBeVisible();
-    await expect(check.getByRole("group", { name: /What time of day/ })).toBeVisible();
+    await expect(check.getByRole("group", { name: /Best time of day/ })).toBeVisible();
     await expect(check.getByRole("group", { name: "What are we celebrating?" })).toHaveCount(0);
 
     await press(page, check.getByRole("button", { name: "Pickup in Centerville" }));
-    await press(page, check.getByRole("button", { name: "Looks right, keep going" }));
+    await press(page, check.getByRole("button", { name: "Looks right", exact: true }));
     await waitForStep(page, 5);
 
     await sendFromReview(page);
@@ -151,9 +155,9 @@ test.describe("describe: quick check", () => {
     await openWizard(page);
     await openDescribe(page);
     await page.locator("#v4-describe-note").fill("Two dozen cupcakes for a birthday, we'll pick up.");
-    await press(page, page.getByRole("button", { name: "Sort my note" }));
+    await press(page, page.getByRole("button", { name: "Fill in my form" }));
     await expect(page.locator("#v4-describe-date")).toHaveValue("");
-    await press(page, page.getByRole("button", { name: "Looks right, keep going" }));
+    await press(page, page.getByRole("button", { name: "Looks right", exact: true }));
     // No date yet: the form takes over on the event step.
     await waitForStep(page, 2);
     await expect(page.locator("#v4-event-date")).toHaveValue("");
@@ -167,10 +171,10 @@ test.describe("describe: fallback", () => {
     await openWizard(page);
     await openDescribe(page);
     await page.locator("#v4-describe-note").fill(NOTE);
-    await press(page, page.getByRole("button", { name: "Sort my note" }));
+    await press(page, page.getByRole("button", { name: "Fill in my form" }));
 
-    await expect(page.getByRole("status").filter({ hasText: "couldn't sort that one" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Step by step", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("status").filter({ hasText: "couldn't read that just now" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fill out the form", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("group", { name: "Dessert selections" })).toBeVisible();
 
     // Finish the classic form.
@@ -192,13 +196,26 @@ test.describe("describe: fallback", () => {
     expect(JSON.parse(sends[0]).payload.additionalNotes).toContain(NOTE);
   });
 
-  test("\"I'd rather go step by step\" keeps what was typed", async ({ page }) => {
+  test("switching to the form and back keeps what was typed", async ({ page }) => {
     const calls = await mockDescribe(page, 200, {});
     await openWizard(page);
     await openDescribe(page);
     await page.locator("#v4-describe-note").fill(NOTE);
-    await press(page, page.getByRole("button", { name: "I'd rather go step by step" }));
-    await expect(page.getByRole("status").filter({ hasText: "saved for the last step" })).toBeVisible();
+    await press(page, page.getByRole("button", { name: "Fill out the form", exact: true }));
+    await expect(page.getByRole("group", { name: "Dessert selections" })).toBeVisible();
+    await openDescribe(page);
+    await expect(page.locator("#v4-describe-note")).toHaveValue(NOTE);
     expect(calls).toHaveLength(0);
+  });
+
+  test("\"Edit my note\" returns from the quick check with the note intact", async ({ page }) => {
+    await mockDescribe(page, 200, { fields: { eventType: "Birthday", items: [] }, filledCount: 1 });
+    await openWizard(page);
+    await openDescribe(page);
+    await page.locator("#v4-describe-note").fill(NOTE);
+    await press(page, page.getByRole("button", { name: "Fill in my form" }));
+    await press(page, page.getByRole("button", { name: "Edit my note" }));
+    await expect(page.locator("#v4-describe-note")).toHaveValue(NOTE);
+    await expect(page.locator("#v4-describe-note")).toBeFocused();
   });
 });

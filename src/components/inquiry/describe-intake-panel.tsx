@@ -40,7 +40,11 @@ const countUnit: Record<ProductType, string> = {
   "diy-kit": "kits",
 };
 
-function track(action: "opened" | "read_ok" | "read_failed" | "applied" | "switched_to_form", filled?: number) {
+/** Exported so the wizard reports "switched_to_form" from its top choice without naming the event itself. */
+export function trackDescribeAssist(
+  action: "opened" | "read_ok" | "read_failed" | "applied" | "switched_to_form",
+  filled?: number,
+) {
   trackAnalyticsEvent("inquiry_assist", {
     assist_action: action,
     form_version: INQUIRY_FORM_VERSION,
@@ -59,14 +63,18 @@ function formatLongDate(dateKey: string) {
 type Props = {
   catalog: InquiryCatalogItem[];
   minimumEventDate: string;
+  /** Kept by the wizard, so switching to the form and back never loses what was typed. */
+  note: string;
+  onNoteChange: (note: string) => void;
   /** Fills the form with the checked answers and the note, then moves on. */
   onApply: (fields: DescribeIntakeFields, note: string) => void;
-  /** Back to the step-by-step form, keeping whatever the customer wrote. */
-  onUseForm: (note: string, message?: string) => void;
+  /** A read that did not work: back to the form, with the note kept for the last step. */
+  onUseForm: (note: string, message: string) => void;
 };
 
-export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseForm }: Props) {
-  const [note, setNote] = useState("");
+const READ_FAILED_MESSAGE = "I couldn't read that just now, so let's use the form. Your note is saved.";
+
+export function DescribeIntakePanel({ catalog, minimumEventDate, note, onNoteChange, onApply, onUseForm }: Props) {
   const [isReading, setIsReading] = useState(false);
   const [noteError, setNoteError] = useState("");
   const [fields, setFields] = useState<DescribeIntakeFields | null>(null);
@@ -74,9 +82,13 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
   const headingRef = useRef<HTMLHeadingElement>(null);
   const catalogNames = new Map(catalog.map((item) => [item.productType, item.name]));
 
-  useEffect(() => track("opened"), []);
+  useEffect(() => trackDescribeAssist("opened"), []);
+  const wasCheckingRef = useRef(false);
   useEffect(() => {
     if (fields) headingRef.current?.focus();
+    // "Edit my note" removes the button that had focus, so hand focus to the note box.
+    else if (wasCheckingRef.current) document.getElementById("v4-describe-note")?.focus();
+    wasCheckingRef.current = Boolean(fields);
   }, [fields]);
 
   const readNote = async () => {
@@ -86,7 +98,7 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
       return;
     }
     if (readsThisVisit >= MAX_READS_PER_VISIT) {
-      onUseForm(trimmed, "Let's finish this one step by step. I kept your note for the last step.");
+      onUseForm(trimmed, "Let's finish with the form. Your note is saved.");
       return;
     }
 
@@ -104,17 +116,17 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
       const read = data?.fields ? { ...data.fields, items: data.fields.items.filter((item) => catalogTypes.has(item.productType)) } : null;
 
       if (!read || !data?.filledCount) {
-        track("read_failed");
-        onUseForm(trimmed, "I couldn't sort that one just now, so let's go step by step. Your note is saved for the last step.");
+        trackDescribeAssist("read_failed");
+        onUseForm(trimmed, READ_FAILED_MESSAGE);
         return;
       }
 
-      track("read_ok", data.filledCount);
+      trackDescribeAssist("read_ok", data.filledCount);
       setFields(read);
       setQuestions(pickQuickCheckQuestions(read));
     } catch {
-      track("read_failed");
-      onUseForm(trimmed, "I couldn't sort that one just now, so let's go step by step. Your note is saved for the last step.");
+      trackDescribeAssist("read_failed");
+      onUseForm(trimmed, READ_FAILED_MESSAGE);
     } finally {
       setIsReading(false);
     }
@@ -125,25 +137,21 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
   if (!fields) {
     const remaining = DESCRIBE_NOTE_MAX_LENGTH - note.length;
     return (
-      <div className="space-y-3 sm:space-y-4" data-describe-panel="">
-        <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
-          Write it the way you&apos;d text a friend: what you&apos;re celebrating, the date, about how many people, and
-          anything you&apos;re dreaming of. I&apos;ll sort it into the form so you can check it before sending.
-        </p>
+      <div className="space-y-3" data-describe-panel="">
         <div className="space-y-1.5">
-          <V4FieldLabel htmlFor="v4-describe-note" required>
-            Your event, in your own words
+          <V4FieldLabel htmlFor="v4-describe-note">
+            Tell me what you&apos;re planning and I&apos;ll fill in the form for you.
           </V4FieldLabel>
           <Textarea
             id="v4-describe-note"
             value={note}
             maxLength={DESCRIBE_NOTE_MAX_LENGTH}
             onChange={(event) => {
-              setNote(event.target.value);
+              onNoteChange(event.target.value);
               if (noteError) setNoteError("");
             }}
-            placeholder="Example: A birthday cake for my daughter's 8th on the 14th, about 25 people. She loves strawberry and anything pink. We'll pick it up."
-            className="min-h-[168px] text-base"
+            placeholder="Example: Birthday cake for 25 on March 14. Strawberry, lots of pink. We'll pick up."
+            className="min-h-[132px] text-base"
             aria-required="true"
             aria-invalid={Boolean(noteError)}
             aria-describedby={noteError ? "v4-describe-note-error v4-describe-note-help" : "v4-describe-note-help"}
@@ -154,13 +162,13 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
               {noteError}
             </p>
           ) : null}
-          <div id="v4-describe-note-help" className="space-y-1.5 text-[13px] leading-5 text-charcoal/70">
+          <div id="v4-describe-note-help" className="space-y-1 text-[13px] leading-5 text-charcoal/70">
             <p className="flex items-start gap-1.5">
               <Mic aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold" />
-              <span>Rather talk? Tap the microphone on your phone&apos;s keyboard and say it out loud.</span>
+              <span>Or tap the mic on your keyboard and say it.</span>
             </p>
             <p>
-              A helper sorts your note into the form, and nothing is sent to me until you review it.{" "}
+              You&apos;ll check it before it&apos;s sent.{" "}
               <Link href="/privacy#describe-note" className="underline underline-offset-4 hover:text-charcoal">
                 How your note is handled
               </Link>
@@ -168,29 +176,16 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
             </p>
           </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Button
-            type="button"
-            onClick={readNote}
-            disabled={isReading}
-            aria-busy={isReading || undefined}
-            icon={isReading ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}
-            className="min-h-[48px]"
-          >
-            {isReading ? "Reading your note..." : "Sort my note"}
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              track("switched_to_form");
-              onUseForm(note.trim());
-            }}
-            disabled={isReading}
-            className="min-h-[44px] rounded-full px-3 text-sm text-charcoal/70 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
-          >
-            I&apos;d rather go step by step
-          </button>
-        </div>
+        <Button
+          type="button"
+          onClick={readNote}
+          disabled={isReading}
+          aria-busy={isReading || undefined}
+          icon={isReading ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}
+          className="min-h-[48px] w-full sm:w-auto"
+        >
+          {isReading ? "Reading your note..." : "Fill in my form"}
+        </Button>
         <p role="status" className="sr-only">
           {isReading ? "Reading your note." : ""}
         </p>
@@ -198,12 +193,6 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
     );
   }
 
-  const fulfillmentLabel =
-    fields.fulfillmentMethod === "delivery"
-      ? `Delivery${fields.deliveryZip ? ` to ${fields.deliveryZip}` : ""}`
-      : fields.fulfillmentMethod === "pickup"
-        ? "Pickup in Centerville"
-        : "";
   const caught = [
     ...fields.items.map((item) => ({
       label: catalogNames.get(item.productType) ?? item.productType,
@@ -211,7 +200,13 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
     })),
     { label: "Occasion", value: fields.eventType ?? "" },
     { label: "Guests", value: fields.guestCount ? `About ${fields.guestCount}` : "" },
-    { label: questions.includes("fulfillment") ? "" : "Getting it", value: fulfillmentLabel },
+    ...(questions.includes("fulfillment")
+      ? []
+      : [
+          fields.fulfillmentMethod === "delivery"
+            ? { label: "Delivery", value: fields.deliveryZip ? `To ${fields.deliveryZip}` : "Yes" }
+            : { label: "Pickup", value: fields.fulfillmentMethod === "pickup" ? "In Centerville" : "" },
+        ]),
     { label: "Venue", value: fields.venueAddress ?? "" },
     { label: "Time of day", value: TIME_WINDOW_OPTIONS.find((option) => option.value === fields.timeWindow)?.label ?? "" },
     { label: "Colors", value: fields.colorPalette ?? "" },
@@ -224,11 +219,8 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
     <div className="space-y-4 sm:space-y-5" data-describe-check="">
       <div>
         <h3 ref={headingRef} tabIndex={-1} className="font-serif text-xl leading-tight text-charcoal outline-none sm:text-2xl">
-          Here&apos;s what I caught
+          Did I get this right?
         </h3>
-        <p className="mt-1 text-[13px] leading-5 text-charcoal/70 sm:text-sm sm:leading-6">
-          Check it over. You&apos;ll see everything again before you send.
-        </p>
       </div>
 
       {caught.length > 0 ? (
@@ -350,7 +342,7 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
       {questions.includes("time") ? (
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium text-charcoal">
-            What time of day works best? <span className="font-normal text-charcoal/60">(optional)</span>
+            Best time of day? <span className="font-normal text-charcoal/60">(optional)</span>
           </legend>
           <div className="flex flex-wrap gap-2">
             {TIME_WINDOW_OPTIONS.map((option) => (
@@ -359,7 +351,8 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
                 active={fields.timeWindow === option.value}
                 onClick={() => update({ timeWindow: fields.timeWindow === option.value ? undefined : option.value })}
               >
-                {option.label}
+                {/* "Morning (9 a.m. to 12 p.m.)" → "Morning": the Review step shows the hours. */}
+                {option.label.split(" (")[0]}
               </ChoiceChip>
             ))}
           </div>
@@ -379,22 +372,19 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, onApply, onUseF
         <Button
           type="button"
           onClick={() => {
-            track("applied", fields.items.length);
+            trackDescribeAssist("applied", fields.items.length);
             onApply(fields, note.trim());
           }}
-          className="min-h-[48px]"
+          className="min-h-[48px] w-full sm:w-auto"
         >
-          Looks right, keep going
+          Looks right
         </Button>
         <button
           type="button"
-          onClick={() => {
-            track("switched_to_form");
-            onUseForm(note.trim());
-          }}
+          onClick={() => setFields(null)}
           className="min-h-[44px] rounded-full px-3 text-sm text-charcoal/70 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60"
         >
-          Fill in the form instead
+          Edit my note
         </button>
       </div>
     </div>

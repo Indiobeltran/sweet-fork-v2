@@ -131,7 +131,7 @@ const adminSettingDefinitions: AdminSettingDefinition[] = [
       {
         key: "describeEnabled",
         label: "Let customers describe their order in their own words",
-        helpText: "Shows the \"In my own words\" option on Start Order where it is switched on for that site version (today: preview links only). Turn this off to hide it everywhere at once.",
+        helpText: "Shows the \"Describe your order\" option on Start Order where it is switched on for that site version (today: preview links only). Turn this off to hide it everywhere at once.",
         type: "boolean",
       },
     ],

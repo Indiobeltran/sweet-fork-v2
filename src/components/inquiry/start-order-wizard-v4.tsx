@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, ArrowRight, Check, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, LoaderCircle, Sparkles, X } from "lucide-react";
 
 import {
   CustomizeItemsStepV4,
@@ -47,7 +47,7 @@ import {
   getSafeSubmissionErrorMessage,
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
-import { DescribeIntakePanel } from "@/components/inquiry/describe-intake-panel";
+import { DescribeIntakePanel, trackDescribeAssist } from "@/components/inquiry/describe-intake-panel";
 import { isEditableFormTarget } from "@/components/inquiry/wizard-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,7 +107,7 @@ export type StartOrderWizardProps = {
   submissionAvailable: boolean;
   submissionUnavailableMessage?: string;
   galleryContexts: GalleryInquiryContext[];
-  /** Shows the "In my own words" door on the first step (server-checked flag). */
+  /** Shows the "Describe your order" choice on the first step (server-checked flag). */
   describeEnabled?: boolean;
 };
 
@@ -192,6 +192,7 @@ export function StartOrderWizardV4({
   const [freeTextNote, setFreeTextNote] = useState("");
   const [intakeMode, setIntakeMode] = useState<"form" | "describe">("form");
   const [describeMessage, setDescribeMessage] = useState("");
+  const [describeNote, setDescribeNote] = useState("");
   const [describeJumpPending, setDescribeJumpPending] = useState(false);
   const [expandedItems, setExpandedItems] = useState<
     Partial<Record<ProductType, boolean>>
@@ -251,7 +252,7 @@ export function StartOrderWizardV4({
   const describeActive = describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe";
   const currentStepTitle = describeActive ? "Tell me about your order" : inquiryStepTitlesV4[currentStepIndex];
   const currentStepDescription = describeActive
-    ? "Write it your way and I'll sort it into the form for you to check."
+    ? "Describe it and I'll fill in the form for you to check."
     : inquiryStepDescriptionsV4[currentStepIndex];
   // Progress reflects the step on screen (recomputed after Back), so Review reads 100%.
   const progressPercentage = Math.round(
@@ -1232,6 +1233,9 @@ export function StartOrderWizardV4({
     setValues(createInitialWizardV4Values());
     setLogistics(createEmptyWizardV4Logistics());
     setFreeTextNote("");
+    setDescribeNote("");
+    setDescribeMessage("");
+    setIntakeMode("form");
     setErrors({});
     setRevealedErrorKeys(new Set());
     setLiveErrorMessage("");
@@ -1291,11 +1295,10 @@ export function StartOrderWizardV4({
     setDescribeJumpPending(true);
   };
 
-  const switchToForm = (note: string, message?: string) => {
-    if (note) {
-      setFreeTextNote(note);
-    }
-    setDescribeMessage(message ?? (note ? "Your note is saved for the last step." : ""));
+  // A read that did not work: the form takes over and the note rides along to the last step.
+  const switchToForm = (note: string, message: string) => {
+    setFreeTextNote(note);
+    setDescribeMessage(message);
     setIntakeMode("form");
   };
 
@@ -1674,7 +1677,11 @@ export function StartOrderWizardV4({
             {/* Compact Wizard Header */}
             <div className="border-b border-charcoal/8 bg-cream/65 px-3.5 pb-2 pt-1.5 sm:px-8 sm:py-6">
               <p className="sr-only" aria-live="polite">
-                Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
+                {describeActive ? null : (
+                  <>
+                    Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
+                  </>
+                )}
                 {currentStepTitle}. {currentStepDescription}
               </p>
 
@@ -1700,8 +1707,9 @@ export function StartOrderWizardV4({
                 quote.
               </p>
 
-              {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step) */}
-              <div className="mt-2 lg:hidden">
+              {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step).
+                  Hidden on the describe screen: it is one box, not step 1 of 5. */}
+              <div className={cn("mt-2 lg:hidden", describeActive && "hidden")}>
                 <div className="flex items-center justify-between gap-2">
                   <h2
                     ref={mobileStepHeadingRef}
@@ -1757,7 +1765,7 @@ export function StartOrderWizardV4({
               </div>
 
               {/* Desktop horizontal stepper */}
-              <div className="mt-5 hidden space-y-4 lg:block">
+              <div className={cn("mt-5 hidden space-y-4", !describeActive && "lg:block")}>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[13px] font-medium text-charcoal/65">
                     <span>
@@ -1982,12 +1990,12 @@ export function StartOrderWizardV4({
                   <div
                     role="group"
                     aria-label="How would you like to start?"
-                    className="inline-flex rounded-full border border-charcoal/12 bg-cream/50 p-1"
+                    className="grid grid-cols-2 rounded-full border border-charcoal/12 bg-cream/50 p-1 sm:inline-grid"
                   >
                     {(
                       [
-                        ["form", "Step by step"],
-                        ["describe", "In my own words"],
+                        ["form", "Fill out the form"],
+                        ["describe", "Describe your order"],
                       ] as const
                     ).map(([mode, label]) => (
                       <button
@@ -1995,14 +2003,19 @@ export function StartOrderWizardV4({
                         type="button"
                         aria-pressed={intakeMode === mode}
                         onClick={() => {
+                          if (mode === "form" && intakeMode === "describe") {
+                            trackDescribeAssist("switched_to_form");
+                          }
                           setDescribeMessage("");
                           setIntakeMode(mode);
                         }}
                         className={cn(
-                          "min-h-[44px] rounded-full px-4 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                          "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
                           intakeMode === mode ? "bg-charcoal text-ivory shadow-soft" : "text-charcoal/75 hover:text-charcoal",
                         )}
                       >
+                        {/* The sparkle hints "the smart way" without a tech label on the order screen. */}
+                        {mode === "describe" ? <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0 text-gold" /> : null}
                         {label}
                       </button>
                     ))}
@@ -2019,6 +2032,8 @@ export function StartOrderWizardV4({
                 <DescribeIntakePanel
                   catalog={catalog}
                   minimumEventDate={minimumEventDate}
+                  note={describeNote}
+                  onNoteChange={setDescribeNote}
                   onApply={applyDescribedIntake}
                   onUseForm={switchToForm}
                 />
