@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCombinedPaymentPill, buildOrderQueueCounts, filterOrdersByQueue, filterOrdersBySearch, getOrderRelativeDateLabel, groupOrdersByDueDate } from "./order-list-view.ts";
+import { getManualOrderMode, buildCombinedPaymentPill, buildOrderQueueCounts, filterOrdersByQueue, filterOrdersBySearch, getOrderRelativeDateLabel, groupOrdersByDueDate } from "./order-list-view.ts";
 
 const baseOrder = {
   balanceDue: 0,
@@ -211,5 +211,15 @@ describe("combined payment pill", () => {
         tone: "paid",
       },
     );
+  });
+});
+
+describe("getManualOrderMode", () => {
+  it("opens New Order on Quick add unless the full form is asked for", () => {
+    assert.equal(getManualOrderMode(undefined), "quick");
+    assert.equal(getManualOrderMode("quick"), "quick");
+    assert.equal(getManualOrderMode("anything"), "quick");
+    assert.equal(getManualOrderMode("full"), "full");
+    assert.equal(getManualOrderMode(["full", "quick"]), "full");
   });
 });

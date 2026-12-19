@@ -255,7 +255,7 @@ export function StudioCalendarWorkspace({
     { key: "all", label: "All Upcoming", count: scheduleOrders.length },
     { key: "on-skylight", label: "On Skylight", count: onSkylightCount },
     { key: "needs-sync", label: "Needs Sync", count: needsSyncCount },
-    { key: "hydrogen-match", label: "Hydrogen Match", count: hydrogenMatchCount },
+    { key: "hydrogen-match", label: "Calendar matches to check", count: hydrogenMatchCount },
     { key: "blockouts-notes", label: "Blockouts & Notes", count: blockoutsAndNotesCount },
   ];
 
@@ -709,7 +709,7 @@ export function StudioCalendarWorkspace({
                             style={{ color: "var(--brand-gold-deep)" }}
                           />
                           <span>
-                            Hydrogen matched handwritten GCal event:{" "}
+                            Possible match with a handwritten calendar event:{" "}
                             <strong>&ldquo;{order.matchedGcalTitle}&rdquo;</strong>
                           </span>
                           {order.matchConfidence !== null ? (

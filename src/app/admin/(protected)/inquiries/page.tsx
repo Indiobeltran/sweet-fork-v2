@@ -316,7 +316,7 @@ function InquiryCard({ entry }: Readonly<{ entry: InquiryListEntry }>) {
         <div className="flex flex-col gap-1.5 lg:w-[35%]">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${getStatusClasses(entry.status)}`}
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-[0.12em] ${getStatusClasses(entry.status)}`}
             >
               {toTitleCase(entry.status)}
             </span>
@@ -405,17 +405,17 @@ function InquiryCard({ entry }: Readonly<{ entry: InquiryListEntry }>) {
           {/* Signals */}
           <div className="flex flex-wrap gap-2 mt-0.5">
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${getSignalClasses(entry.priorityValue)}`}
+              className={`rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wider ${getSignalClasses(entry.priorityValue)}`}
             >
               Pri: {entry.priorityLabel}
             </span>
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${getSignalClasses(entry.urgencyValue)}`}
+              className={`rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wider ${getSignalClasses(entry.urgencyValue)}`}
             >
               Time: {entry.urgencyLabel}
             </span>
             {entry.isShortLead && (
-              <span className="rounded-full border border-rose/30 bg-rose/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-charcoal">
+              <span className="rounded-full border border-rose/30 bg-rose/10 px-2 py-0.5 text-xs font-medium uppercase tracking-wider text-charcoal">
                 Short lead
               </span>
             )}

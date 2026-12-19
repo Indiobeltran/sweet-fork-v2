@@ -1258,6 +1258,8 @@ export async function advanceStudioTicketStageAction(input: {
         const { error: quoteOrderErr } = await supabase
           .from("orders")
           .update({
+            completed_at: null,
+            fulfilled_at: null,
             quoted_at: order.quoted_at ?? nowIso,
             status: "quoted",
           })
@@ -1284,7 +1286,10 @@ export async function advanceStudioTicketStageAction(input: {
         const { error: confirmOrderErr } = await supabase
           .from("orders")
           .update({
+            // Cleared so Undo from Picked Up does not leave a stale completion time.
+            completed_at: null,
             confirmed_at: order.confirmed_at ?? nowIso,
+            fulfilled_at: null,
             status: "confirmed",
           })
           .eq("id", order.id);
@@ -1602,6 +1607,8 @@ export async function closeStudioTicketAction(input: {
 
 export async function dismissPickedUpOrderAction(input: {
   orderId: string;
+  /** Undo: put a cleared order back on the Board. */
+  restore?: boolean;
 }): Promise<StudioActionResponse> {
   await requireAdmin();
   const supabase = createAdminClient();
@@ -1627,6 +1634,9 @@ export async function dismissPickedUpOrderAction(input: {
       ...baseMetadata,
       boardDismissedAt: nowIso,
     };
+    if (input.restore) {
+      delete nextMetadata.boardDismissedAt;
+    }
 
     const { error: updateError } = await supabase
       .from("orders")
@@ -1639,7 +1649,9 @@ export async function dismissPickedUpOrderAction(input: {
 
     revalidateStudioPaths(order.id, order.inquiry_id);
     return {
-      message: "Cleared from Board — order stays saved in your Client Book & reports.",
+      message: input.restore
+        ? "Back on the Board."
+        : "Cleared from Board — order stays saved in your Client Book & reports.",
       ok: true,
       orderId: order.id,
     };

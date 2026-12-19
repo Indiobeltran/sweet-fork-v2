@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { getManualOrderMode } from "@/lib/admin/order-list-view";
 import { getManualOrderFormData } from "@/lib/admin/orders";
 
 export const metadata = {
@@ -21,13 +22,6 @@ type NewManualOrderPageProps = {
 function getNoticeValue(rawSearchParams: Record<string, string | string[] | undefined>) {
   const noticeValue = rawSearchParams.notice;
   return Array.isArray(noticeValue) ? noticeValue[0] : noticeValue;
-}
-
-function getModeValue(rawSearchParams: Record<string, string | string[] | undefined>) {
-  const modeValue = rawSearchParams.mode;
-  const mode = Array.isArray(modeValue) ? modeValue[0] : modeValue;
-
-  return mode === "quick" ? "quick" : "full";
 }
 
 function FieldCard({
@@ -55,7 +49,7 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
     getManualOrderFormData(),
   ]);
   const notice = getNoticeValue(rawSearchParams);
-  const mode = getModeValue(rawSearchParams);
+  const mode = getManualOrderMode(rawSearchParams.mode);
   const firstProduct = data.productOptions[0];
 
   return (
@@ -84,13 +78,13 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
           items={[
             {
               href: "/admin/orders/new",
-              isActive: mode === "full",
-              label: "Full form",
-            },
-            {
-              href: "/admin/orders/new?mode=quick",
               isActive: mode === "quick",
               label: "Quick add",
+            },
+            {
+              href: "/admin/orders/new?mode=full",
+              isActive: mode === "full",
+              label: "Full form",
             },
           ]}
         />
