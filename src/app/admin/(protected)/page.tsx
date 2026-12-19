@@ -13,8 +13,9 @@ export default async function AdminStudioBoardPage() {
   return (
     <>
       <DecisionsBoardCard />
-      <ChangeMySiteLink />
       <StudioBoardWorkspace initialData={boardData} />
+      {/* Below the stages so it never pushes active orders down on a phone. */}
+      <ChangeMySiteLink />
     </>
   );
 }

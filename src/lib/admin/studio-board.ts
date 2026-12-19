@@ -525,6 +525,79 @@ export function mapProductPricesToPresets(
   });
 }
 
+export type TodayGroupKey = "today" | "tomorrow" | "deposit" | "needs-info";
+
+export type TodayRow = {
+  actionLabel: string;
+  name: string;
+  summary: string;
+  /** Ticket sheet tab the action opens. */
+  tab: "overview" | "square" | "reply";
+  ticketId: string;
+};
+
+export type TodayGroup = { key: TodayGroupKey; label: string; rows: TodayRow[] };
+
+const TODAY_GROUP_LABELS: Record<TodayGroupKey, string> = {
+  deposit: "Waiting on deposit",
+  "needs-info": "Needs a price or details",
+  today: "Today",
+  tomorrow: "Tomorrow",
+};
+const TODAY_GROUP_ORDER: TodayGroupKey[] = ["today", "tomorrow", "deposit", "needs-info"];
+
+/**
+ * The Board's "what do I do right now?" list, in fixed priority order. Each
+ * ticket lands in the first group it fits, so nothing is listed twice; empty
+ * groups are left out. Picked Up tickets never appear.
+ */
+export function buildTodayGroups(tickets: StudioBoardTicket[]): TodayGroup[] {
+  const rows: Record<TodayGroupKey, TodayRow[]> = { deposit: [], "needs-info": [], today: [], tomorrow: [] };
+
+  for (const ticket of tickets) {
+    if (ticket.stage === "picked-up") {
+      continue;
+    }
+    const isDelivery = ticket.fulfillmentMethod === "delivery";
+    const base = { name: ticket.clientName, ticketId: ticket.id };
+    const dueSoon = ticket.relativeDateLabel === "Today" || ticket.relativeDateLabel === "Tomorrow";
+    const hasPrice = ticket.totalAmount > 0 && !ticket.lockBakingBlockers.includes("Quote needed");
+    const depositCovered = ticket.paymentStatus === "deposit-paid" || ticket.paymentStatus === "paid";
+
+    if (ticket.kind === "order" && dueSoon) {
+      rows[ticket.relativeDateLabel === "Today" ? "today" : "tomorrow"].push({
+        ...base,
+        actionLabel: "Open",
+        summary: `${isDelivery ? "Delivery" : "Pickup"}${ticket.timeWindow ? ` ${ticket.timeWindow}` : ""} · ${ticket.itemConciseSummary}`,
+        tab: "overview",
+      });
+    } else if (ticket.stage === "quoted" && hasPrice && !depositCovered) {
+      rows.deposit.push({
+        ...base,
+        actionLabel: "Open",
+        summary: `${ticket.itemConciseSummary} · ${ticket.relativeDateLabel}`,
+        tab: "overview",
+      });
+    } else if ((ticket.stage === "inquiries" || ticket.stage === "quoted") && !hasPrice) {
+      rows["needs-info"].push({ ...base, actionLabel: "Set price", summary: ticket.itemConciseSummary, tab: "square" });
+    } else if (ticketNeedsReply(ticket)) {
+      const flags = ticket.intakeReview.missingFlags;
+      rows["needs-info"].push({
+        ...base,
+        actionLabel: "Reply",
+        summary: flags.length === 1 ? `Missing: ${flags[0]}` : `${flags.length} details missing`,
+        tab: "reply",
+      });
+    }
+  }
+
+  return TODAY_GROUP_ORDER.filter((key) => rows[key].length > 0).map((key) => ({
+    key,
+    label: TODAY_GROUP_LABELS[key],
+    rows: rows[key],
+  }));
+}
+
 /** An inquiry with no price yet: its card says "Set price" instead of "Mark Quoted". */
 export function ticketNeedsPrice(ticket: {
   lockBakingBlockers: string[];

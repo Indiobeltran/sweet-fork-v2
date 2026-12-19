@@ -533,31 +533,10 @@ export default async function AdminOrderDetailPage({
               <input type="hidden" name="orderId" value={detail.id} />
               <input type="hidden" name="redirectTo" value={redirectTo} />
 
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                  <Label htmlFor="paymentUiType">Type</Label>
-                  <Select id="paymentUiType" name="paymentUiType" defaultValue="deposit">
-                    <option value="deposit">Deposit</option>
-                    <option value="final">Final</option>
-                    <option value="tip">Tip</option>
-                    <option value="refund">Refund (stored negative)</option>
-                    <option value="other">Other</option>
-                  </Select>
-                </div>
-
+              <div className="grid gap-4 sm:grid-cols-3">
                 <div>
                   <Label htmlFor="amount">Amount</Label>
                   <Input id="amount" name="amount" inputMode="decimal" placeholder="0" required />
-                </div>
-
-                <div>
-                  <Label htmlFor="paymentStatus">Status</Label>
-                  <Select id="paymentStatus" name="status" defaultValue="paid">
-                    <option value="paid">Paid</option>
-                    <option value="pending">Pending</option>
-                    <option value="failed">Failed</option>
-                    <option value="voided">Voided</option>
-                  </Select>
                 </div>
 
                 <div>
@@ -574,11 +553,6 @@ export default async function AdminOrderDetailPage({
                 </div>
 
                 <div>
-                  <Label htmlFor="dueAt">Due date</Label>
-                  <Input id="dueAt" name="dueAt" type="date" />
-                </div>
-
-                <div>
                   <Label htmlFor="paidAt">Paid date</Label>
                   <Input
                     id="paidAt"
@@ -587,33 +561,70 @@ export default async function AdminOrderDetailPage({
                     defaultValue={new Date().toISOString().slice(0, 10)}
                   />
                 </div>
-
-                <div>
-                  <Label htmlFor="referenceCode">Reference</Label>
-                  <Input id="referenceCode" name="referenceCode" placeholder="Invoice #, cash note, etc." />
-                </div>
-
-                <div>
-                  <Label htmlFor="providerName">Payment provider</Label>
-                  <Input id="providerName" name="providerName" placeholder="Square, cash, bank transfer, etc." />
-                </div>
-
-                <div>
-                  <Label htmlFor="providerIntentId">Reference / Square detail</Label>
-                  <Input id="providerIntentId" name="providerIntentId" placeholder="Manual external reference" />
-                </div>
               </div>
 
-              <div>
-                <Label htmlFor="paymentNotes">Notes</Label>
-                <Textarea
-                  id="paymentNotes"
-                  name="notes"
-                  placeholder="Manual context for the payment record, like who sent it or what it covered."
-                />
-              </div>
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-white/70 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  More options
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Type, status, reference, notes</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <Label htmlFor="paymentUiType">Type</Label>
+                    <Select id="paymentUiType" name="paymentUiType" defaultValue="deposit">
+                      <option value="deposit">Deposit</option>
+                      <option value="final">Final</option>
+                      <option value="tip">Tip</option>
+                      <option value="refund">Refund (stored negative)</option>
+                      <option value="other">Other</option>
+                    </Select>
+                  </div>
 
-              <Button type="submit">Add payment</Button>
+                  <div>
+                    <Label htmlFor="paymentStatus">Status</Label>
+                    <Select id="paymentStatus" name="status" defaultValue="paid">
+                      <option value="paid">Paid</option>
+                      <option value="pending">Pending</option>
+                      <option value="failed">Failed</option>
+                      <option value="voided">Voided</option>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label htmlFor="dueAt">Due date</Label>
+                    <Input id="dueAt" name="dueAt" type="date" />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="referenceCode">Reference</Label>
+                    <Input id="referenceCode" name="referenceCode" placeholder="Invoice #, cash note, etc." />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="providerName">Payment provider</Label>
+                    <Input id="providerName" name="providerName" placeholder="Square, cash, bank transfer, etc." />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="providerIntentId">Reference / Square detail</Label>
+                    <Input id="providerIntentId" name="providerIntentId" placeholder="Manual external reference" />
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <Label htmlFor="paymentNotes">Notes</Label>
+                  <Textarea
+                    id="paymentNotes"
+                    name="notes"
+                    placeholder="Manual context for the payment record, like who sent it or what it covered."
+                  />
+                </div>
+                </div>
+              </details>
+
+              <Button type="submit" className="min-h-11 w-full sm:w-auto">Record payment</Button>
             </form>
           </div>
 
@@ -975,260 +986,300 @@ export default async function AdminOrderDetailPage({
         </div>
 
         <SectionCard id="edit-order-settings" title="Edit order settings">
-          <form action={updateOrderDetails} className="space-y-5">
+          {/* No "required" attributes below: a closed group would block Save without showing why. The server validates and returns the order-error notice. */}
+          <form action={updateOrderDetails} className="space-y-3">
               <input type="hidden" name="orderId" value={detail.id} />
               <input type="hidden" name="redirectTo" value={redirectTo} />
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="status">Order status</Label>
-                  <Select id="status" name="status" defaultValue={detail.status}>
-                    <option value="draft">Draft</option>
-                    <option value="quoted">Quoted</option>
-                    <option value="confirmed">Confirmed</option>
-                    <option value="in-production">In production</option>
-                    <option value="fulfilled">Fulfilled</option>
-                    <option value="completed">Completed</option>
-                    <option value="cancelled">Cancelled</option>
-                  </Select>
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  Event &amp; pickup
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="status">Order status</Label>
+                    <Select id="status" name="status" defaultValue={detail.status}>
+                      <option value="draft">Draft</option>
+                      <option value="quoted">Quoted</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="in-production">In production</option>
+                      <option value="fulfilled">Fulfilled</option>
+                      <option value="completed">Completed</option>
+                      <option value="cancelled">Cancelled</option>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label htmlFor="fulfillmentMethod">Fulfillment</Label>
+                    <Select
+                      id="fulfillmentMethod"
+                      name="fulfillmentMethod"
+                      defaultValue={detail.fulfillmentMethod}
+                    >
+                      <option value="pickup">Pickup</option>
+                      <option value="delivery">Delivery</option>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label htmlFor="eventType">Event type</Label>
+                    <Input id="eventType" name="eventType" defaultValue={detail.eventType} />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="eventDate">Event date</Label>
+                    <Input id="eventDate" name="eventDate" type="date" defaultValue={detail.eventDate} />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="venueName">Venue name</Label>
+                    <Input id="venueName" name="venueName" defaultValue={detail.venueName ?? ""} />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="fulfillmentWindow">Pickup or delivery window</Label>
+                    <Input
+                      id="fulfillmentWindow"
+                      name="fulfillmentWindow"
+                      defaultValue={detail.fulfillmentWindow ?? ""}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="venueAddress">Venue address</Label>
+                    <Input
+                      id="venueAddress"
+                      name="venueAddress"
+                      defaultValue={detail.venueAddress ?? ""}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="deliveryAddress">Delivery or pickup notes address</Label>
+                    <Input
+                      id="deliveryAddress"
+                      name="deliveryAddress"
+                      defaultValue={detail.deliveryAddress ?? ""}
+                      placeholder="Use this when delivery details differ from the venue address."
+                    />
+                  </div>
+                </div>
+                </div>
+              </details>
+
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  Money
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <Label htmlFor="estimatedTotalAmount">Estimate total</Label>
+                    <Input
+                      id="estimatedTotalAmount"
+                      name="estimatedTotalAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.estimatedTotalAmount ?? ""}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="subtotalAmount">Subtotal</Label>
+                    <Input
+                      id="subtotalAmount"
+                      name="subtotalAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.subtotalAmount}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="totalAmount">Final total</Label>
+                    <Input
+                      id="totalAmount"
+                      name="totalAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.totalAmount}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="discountAmount">Discount</Label>
+                    <Input
+                      id="discountAmount"
+                      name="discountAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.discountAmount}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="deliveryFee">Delivery fee</Label>
+                    <Input
+                      id="deliveryFee"
+                      name="deliveryFee"
+                      inputMode="decimal"
+                      defaultValue={detail.deliveryFee}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="taxAmount">Tax</Label>
+                    <Input
+                      id="taxAmount"
+                      name="taxAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.taxAmount}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="depositDueAmount">Deposit required</Label>
+                    <Input
+                      id="depositDueAmount"
+                      name="depositDueAmount"
+                      inputMode="decimal"
+                      defaultValue={detail.depositDueAmount}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="depositDueAt">Deposit due date</Label>
+                    <Input
+                      id="depositDueAt"
+                      name="depositDueAt"
+                      type="date"
+                      defaultValue={getDateInputValue(detail.depositDueAt)}
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="finalDueAt">Final due date</Label>
+                    <Input
+                      id="finalDueAt"
+                      name="finalDueAt"
+                      type="date"
+                      defaultValue={getDateInputValue(detail.finalDueAt)}
+                    />
+                  </div>
+                </div>
+                </div>
+              </details>
+
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  Square invoice
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="squareInvoiceNumber">Square invoice reference</Label>
+                    <Input
+                      id="squareInvoiceNumber"
+                      name="squareInvoiceNumber"
+                      defaultValue={detail.squareInvoiceNumber ?? ""}
+                      placeholder="Manual invoice number or label"
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="squareInvoiceStatus">Square invoice status</Label>
+                    <Input
+                      id="squareInvoiceStatus"
+                      name="squareInvoiceStatus"
+                      defaultValue={detail.squareInvoiceStatus ?? ""}
+                      placeholder="Draft, sent, viewed, paid, etc."
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="squareInvoiceUrl">Square invoice link</Label>
+                    <Input
+                      id="squareInvoiceUrl"
+                      name="squareInvoiceUrl"
+                      defaultValue={detail.squareInvoiceUrl ?? ""}
+                      placeholder="https://"
+                    />
+                  </div>
+                </div>
+                </div>
+              </details>
+
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  Notes
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="workflowDesignNotes">Order design notes</Label>
+                    <Textarea
+                      id="workflowDesignNotes"
+                      name="workflowDesignNotes"
+                      defaultValue={detail.workflowDesignNotes ?? ""}
+                      placeholder="Capture the high-level design direction before it turns into a full quote or production plan."
+                    />
+                  </div>
+
+                  <div>
+                    <Label htmlFor="fulfillmentNotes">Pickup or delivery notes</Label>
+                    <Textarea
+                      id="fulfillmentNotes"
+                      name="fulfillmentNotes"
+                      defaultValue={detail.fulfillmentNotes ?? ""}
+                      placeholder="Parking notes, pickup timing, setup reminders, or delivery handoff details."
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <Label htmlFor="fulfillmentMethod">Fulfillment</Label>
-                  <Select
-                    id="fulfillmentMethod"
-                    name="fulfillmentMethod"
-                    defaultValue={detail.fulfillmentMethod}
-                  >
-                    <option value="pickup">Pickup</option>
-                    <option value="delivery">Delivery</option>
-                  </Select>
-                </div>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="internalSummary">Internal summary</Label>
+                    <Textarea
+                      id="internalSummary"
+                      name="internalSummary"
+                      defaultValue={detail.internalSummary ?? ""}
+                      placeholder="Short internal snapshot for the order at a glance."
+                    />
+                  </div>
 
-                <div>
-                  <Label htmlFor="eventType">Event type</Label>
-                  <Input id="eventType" name="eventType" defaultValue={detail.eventType} required />
+                  <div>
+                    <Label htmlFor="productionNotes">Production notes</Label>
+                    <Textarea
+                      id="productionNotes"
+                      name="productionNotes"
+                      defaultValue={detail.productionNotes ?? ""}
+                      placeholder="Kitchen timing, pickup packing reminders, or production-only notes."
+                    />
+                  </div>
                 </div>
-
-                <div>
-                  <Label htmlFor="eventDate">Event date</Label>
-                  <Input id="eventDate" name="eventDate" type="date" defaultValue={detail.eventDate} required />
                 </div>
+              </details>
 
-                <div>
-                  <Label htmlFor="venueName">Venue name</Label>
-                  <Input id="venueName" name="venueName" defaultValue={detail.venueName ?? ""} />
-                </div>
-
-                <div>
-                  <Label htmlFor="fulfillmentWindow">Pickup or delivery window</Label>
-                  <Input
-                    id="fulfillmentWindow"
-                    name="fulfillmentWindow"
-                    defaultValue={detail.fulfillmentWindow ?? ""}
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <Label htmlFor="venueAddress">Venue address</Label>
-                  <Input
-                    id="venueAddress"
-                    name="venueAddress"
-                    defaultValue={detail.venueAddress ?? ""}
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <Label htmlFor="deliveryAddress">Delivery or pickup notes address</Label>
-                  <Input
-                    id="deliveryAddress"
-                    name="deliveryAddress"
-                    defaultValue={detail.deliveryAddress ?? ""}
-                    placeholder="Use this when delivery details differ from the venue address."
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                  <Label htmlFor="estimatedTotalAmount">Estimate total</Label>
-                  <Input
-                    id="estimatedTotalAmount"
-                    name="estimatedTotalAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.estimatedTotalAmount ?? ""}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="subtotalAmount">Subtotal</Label>
-                  <Input
-                    id="subtotalAmount"
-                    name="subtotalAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.subtotalAmount}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="totalAmount">Final total</Label>
-                  <Input
-                    id="totalAmount"
-                    name="totalAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.totalAmount}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="discountAmount">Discount</Label>
-                  <Input
-                    id="discountAmount"
-                    name="discountAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.discountAmount}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="deliveryFee">Delivery fee</Label>
-                  <Input
-                    id="deliveryFee"
-                    name="deliveryFee"
-                    inputMode="decimal"
-                    defaultValue={detail.deliveryFee}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="taxAmount">Tax</Label>
-                  <Input
-                    id="taxAmount"
-                    name="taxAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.taxAmount}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="depositDueAmount">Deposit required</Label>
-                  <Input
-                    id="depositDueAmount"
-                    name="depositDueAmount"
-                    inputMode="decimal"
-                    defaultValue={detail.depositDueAmount}
-                    placeholder="0"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="depositDueAt">Deposit due date</Label>
-                  <Input
-                    id="depositDueAt"
-                    name="depositDueAt"
-                    type="date"
-                    defaultValue={getDateInputValue(detail.depositDueAt)}
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="finalDueAt">Final due date</Label>
-                  <Input
-                    id="finalDueAt"
-                    name="finalDueAt"
-                    type="date"
-                    defaultValue={getDateInputValue(detail.finalDueAt)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="squareInvoiceNumber">Square invoice reference</Label>
-                  <Input
-                    id="squareInvoiceNumber"
-                    name="squareInvoiceNumber"
-                    defaultValue={detail.squareInvoiceNumber ?? ""}
-                    placeholder="Manual invoice number or label"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="squareInvoiceStatus">Square invoice status</Label>
-                  <Input
-                    id="squareInvoiceStatus"
-                    name="squareInvoiceStatus"
-                    defaultValue={detail.squareInvoiceStatus ?? ""}
-                    placeholder="Draft, sent, viewed, paid, etc."
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <Label htmlFor="squareInvoiceUrl">Square invoice link</Label>
-                  <Input
-                    id="squareInvoiceUrl"
-                    name="squareInvoiceUrl"
-                    defaultValue={detail.squareInvoiceUrl ?? ""}
-                    placeholder="https://"
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="workflowDesignNotes">Order design notes</Label>
-                  <Textarea
-                    id="workflowDesignNotes"
-                    name="workflowDesignNotes"
-                    defaultValue={detail.workflowDesignNotes ?? ""}
-                    placeholder="Capture the high-level design direction before it turns into a full quote or production plan."
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="fulfillmentNotes">Pickup or delivery notes</Label>
-                  <Textarea
-                    id="fulfillmentNotes"
-                    name="fulfillmentNotes"
-                    defaultValue={detail.fulfillmentNotes ?? ""}
-                    placeholder="Parking notes, pickup timing, setup reminders, or delivery handoff details."
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="internalSummary">Internal summary</Label>
-                  <Textarea
-                    id="internalSummary"
-                    name="internalSummary"
-                    defaultValue={detail.internalSummary ?? ""}
-                    placeholder="Short internal snapshot for the order at a glance."
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="productionNotes">Production notes</Label>
-                  <Textarea
-                    id="productionNotes"
-                    name="productionNotes"
-                    defaultValue={detail.productionNotes ?? ""}
-                    placeholder="Kitchen timing, pickup packing reminders, or production-only notes."
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/55">
-                  Rental Tracking (Cake Stands / Displays)
-                </p>
-                <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <details className="group rounded-[1.35rem] border border-charcoal/10 bg-ivory/60 px-4 py-1">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-charcoal">
+                  Rental
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="pb-4 pt-2">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <Label htmlFor="rentalItem">Rental item</Label>
                     <Input
@@ -1269,13 +1320,14 @@ export default async function AdminOrderDetailPage({
                     </label>
                   </div>
                 </div>
-              </div>
+                </div>
+              </details>
 
               <div className="sticky bottom-0 -mx-4 mt-2 flex flex-wrap items-center justify-end gap-3 border-t border-charcoal/10 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:-mx-5 sm:px-5">
-                <Button type="reset" variant="secondary">
+                <Button type="reset" variant="secondary" className="min-h-11">
                   Reset changes
                 </Button>
-                <Button type="submit">Save order details</Button>
+                <Button type="submit" className="min-h-11">Save order details</Button>
               </div>
           </form>
         </SectionCard>

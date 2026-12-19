@@ -4,6 +4,22 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Admin phone polish (Phase 2): Today card + simpler order and inquiry pages — 2026-12-19
+
+- **Branch**: `claude/admin-phase2-today-card` (from `main` at `0425db5`, after PR #30).
+- **Current objective**: Phase 2 of the phone-first `/admin` upgrade. Admin only; no public pages, schema, or payment math touched.
+- **Last completed work**:
+  - Board: "Today, <date>" card at the top of `StudioBoardWorkspace` (under Decisions): Today, Tomorrow, Waiting on deposit, Needs a price or details, then one Square-invoice count row. Each row opens the ticket on the right tab. Built by `buildTodayGroups` in `src/lib/admin/studio-board.ts` (tested). "Change my site" moved below the Board. The unmatched Square invoices block starts collapsed; the card's "Review" opens and scrolls to it.
+  - Order page: Add payment shows Amount, Method, Paid date and "Record payment"; the rest is under "More options". Edit order settings is five collapsed groups (Event & pickup, Money, Square invoice, Notes, Rental).
+  - Inquiry page: event and request details first; Triage actions and Internal notes moved into the right column after Inspiration references; the Convert to order form is behind a "Set up the order" toggle.
+- **In-progress work**: none.
+- **Next exact task**: signed in on a phone on the deploy preview: open `/admin`, an order page (record a payment with defaults; save settings with all groups closed) and a legacy inquiry page.
+- **Commands run**: `npx tsc --noEmit`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`; Today card checked at 390px on a throwaway fixture page (deleted, not committed).
+- **Commands still needed**: signed-in 390px check of the order and inquiry detail pages (not rendered locally: no admin login).
+- **Files changed recently**: `src/app/admin/(protected)/page.tsx`, `src/components/admin/studio-board-workspace.tsx`, `src/lib/admin/studio-board{,.test}.ts`, `src/app/admin/(protected)/orders/[id]/page.tsx`, `src/app/admin/(protected)/inquiries/[id]/page.tsx`, `HANDOFF.md`.
+- **Known issues**: Event type and Event date on the order settings form no longer carry the browser `required` attribute (a closed group would block Save with no visible message); the server still rejects an empty or bad value with the existing "order-error" notice, and typed changes are lost on that redirect.
+- **Open decisions**: none.
+
 ## Admin phone polish (Phase 1) + three Board AI helpers — 2026-12-19
 
 - **Branch**: `claude/admin-adhd-polish-gemini-helpers` (from `main` at `362dcb7`).

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, formatFriendlyEventDate, getStageMoveUndoTarget, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getStageMoveUndoTarget, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -1073,6 +1073,53 @@ describe("Board phone polish helpers", () => {
         ["Baking", "Booked, deposit paid"],
         ["Picked Up", "Done, ask for review"],
       ],
+    );
+  });
+});
+
+describe("Today / Next up card", () => {
+  const todayKey = "2026-12-04";
+  const build = (inquiries: StudioBoardInquirySource[], orders: StudioBoardOrderSource[]) =>
+    buildTodayGroups(buildStudioBoardTickets({ calendarEntries: [], customerHistories: [], inquiries, orders, todayKey }));
+
+  it("groups tickets in priority order and opens each on the right tab", () => {
+    const groups = build(
+      [makeInquiry({ customer_name: "Ivy Inquiry", event_date: "2026-12-20", id: "inq-new" })],
+      [
+        makeOrder({ event_date: "2026-12-30", id: "ord-quoted", payment_status: "unpaid", payments: [], status: "quoted" }),
+        // Deposit already paid: nothing to chase, so it is not listed.
+        makeOrder({ event_date: "2026-12-29", id: "ord-quoted-paid", status: "quoted" }),
+        makeOrder({ event_date: "2026-12-05", id: "ord-tomorrow", status: "confirmed" }),
+        makeOrder({ event_date: "2026-12-04", id: "ord-today", status: "confirmed" }),
+        makeOrder({ completed_at: "2026-12-04T18:00:00.000Z", event_date: "2026-12-04", id: "ord-done", status: "completed" }),
+      ],
+    );
+
+    assert.deepEqual(groups.map((group) => group.key), ["today", "tomorrow", "deposit", "needs-info"]);
+    assert.deepEqual(groups.map((group) => group.label), ["Today", "Tomorrow", "Waiting on deposit", "Needs a price or details"]);
+    assert.deepEqual(groups[0].rows.map((row) => [row.ticketId, row.tab]), [["ord:ord-today", "overview"]]);
+    assert.match(groups[0].rows[0].summary, /^(Pickup|Delivery)/);
+    assert.deepEqual(groups[1].rows.map((row) => row.ticketId), ["ord:ord-tomorrow"]);
+    assert.deepEqual(groups[2].rows.map((row) => row.ticketId), ["ord:ord-quoted"]);
+    assert.deepEqual(groups[3].rows.map((row) => [row.name, row.actionLabel, row.tab]), [["Ivy Inquiry", "Set price", "square"]]);
+  });
+
+  it("lists a ticket once, leaves out empty groups and Picked Up orders", () => {
+    // Due today AND still waiting on its deposit: only under Today.
+    const groups = build([], [
+      makeOrder({ event_date: "2026-12-04", id: "ord-today-quoted", status: "quoted" }),
+      makeOrder({ completed_at: "2026-12-03T18:00:00.000Z", event_date: "2026-12-03", id: "ord-done", status: "completed" }),
+    ]);
+
+    assert.deepEqual(groups.map((group) => group.key), ["today"]);
+    assert.equal(groups[0].rows.length, 1);
+  });
+
+  it("returns nothing when no ticket needs her", () => {
+    assert.deepEqual(build([], []), []);
+    assert.deepEqual(
+      build([], [makeOrder({ event_date: "2026-12-20", id: "ord-later", status: "confirmed" })]),
+      [],
     );
   });
 });
