@@ -4,6 +4,16 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## "Change my site" Assistant (PR B) — 2026-12-18
+
+- **Branch**: `claude/site-assistant`, stacked on `claude/decisions-tab` (PR targets that branch).
+- **Objective**: Melissa types a copy change, sees before/after, approves, can undo. Code-level requests go to Brandon.
+- **Completed**: `/admin/site-assistant` page; "Change my site" link on the Board and Website screens; shared assistant modules (see DECISIONS.md); home-page and How to Order copy moved into editable content sections with identical fallbacks; tests for the allowlist and preview guard.
+- **Commands run**: `npm test` (486 + 27 pass), `npm run lint`, `npm run typecheck`, `npm run build`, local `next start`: home and How to Order render the same copy, signed-out `/admin/site-assistant` redirects to login, no `ANTHROPIC`/`FORKY_` strings or SDK code in `.next/static`.
+- **Not verified**: no real Claude call was made (no key locally). Approve/Undo not run against a database. PR A's migration must be applied first (it creates `site_change_log`).
+- **Next exact task**: set `ANTHROPIC_API_KEY` on Netlify (server env, not `NEXT_PUBLIC_`), open the deploy preview, try "Change my phone number to 801-555-0100", check the TEST row and the "Preview test only" message. Then PR C (`claude/order-assistant`) after Brandon's nod.
+- **Open decisions**: monthly token budget number; whether to add photo uploads to the assistant.
+
 ## Decisions Tab (PR A) — 2026-12-18
 
 - **Branch**: `claude/decisions-tab` (from `origin/main` `3d1fd65`), PR into `main`.

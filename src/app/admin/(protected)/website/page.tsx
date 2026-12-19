@@ -1,3 +1,4 @@
+import { ChangeMySiteLink } from "@/components/admin/assistant/change-my-site-link";
 import {
   StudioWebsiteWorkspace,
   type BentoFrameSlot,
@@ -304,7 +305,9 @@ export default async function AdminWebsiteStudioPage({
   const customerNameById = new Map(customersList.map((c) => [c.id, c.fullName]));
 
   return (
-    <StudioWebsiteWorkspace
+    <>
+      <ChangeMySiteLink />
+      <StudioWebsiteWorkspace
       categories={mediaData.categories.map((cat) => ({
         id: cat.id,
         name: cat.name,
@@ -340,5 +343,6 @@ export default async function AdminWebsiteStudioPage({
       }))}
       websiteAssets={mediaData.websiteAssets}
     />
+    </>
   );
 }

@@ -2,6 +2,21 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-18 - "Change my site" Assistant (PR B)
+
+- **Status**: Accepted (PR B, `claude/site-assistant`, stacked on PR A).
+- **Context**: Melissa wants to change website copy by typing what she wants. Deploy previews share the production database. Brandon chose: copy only (Terms, Privacy, the inquiry wizard and pricing stay in code), dry run on previews, code requests go to Brandon.
+- **Options considered**: raw `fetch` to the Messages API vs the official `@anthropic-ai/sdk`; free-form edits vs a fixed field catalog; a new usage table vs reusing `site_change_log`.
+- **Decision**:
+  - Added `@anthropic-ai/sdk` (the official SDK; the task needs the Claude API). Model `claude-opus-5-5`, effort `low`, structured JSON output, server-side refusal fallback (`fallbacks: "default"`), 22 s timeout and no retries so it fits Netlify's function limit. `ANTHROPIC_API_KEY` is read only in `src/lib/assistant/claude.ts` (`server-only`).
+  - Claude only sees and returns ids from a fixed catalog (`src/lib/site-assistant/core.ts`): content sections, brand tagline/description, contact email/phone/location, the `booking.notice` banner and the `website.page-copy` product fields. Links (`*Href`), SEO, social, product prices and `pricing_rules` are not in it. Any unknown id, bad option, bad email, empty value or over-long value rejects the whole proposal.
+  - Hard-coded home-page and How to Order copy moved into `contentSectionDefinitions` with the current text as the fallback, so the site looks the same until something is saved. No migration or seed rows needed; `site_change_log` from PR A logs every request, its tokens, before/after and status.
+  - Price: a change to a price field, or copy that contains a dollar amount, needs a ticked confirm and sends Forky `site_change.price_changed`. Code requests are logged `awaiting_brandon` and send `site_change.code_request`.
+  - Approve and Undo claim the log row first (`status` guard) and re-read the live values; if anything changed since, nothing is written.
+  - Limits: 30 requests per person per hour and a shared monthly token budget (`ASSISTANT_MONTHLY_TOKEN_BUDGET`, default 3,000,000), counted from logged tokens.
+  - Shared for PR C: `src/lib/assistant/*` (Claude helper, limits, preview check, result types), `src/lib/preview-guard.ts` (also used by `/api/inquiries` now), `src/lib/forky/webhook.ts` (signed POST, also used by Decisions), and `src/components/admin/assistant/*` (flow, before/after preview, undo).
+- **Consequences**: no photo uploads in the assistant yet (the Website screen already does them). Writes are sequential upserts, not one transaction; a mid-way failure marks the row `failed`.
+
 ## 2026-12-18 - Decisions Tab: Data Model, Forky Contract, Preview Testing
 
 ### Status

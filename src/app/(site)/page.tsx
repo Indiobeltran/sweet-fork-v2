@@ -7,7 +7,7 @@ import { InquiryCtaLink } from "@/components/site/inquiry-cta-link";
 import { SectionHeading } from "@/components/site/section-heading";
 import { SitePrimaryCta } from "@/components/site/site-primary-cta";
 import { TestimonialCarousel } from "@/components/site/testimonial-carousel";
-import { getHomepageInquiryReassurance, localServiceAreaCopy, siteConfig } from "@/lib/content/site-content";
+import { getHomepageInquiryReassurance, siteConfig } from "@/lib/content/site-content";
 import { buildMetadata } from "@/lib/seo";
 import { buildBakeryJsonLd, serializeJsonLd } from "@/lib/public-seo";
 import { getHomePageData, getPublicPricingData } from "@/lib/site/marketing";
@@ -122,7 +122,7 @@ export default async function HomePage() {
               </Link>
             </div>
             <div className="max-w-xl space-y-1.5 text-sm leading-6 text-charcoal/70">
-              <p>Inquiry takes 2–3 minutes. No commitment required.</p>
+              <p>{data.hero.settings.inquiryNote}</p>
               <p>{getHomepageInquiryReassurance(pricing.matrix)}</p>
               <Link href="/pricing" className="inline-block underline decoration-gold/70 underline-offset-4 hover:text-charcoal">
                 View the pricing guide
@@ -160,10 +160,10 @@ export default async function HomePage() {
               <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(44,36,27,0.02),rgba(44,36,27,0.15)_42%,rgba(44,36,27,0.68))]" />
               <div className="absolute inset-x-0 bottom-0 p-5 sm:p-7">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold/86">
-                  The Sweet Fork
+                  {data.hero.settings.heroCardEyebrow}
                 </p>
                 <p className="mt-3 max-w-[25rem] font-serif text-3xl leading-[0.98] sm:text-5xl">
-                  Custom desserts baked from scratch for your celebration.
+                  {data.hero.settings.heroCardHeading}
                 </p>
               </div>
             </div>
@@ -174,9 +174,9 @@ export default async function HomePage() {
       <section className="section-shell py-12 md:py-16">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <SectionHeading
-            eyebrow="Signature offerings"
-            title="Explore desserts for your celebration"
-            description={localServiceAreaCopy}
+            eyebrow={data.offeringsIntro.eyebrow}
+            title={data.offeringsIntro.heading}
+            description={data.offeringsIntro.body}
           />
         </div>
 
@@ -244,7 +244,7 @@ export default async function HomePage() {
               className="max-w-xl"
             />
             <p className="text-sm leading-7 text-ivory/68">
-              Share the event, timing, dessert mix, and design direction.
+              {data.process.settings.ctaNote}
             </p>
           </div>
         </div>
@@ -253,9 +253,9 @@ export default async function HomePage() {
       <section className="section-shell py-12 md:py-16">
         <div className="grid gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-end">
           <SectionHeading
-            eyebrow="Gallery preview"
-            title="Recent cakes and desserts from my kitchen."
-            description="A preview of recent work, from tiered cakes to custom cookies and dessert-table details."
+            eyebrow={data.galleryIntro.eyebrow}
+            title={data.galleryIntro.heading}
+            description={data.galleryIntro.body}
           />
           <HomeGalleryCarousel items={visibleGalleryTeaserItems} />
         </div>
@@ -264,9 +264,9 @@ export default async function HomePage() {
       <section className="section-shell py-12 md:py-16">
         <div className="grid gap-8 lg:grid-cols-[0.72fr_1.28fr] lg:items-start">
           <SectionHeading
-            eyebrow="Kind words"
-            title="The details clients remember."
-            description="Thoughtful bakes, clear communication, and details that guests remember long after the last bite."
+            eyebrow={data.testimonialsIntro.eyebrow}
+            title={data.testimonialsIntro.heading}
+            description={data.testimonialsIntro.body}
           />
           <div className="flex min-w-0 w-full items-center">
             <TestimonialCarousel className="min-w-0" testimonials={data.testimonials} />
@@ -292,11 +292,7 @@ export default async function HomePage() {
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            {[
-              "Limited weekly order calendar",
-              "Companion desserts can be quoted together",
-              "Delivery and setup are planned from the start",
-            ].map((item) => (
+            {data.weddingHighlight.items.map(({ text: item }) => (
               <div
                 key={item}
                 className="rounded-[1.45rem] border border-charcoal/7 bg-white/84 px-5 py-5 shadow-[0_14px_34px_rgba(44,36,27,0.055)]"
@@ -309,10 +305,10 @@ export default async function HomePage() {
       </section>
 
       <InquiryCta
-        eyebrow="Small-batch availability"
-        title="Tell me about your event, and I'll send a quote if the date is available."
-        description="Share your event details, dessert needs, and design direction. I usually reply within 24 to 48 hours with a custom quote and next steps."
-        urgencyNote="Dates around peak wedding season, and holiday celebrations tend to book first."
+        eyebrow={data.finalCta.eyebrow}
+        title={data.finalCta.heading}
+        description={data.finalCta.body}
+        urgencyNote={data.finalCta.settings.urgencyNote}
         showSubtext={false}
       />
     </div>

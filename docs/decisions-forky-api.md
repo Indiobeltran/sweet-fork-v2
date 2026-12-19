@@ -92,3 +92,10 @@ Undo (8 seconds in the app, 60 seconds on the server) sends `decision.undone`, a
 
 `answered_via`: `app` (in the admin app), `email_link` (button in the email), `email` (mailto reply recorded by Forky).
 `answered_by` is empty for `email` answers.
+
+### Site assistant events (PR B)
+
+Same headers and signature as above. The body always has `event`, `event_id`, `sent_at`, `id` (the `site_change_log` row) and `is_test`.
+
+- `site_change.code_request`: Melissa asked for something the assistant cannot change (layout, photos, Terms, the order form…). Also has `request_text` and `summary` (a plain sentence for Brandon). The row's status is `awaiting_brandon`.
+- `site_change.price_changed`: an approved change touched a price on the website (not Square, not orders). Also has `request_text`, `summary` and `changes`: `[{ field_id, label, before, after, price }]`.

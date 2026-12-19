@@ -4,12 +4,12 @@ import { formatBusinessDate } from "@/lib/business-time";
 import {
   buildForkyWebhookPayload,
   parseDecisionOptions,
-  signForkyWebhookBody,
   sortOpenDecisions,
   toForkyEventName,
   type DecisionPayloadSource,
 } from "@/lib/decisions/core";
 import { isSupabaseConfigured } from "@/lib/env";
+import { postForkyEvent } from "@/lib/forky/webhook";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json, Tables } from "@/types/supabase.generated";
 
@@ -32,7 +32,6 @@ export function parseDecisionMutationResult(data: Json | null): DecisionMutation
 }
 
 const HISTORY_DAYS = 14;
-const WEBHOOK_TIMEOUT_MS = 5_000;
 
 export async function expireStaleDecisions() {
   const admin = createAdminClient();
@@ -132,9 +131,6 @@ async function getAnsweredByRole(userId: string | null) {
 // Posts one signed event to Forky. Never throws: a failed webhook must never
 // undo or block a saved answer. Forky can always poll the internal list.
 export async function notifyForky(result: DecisionMutationResult) {
-  const url = process.env.FORKY_WEBHOOK_URL?.trim();
-  const secret = process.env.FORKY_WEBHOOK_SECRET?.trim();
-
   if (result.duplicate || !result.event_id) {
     return;
   }
@@ -145,48 +141,24 @@ export async function notifyForky(result: DecisionMutationResult) {
     return;
   }
 
-  if (!url || !secret) {
-    console.info("[decisions] Forky webhook not configured; skipping", event);
+  const decision = result.decision as DecisionPayloadSource;
+  const payload = buildForkyWebhookPayload({
+    answeredByRole: await getAnsweredByRole(decision.answered_by),
+    decision,
+    event,
+    eventId: result.event_id,
+    sentAt: new Date(),
+  });
+
+  if (!(await postForkyEvent(event, result.event_id, payload))) {
     return;
   }
 
-  try {
-    const decision = result.decision as DecisionPayloadSource;
-    const rawBody = JSON.stringify(
-      buildForkyWebhookPayload({
-        answeredByRole: await getAnsweredByRole(decision.answered_by),
-        decision,
-        event,
-        eventId: result.event_id,
-        sentAt: new Date(),
-      }),
-    );
-
-    const response = await fetch(url, {
-      body: rawBody,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Forky-Event": event,
-        "X-Forky-Event-Id": result.event_id,
-        "X-Forky-Signature": signForkyWebhookBody(rawBody, secret),
-      },
-      method: "POST",
-      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      console.error("[decisions] Forky webhook failed", event, response.status);
-      return;
-    }
-
-    const admin = createAdminClient();
-    await admin
-      .from("decisions")
-      .update({ forky_notified_at: new Date().toISOString() })
-      .eq("id", decision.id);
-  } catch (error) {
-    console.error("[decisions] Forky webhook error", event, error instanceof Error ? error.name : "unknown");
-  }
+  const admin = createAdminClient();
+  await admin
+    .from("decisions")
+    .update({ forky_notified_at: new Date().toISOString() })
+    .eq("id", decision.id);
 }
 
 export function toDecisionCardData(row: DecisionRow) {

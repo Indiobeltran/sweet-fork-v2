@@ -1,3 +1,4 @@
+import { ChangeMySiteLink } from "@/components/admin/assistant/change-my-site-link";
 import { DecisionsBoardCard } from "@/components/admin/decisions/decisions-board-card";
 import { StudioBoardWorkspace } from "@/components/admin/studio-board-workspace";
 import { getStudioBoardPageData } from "@/lib/admin/studio-board";
@@ -12,6 +13,7 @@ export default async function AdminStudioBoardPage() {
   return (
     <>
       <DecisionsBoardCard />
+      <ChangeMySiteLink />
       <StudioBoardWorkspace initialData={boardData} />
     </>
   );

@@ -1,0 +1,78 @@
+import "server-only";
+
+import Anthropic from "@anthropic-ai/sdk";
+
+export const ASSISTANT_MODEL = "claude-opus-5-5";
+
+// Netlify functions stop at ~26s, so one fast attempt beats SDK retries.
+const REQUEST_TIMEOUT_MS = 22_000;
+
+export type ClaudeJsonResult =
+  | { ok: true; data: unknown; inputTokens: number; model: string; outputTokens: number }
+  | { ok: false; reason: "not_configured" | "refused" | "failed"; inputTokens: number; outputTokens: number };
+
+let client: Anthropic | null = null;
+
+function getClient() {
+  const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+
+  if (!apiKey) {
+    return null;
+  }
+
+  client ??= new Anthropic({ apiKey, maxRetries: 0, timeout: REQUEST_TIMEOUT_MS });
+  return client;
+}
+
+/**
+ * One structured-output call. The caller must still validate `data`: the schema
+ * shapes the reply, the caller's allowlist decides what is allowed.
+ */
+export async function askClaudeForJson(input: {
+  schema: Record<string, unknown>;
+  system: string;
+  user: string;
+}): Promise<ClaudeJsonResult> {
+  const anthropic = getClient();
+
+  if (!anthropic) {
+    return { ok: false, reason: "not_configured", inputTokens: 0, outputTokens: 0 };
+  }
+
+  try {
+    const response = await anthropic.beta.messages.create({
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      max_tokens: 8000,
+      messages: [{ content: input.user, role: "user" }],
+      model: ASSISTANT_MODEL,
+      output_config: {
+        effort: "low",
+        format: { schema: input.schema, type: "json_schema" },
+      },
+      system: input.system,
+    });
+    const inputTokens = response.usage.input_tokens;
+    const outputTokens = response.usage.output_tokens;
+
+    if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
+      return { ok: false, reason: response.stop_reason === "refusal" ? "refused" : "failed", inputTokens, outputTokens };
+    }
+
+    const text = response.content.find((block) => block.type === "text");
+
+    if (!text || text.type !== "text") {
+      return { ok: false, reason: "failed", inputTokens, outputTokens };
+    }
+
+    return { ok: true, data: JSON.parse(text.text), inputTokens, model: response.model, outputTokens };
+  } catch (error) {
+    if (error instanceof Anthropic.APIError) {
+      console.error("[assistant] Claude API error", error.status, error.name);
+    } else {
+      console.error("[assistant] Claude call failed", error instanceof Error ? error.name : "unknown");
+    }
+
+    return { ok: false, reason: "failed", inputTokens: 0, outputTokens: 0 };
+  }
+}

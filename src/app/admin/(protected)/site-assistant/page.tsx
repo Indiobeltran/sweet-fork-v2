@@ -1,0 +1,82 @@
+import { AssistantFlow } from "@/components/admin/assistant/assistant-flow";
+import { UndoButton } from "@/components/admin/assistant/undo-button";
+import { formatBusinessDate } from "@/lib/business-time";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+import {
+  approveSiteChangeAction,
+  discardSiteChangeAction,
+  proposeSiteChangeAction,
+  undoSiteChangeAction,
+} from "./actions";
+
+export const metadata = {
+  robots: { follow: false, index: false },
+  title: "Change my site · Sweet Fork Studio",
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  approved: "Approved (preview test)",
+  awaiting_brandon: "With Brandon",
+  pr_open: "With Brandon",
+  preview_ready: "With Brandon",
+  published: "Live",
+  rolled_back: "Undone",
+};
+
+async function getRecentChanges() {
+  const { data } = await createAdminClient()
+    .from("site_change_log")
+    .select("id, created_at, summary, status, is_test")
+    .in("status", Object.keys(STATUS_LABELS))
+    .order("created_at", { ascending: false })
+    .limit(10);
+  return data ?? [];
+}
+
+export default async function SiteAssistantPage() {
+  const recent = await getRecentChanges();
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 pb-28">
+      <h1 className="studio-h1">Change my site</h1>
+
+      <section className="pass-card !rounded-[20px] !p-5">
+        <AssistantFlow
+          approve={approveSiteChangeAction}
+          discard={discardSiteChangeAction}
+          examples={["Turn on the booking banner: fully booked until March", "Change my phone number to 801-555-0100"]}
+          handoffMessage="Sent to Brandon to publish."
+          label="What should change on your website?"
+          placeholder="Example: Change the home page headline to…"
+          propose={proposeSiteChangeAction}
+          undo={undoSiteChangeAction}
+        />
+      </section>
+
+      {recent.length > 0 ? (
+        <details className="pass-card !rounded-[20px] !p-4 sm:!p-5">
+          <summary className="flex min-h-11 cursor-pointer items-center text-base font-semibold text-[var(--ink-primary)]">
+            Recent changes ({recent.length})
+          </summary>
+          <ul className="mt-2 divide-y divide-[var(--hairline)]">
+            {recent.map((row) => (
+              <li key={row.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    {formatBusinessDate(new Date(row.created_at), { day: "numeric", month: "short", weekday: "short" })}
+                    {" · "}
+                    {STATUS_LABELS[row.status]}
+                    {row.is_test ? " · TEST" : ""}
+                  </p>
+                  <p className="text-base text-[var(--ink-primary)]">{row.summary}</p>
+                </div>
+                {row.status === "published" ? <UndoButton id={row.id} undo={undoSiteChangeAction} /> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
