@@ -21,7 +21,7 @@ Forky asks Melissa daily questions by email (mailto quick replies). The spec (`d
 ### Decision
 
 - Tables `decisions`, `decision_events`, `site_change_log`; RLS lets admins read, nobody writes from the browser.
-- Writes: `answer_decision`, `undo_decision`, `create_correction` (SECURITY DEFINER, `is_admin()` inside, run with the user's session); `record_decision_answer` and `expire_stale_decisions` are service-role only.
+- Writes: `answer_decision`, `undo_decision`, `create_correction` (SECURITY DEFINER, `coalesce(is_admin(), false)` inside, run with the user's session; plain `if not is_admin()` lets a signed-in user with no role through, because `is_admin()` is NULL for them); `record_decision_answer` and `expire_stale_decisions` are service-role only.
 - Forky -> app: `/api/internal/decisions` and `/api/internal/site-changes`, bearer `FORKY_INTERNAL_SECRET` (constant-time compare), zod validation, `is_test` filter. Mailto replies are recorded with `answered_via = 'email'`.
 - App -> Forky: POST to `FORKY_WEBHOOK_URL` after the save, via `after()`, 5 s timeout, signed `X-Forky-Signature: sha256=<hex HMAC-SHA256(raw body, FORKY_WEBHOOK_SECRET)>`. `event_id` (= `decision_events.id`) is the idempotency key; an identical repeat answer creates no event.
 - Expiry: earlier of 5 days or end of event day in Mountain Time; applied lazily (no `pg_cron`). Past expiry an answer cannot be given or changed.

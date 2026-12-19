@@ -15,7 +15,8 @@
   - Login return for signed-out decision links (`src/middleware.ts`, `src/lib/supabase/middleware.ts`, login page/form, `src/lib/admin/safe-next-path.ts`).
   - Docs: `docs/decisions-forky-api.md`, `.env.example`, `DECISIONS.md`.
 - **Commands run**: `npm test` (all pass), `npm run lint`, `npm run typecheck`, `npm run build`, local `next start` smoke (internal API 401s, signed-out redirect with `next`, no secret names in `.next/static`).
-- **Not verified**: the migration has not been executed against any Postgres (no local Postgres server or Docker on the machine); screens have not been seen with data; webhook delivery not tested (no Forky URL yet).
+- **Migration check**: all migrations replayed in pglite (scratch folder only, not in the repo) plus 25 behavior checks (RLS, answer/change/undo/expiry, mailto answer, corrections). This caught a NULL `is_admin()` bypass, now fixed with `coalesce(..., false)`.
+- **Not verified**: screens have not been seen with data; webhook delivery not tested (no Forky URL yet).
 - **Next exact task**: Brandon reviews and applies the migration, runs `npm run db:typegen`, sets `FORKY_INTERNAL_SECRET` (and later `FORKY_WEBHOOK_URL`/`FORKY_WEBHOOK_SECRET`) in Netlify; then test on the deploy preview with `is_test: true` rows at 390px. Then PR B (site assistant).
 - **Open decisions**: none for PR A.
 

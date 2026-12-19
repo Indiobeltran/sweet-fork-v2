@@ -8,6 +8,9 @@
 --   - signed-in admins answer, undo, and report through SECURITY DEFINER functions
 --     that check public.is_admin();
 --   - Forky writes through server-only internal API routes that use the service role.
+--
+-- is_admin() returns NULL (not false) for a signed-in user with no role, and
+-- "if not NULL" does not raise, so every check below uses coalesce(..., false).
 
 -- ---------------------------------------------------------------------------
 -- Types
@@ -243,7 +246,7 @@ security definer
 set search_path = public
 as $$
 begin
-  if not public.is_admin() then
+  if not coalesce(public.is_admin(), false) then
     raise exception 'not allowed';
   end if;
 
@@ -266,7 +269,7 @@ declare
   d public.decisions;
   v_event_id uuid;
 begin
-  if not public.is_admin() then
+  if not coalesce(public.is_admin(), false) then
     raise exception 'not allowed';
   end if;
 
@@ -318,7 +321,7 @@ declare
   v_inquiry_id uuid := p_inquiry_id;
   v_event_id uuid;
 begin
-  if not public.is_admin() then
+  if not coalesce(public.is_admin(), false) then
     raise exception 'not allowed';
   end if;
 
