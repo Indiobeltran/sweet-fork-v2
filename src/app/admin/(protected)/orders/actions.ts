@@ -223,7 +223,7 @@ export async function createManualOrder(formData: FormData) {
     totalAmount: formData.get("totalAmount"),
   });
   const internalSummary = parseOptionalString(formData.get("internalSummary"));
-  const errorPath = isQuickAdd ? "/admin/orders/new?mode=quick" : "/admin/orders/new";
+  const errorPath = isQuickAdd ? "/admin/orders/new" : "/admin/orders/new?mode=full";
 
   if (
     !customerName ||

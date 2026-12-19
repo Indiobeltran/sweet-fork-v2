@@ -83,6 +83,11 @@ function getDueDateSectionKey(entry: OrderListViewEntry, today: string): OrderDu
   return "later";
 }
 
+/** /admin/orders/new opens on Quick add; only ?mode=full shows the long form. */
+export function getManualOrderMode(mode: string | string[] | undefined): "quick" | "full" {
+  return (Array.isArray(mode) ? mode[0] : mode) === "full" ? "full" : "quick";
+}
+
 export function getOrderRelativeDateLabel(eventDate: string, today: string, status?: string) {
   if (status === "completed" || status === "fulfilled") {
     return "Completed";

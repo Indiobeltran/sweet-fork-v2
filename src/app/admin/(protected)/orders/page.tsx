@@ -367,7 +367,7 @@ function OrderCard({ entry }: Readonly<{ entry: OrderListEntry }>) {
           <FulfillmentChip method={entry.fulfillmentMethod} />
         </div>
 
-        <div className="grid grid-cols-[1fr_auto] gap-2 border-t border-charcoal/8 pt-3">
+        <div className="space-y-2 border-t border-charcoal/8 pt-3">
           <div className="grid grid-cols-2 gap-2">
             <LinkButton href={`/admin/orders/${entry.id}`} label="View details" />
             {secondaryHref ? (

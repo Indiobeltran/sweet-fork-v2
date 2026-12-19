@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, formatFriendlyEventDate, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, formatFriendlyEventDate, getStageMoveUndoTarget, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -1043,5 +1043,36 @@ describe("Studio ticket sheet: customer request details", () => {
     });
     assert.match(ticket?.intakeReview.smsDraft ?? "", /for Wednesday, December 23!/);
     assert.doesNotMatch(ticket?.intakeReview.smsDraft ?? "", /2026-12-23/);
+  });
+});
+
+describe("Board phone polish helpers", () => {
+  it("undoes a one-tap move only when it can be cleanly reversed", () => {
+    assert.equal(getStageMoveUndoTarget({ kind: "inquiry", stage: "inquiries" }, "quoted"), "inquiries");
+    assert.equal(getStageMoveUndoTarget({ kind: "order", stage: "quoted" }, "baking"), "quoted");
+    assert.equal(getStageMoveUndoTarget({ kind: "order", stage: "baking" }, "picked-up"), "baking");
+    // Locking an inquiry onto Baking turns it into an order: no Undo.
+    assert.equal(getStageMoveUndoTarget({ kind: "inquiry", stage: "quoted" }, "baking"), null);
+    assert.equal(getStageMoveUndoTarget({ kind: "inquiry", stage: "inquiries" }, "baking"), null);
+    assert.equal(getStageMoveUndoTarget({ kind: "order", stage: "picked-up" }, "baking"), null);
+  });
+
+  it("asks for a price before an inquiry can be marked Quoted", () => {
+    assert.equal(ticketNeedsPrice({ lockBakingBlockers: ["Quote needed"], stage: "inquiries", totalAmount: 0 }), true);
+    assert.equal(ticketNeedsPrice({ lockBakingBlockers: ["Quote needed"], stage: "inquiries", totalAmount: 210 }), true);
+    assert.equal(ticketNeedsPrice({ lockBakingBlockers: [], stage: "inquiries", totalAmount: 210 }), false);
+    assert.equal(ticketNeedsPrice({ lockBakingBlockers: ["Quote needed"], stage: "quoted", totalAmount: 0 }), false);
+  });
+
+  it("gives every stage a plain subtitle", () => {
+    assert.deepEqual(
+      STUDIO_BOARD_STAGES.map((stage) => [stage.label, stage.description]),
+      [
+        ["Inquiries", "New requests"],
+        ["Quoted", "Waiting on deposit"],
+        ["Baking", "Booked, deposit paid"],
+        ["Picked Up", "Done, ask for review"],
+      ],
+    );
   });
 });

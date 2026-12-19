@@ -33,6 +33,7 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Sparkles,
@@ -53,15 +54,24 @@ import {
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
   toggleTicketReviewedAction,
+  type StudioActionResponse,
   type StudioCloseReason,
 } from "@/app/admin/(protected)/board-actions";
+import {
+  checkMissingDetailsAction,
+  draftReplyAction,
+  suggestSquareInvoiceMatchAction,
+} from "@/app/admin/(protected)/board-ai-actions";
+import { buildMatchCandidates, buildTicketAiContext, type MatchSuggestion } from "@/lib/admin/board-ai";
 import type { UnmatchedSquareInvoice } from "@/lib/admin/square-integration";
 import {
   buildCopyForSquareSummary,
   buildMailtoActionHref,
   buildSmsActionHref,
+  getStageMoveUndoTarget,
   STUDIO_BOARD_STAGES,
   STUDIO_RECIPE_PRESETS,
+  ticketNeedsPrice,
   ticketNeedsReply,
   type StudioBoardPageData,
   type StudioBoardStage,
@@ -71,6 +81,25 @@ import {
 
 type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
 type InspectorTabKey = "overview" | "square" | "reply" | "edit";
+type NoticeTone = "neutral" | "positive" | "warning";
+type SheetStatus = { message: string; tone: NoticeTone };
+/** One on-demand AI helper call. Nothing runs until Melissa taps its button. */
+type AiCall<T> =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { message: string; status: "error" }
+  | { data: T; status: "done" };
+type MoveToast = {
+  message: string;
+  undo: { doneMessage: string; run: () => Promise<StudioActionResponse>; stage: StudioBoardStage | null } | null;
+};
+
+const HELPER_OFFLINE = "The helper couldn't answer just now. Try again in a minute.";
+const AI_BUTTON_CLASS = "btn-soft w-full justify-center sm:w-auto";
+
+// Missing-details results, kept for this visit so reopening a ticket (or its
+// Reply tab) does not ask again. Never filled on page load.
+const aiGapsCache = new Map<string, string[]>();
 
 function runViewTransition(update: () => void) {
   if (
@@ -190,6 +219,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     Record<string, { orderId: string; summary: string }>
   >({});
   const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
+  const [sheetStatus, setSheetStatus] = useState<SheetStatus | null>(null);
+  const [moveToast, setMoveToast] = useState<MoveToast | null>(null);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [flashStage, setFlashStage] = useState<StudioBoardStage | null>(null);
+  const [matchByInvoiceId, setMatchByInvoiceId] = useState<Record<string, AiCall<MatchSuggestion[]>>>({});
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stageRefs = useRef<Record<StudioBoardStage, HTMLElement | null>>({
@@ -217,6 +251,22 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     const timer = window.setTimeout(() => setToastBanner(null), 4500);
     return () => window.clearTimeout(timer);
   }, [toastBanner]);
+
+  useEffect(() => {
+    if (!moveToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => setMoveToast(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [moveToast]);
+
+  useEffect(() => {
+    if (!flashStage) {
+      return;
+    }
+    const timer = window.setTimeout(() => setFlashStage(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flashStage]);
 
   const filteredTickets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -332,10 +382,12 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     if (targetStage === "picked-up" && ticket.balanceDueAmount > 0.01) {
       setActiveTab("overview");
       setSelectedTicketId(ticket.id);
-      setToastBanner({
+      const owes = {
         message: `${ticket.clientName} still owes ${formatMoney(ticket.balanceDueAmount)}. Record final payment or confirm completion in the sheet.`,
-        tone: "warning",
-      });
+        tone: "warning" as const,
+      };
+      setToastBanner(owes);
+      setSheetStatus(owes);
       return;
     }
 
@@ -366,7 +418,76 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     }
 
     setToastBanner({ message: result.message, tone: "positive" });
+    // On a phone the card just slid to an off-screen stage: say where it went.
+    const stageLabel = (key: StudioBoardStage) =>
+      STUDIO_BOARD_STAGES.find((stage) => stage.key === key)?.label ?? key;
+    const undoTarget = getStageMoveUndoTarget(ticket, targetStage);
+    setFlashStage(targetStage);
+    setMoveToast({
+      message: `${ticket.clientName} moved to ${stageLabel(targetStage)}`,
+      undo: undoTarget
+        ? {
+            doneMessage: `${ticket.clientName} is back in ${stageLabel(undoTarget)}`,
+            run: () =>
+              advanceStudioTicketStageAction({
+                inquiryId: ticket.inquiryId,
+                kind: ticket.kind,
+                orderId: ticket.orderId,
+                targetStage: undoTarget,
+              }),
+            stage: undoTarget,
+          }
+        : null,
+    });
     router.refresh();
+  }
+
+  async function handleUndoMove() {
+    const undo = moveToast?.undo;
+    if (!undo || isUndoing) {
+      return;
+    }
+    setIsUndoing(true);
+    let result: StudioActionResponse;
+    try {
+      result = await undo.run();
+    } catch {
+      result = { message: "Undo didn't go through. Check your connection and move it back by hand.", ok: false };
+    }
+    setIsUndoing(false);
+    setMoveToast({ message: result.ok ? undo.doneMessage : result.message, undo: null });
+    if (result.ok) {
+      setFlashStage(undo.stage);
+      router.refresh();
+    }
+  }
+
+  async function handleSuggestMatch(invoice: UnmatchedSquareInvoice) {
+    const candidates = buildMatchCandidates(tickets);
+    const setCall = (call: AiCall<MatchSuggestion[]>) =>
+      setMatchByInvoiceId((prev) => ({ ...prev, [invoice.invoiceId]: call }));
+    if (candidates.length === 0) {
+      setCall({ message: "There are no open orders or inquiries to compare with.", status: "error" });
+      return;
+    }
+    setCall({ status: "loading" });
+    try {
+      const res = await suggestSquareInvoiceMatchAction({
+        candidates,
+        invoice: {
+          amountDollars: Math.max(0, invoice.amountDollars),
+          completedDollars: Math.max(0, invoice.completedDollars),
+          createdAt: invoice.createdAt ?? "",
+          customerEmail: invoice.customerEmail ?? "",
+          customerName: invoice.customerName,
+          eventDate: invoice.eventDate ?? "",
+          title: invoice.title,
+        },
+      });
+      setCall(res.ok ? { data: res.matches, status: "done" } : { message: res.message, status: "error" });
+    } catch {
+      setCall({ message: HELPER_OFFLINE, status: "error" });
+    }
   }
 
   async function handleDismissPickedUpCard(
@@ -395,6 +516,15 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     }
 
     setToastBanner({ message: result.message, tone: "positive" });
+    const orderId = ticket.orderId;
+    setMoveToast({
+      message: `${ticket.clientName} cleared from the Board`,
+      undo: {
+        doneMessage: `${ticket.clientName} is back in Picked Up`,
+        run: () => dismissPickedUpOrderAction({ orderId, restore: true }),
+        stage: "picked-up",
+      },
+    });
     router.refresh();
   }
 
@@ -473,6 +603,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     // Every ticket opens on Overview (all details plus the next step) unless a
     // card shortcut asks for a specific tab.
     setActiveTab(defaultTab ?? "overview");
+    setSheetStatus(null);
     setSelectedTicketId(ticket.id);
   }
 
@@ -538,7 +669,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                 {!supportsPopover ? (
                   <button
                     aria-label="Close weekend prep"
-                    className="btn-soft !min-h-8 !px-2 !py-1"
+                    className="btn-soft"
                     onClick={() => setWeekendOpenFallback(false)}
                     type="button"
                   >
@@ -649,7 +780,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           {/* Filter Chips */}
           <div
             aria-label="Quick ticket filters"
-            className="inline-flex items-center gap-1 rounded-full p-1"
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1"
             role="group"
             style={{
               background: "var(--bg-well)",
@@ -659,7 +790,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             {(
               [
                 { key: "all", label: "All" },
-                { key: "needs-reply", label: "Needs Reply" },
+                { key: "needs-reply", label: "Missing details" },
                 { key: "vip", label: "VIP" },
                 { key: "delivery", label: "Delivery" },
               ] as const
@@ -668,7 +799,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               return (
                 <button
                   aria-pressed={active}
-                  className="rounded-full px-2.5 py-1 text-xs font-medium transition-colors"
+                  className="min-h-11 shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors"
                   key={pill.key}
                   onClick={() => runViewTransition(() => setQuickFilter(pill.key))}
                   style={{
@@ -696,7 +827,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             />
             <input
               aria-label="Search clients, flavors, or order numbers"
-              className="field-input !min-h-[2.375rem] !rounded-full !py-1.5 !pl-9 !pr-8"
+              className="field-input !min-h-11 !rounded-full !py-1.5 !pl-9 !pr-8"
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search client, flavor, date…"
               type="search"
@@ -818,6 +949,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               const selectedTarget =
                 linkTargetByInvoiceId[inv.invoiceId] ??
                 (inv.suggestedOrderId ? `ord:${inv.suggestedOrderId}` : "");
+              const matchCall = matchByInvoiceId[inv.invoiceId] ?? { status: "idle" };
               return (
                 <div
                   className="pass-card space-y-2.5 !p-3.5"
@@ -876,7 +1008,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         <button
-                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs font-semibold"
+                          className="btn-soft font-semibold"
                           disabled={isBusy}
                           onClick={() => handleLinkSquareInvoice(inv, `ord:${dupWarning.orderId}`)}
                           type="button"
@@ -884,7 +1016,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                           Link to Match
                         </button>
                         <button
-                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                          className="btn-soft"
                           disabled={isBusy}
                           onClick={() => handleCreateOrderFromSquareInvoice(inv, true)}
                           type="button"
@@ -900,7 +1032,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       <div className="flex w-full min-w-0 items-center gap-1.5">
                         <select
                           aria-label={`Link Square invoice #${inv.invoiceNumber} to an order or inquiry`}
-                          className="field-input !min-h-8 !py-1 text-xs"
+                          className="field-input !min-h-11"
                           onChange={(e) =>
                             setLinkTargetByInvoiceId((prev) => ({
                               ...prev,
@@ -931,7 +1063,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                           ) : null}
                         </select>
                         <button
-                          className="btn-soft !min-h-8 shrink-0 !px-2.5 !py-1 text-xs font-semibold"
+                          className="btn-soft shrink-0 font-semibold"
                           disabled={isBusy || !selectedTarget}
                           onClick={() => handleLinkSquareInvoice(inv, selectedTarget)}
                           type="button"
@@ -942,7 +1074,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                     ) : null}
 
                     <button
-                      className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                      className="btn-soft"
                       disabled={isBusy}
                       onClick={() => handleCreateOrderFromSquareInvoice(inv, false)}
                       type="button"
@@ -950,6 +1082,67 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>{isBusy ? "Creating…" : "Create New Order"}</span>
                     </button>
+
+                    {orderTickets.length > 0 || inquiryTickets.length > 0 ? (
+                      <button
+                        className="btn-soft"
+                        disabled={isBusy || matchCall.status === "loading"}
+                        onClick={() => handleSuggestMatch(inv)}
+                        type="button"
+                      >
+                        <Sparkles aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                        <span>{matchCall.status === "loading" ? "Looking…" : "Suggest match"}</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {/* Suggestions only. Linking always takes Melissa's own tap. */}
+                  <div aria-live="polite">
+                    {matchCall.status === "error" ? (
+                      <p className="text-sm font-medium" style={{ color: "var(--brand-rose-deep)" }}>
+                        {matchCall.message}
+                      </p>
+                    ) : null}
+                    {matchCall.status === "done" && matchCall.data.length === 0 ? (
+                      <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
+                        No likely match found. Pick one from the list or create a new order.
+                      </p>
+                    ) : null}
+                    {matchCall.status === "done" && matchCall.data.length > 0 ? (
+                      <ul className="m-0 list-none space-y-2 p-0">
+                        {matchCall.data.map((match) => {
+                          const target = tickets.find((item) => item.id === match.id);
+                          if (!target) {
+                            return null;
+                          }
+                          return (
+                            <li
+                              className="space-y-2 rounded-xl p-3"
+                              key={match.id}
+                              style={{ background: "var(--bg-inset)", border: "1px solid var(--hairline)" }}
+                            >
+                              <div>
+                                <div className="text-sm font-semibold" style={{ color: "var(--ink-primary)" }}>
+                                  {target.clientName} · {target.eventDate}
+                                  {target.totalAmount > 0 ? ` · ${formatMoney(target.totalAmount)}` : ""}
+                                </div>
+                                <p className="mt-0.5 text-sm" style={{ color: "var(--ink-secondary)" }}>
+                                  {match.reason}
+                                </p>
+                              </div>
+                              <button
+                                className="btn-soft w-full justify-center font-semibold sm:w-auto"
+                                disabled={isBusy}
+                                onClick={() => handleLinkSquareInvoice(inv, match.id)}
+                                type="button"
+                              >
+                                Link to this {target.kind === "order" ? "order" : "inquiry"}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -973,7 +1166,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           return (
             <button
               aria-current={isActive ? "step" : undefined}
-              className="flex items-center justify-center gap-1 rounded-full px-2 py-2 text-xs font-semibold transition-all"
+              className="flex min-h-11 min-w-0 flex-col items-center justify-center rounded-full px-1 py-1 text-sm font-semibold leading-tight transition-all"
               key={stage.key}
               onClick={() => handleSelectMobileStage(stage.key)}
               style={{
@@ -983,9 +1176,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               }}
               type="button"
             >
-              <span className="truncate">{stage.shortLabel}</span>
+              <span className="max-w-full truncate">{stage.shortLabel}</span>
               <span
-                className="mono-num text-[11px]"
+                className={`mono-num px-1.5 text-xs ${flashStage === stage.key ? "stage-count-flash" : ""}`}
                 style={{ color: isActive ? "var(--brand-gold-deep)" : "var(--ink-muted)" }}
               >
                 {count}
@@ -1018,7 +1211,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                   <div className="flex items-center gap-2">
                     <h2 className="studio-h3">{stage.label}</h2>
                     <span
-                      className="mono-num inline-flex min-w-[1.5rem] items-center justify-center rounded-full px-2 py-0.5 text-xs font-semibold"
+                      className={`mono-num inline-flex min-w-[1.5rem] items-center justify-center rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        flashStage === stage.key ? "stage-count-flash" : ""
+                      }`}
                       style={{
                         background: "var(--bg-card)",
                         border: "1px solid var(--hairline)",
@@ -1028,7 +1223,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       {stageTickets.length}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs" style={{ color: "var(--ink-muted)" }}>
+                  <p className="mt-0.5 text-sm" style={{ color: "var(--ink-secondary)" }}>
                     {stage.description}
                   </p>
                 </div>
@@ -1088,15 +1283,64 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
         </Link>
       </div>
 
+      {/* Stage-move toast: sits above the bottom dock so a card that slid off screen is still accounted for. */}
+      <div aria-live="polite" className="board-move-toast" role="status">
+        {moveToast ? (
+          <div
+            className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl py-2 pl-4 pr-2 text-sm font-medium"
+            style={{
+              background: "var(--ink-primary)",
+              boxShadow: "var(--shadow-dock)",
+              color: "var(--bg-canvas)",
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-2 py-1.5">
+              <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span className="min-w-0 break-words">{moveToast.message}</span>
+            </span>
+            {moveToast.undo ? (
+              <button
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                disabled={isUndoing}
+                onClick={handleUndoMove}
+                style={{ background: "var(--bg-canvas)", color: "var(--ink-primary)" }}
+                type="button"
+              >
+                <RotateCcw aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                <span>{isUndoing ? "Undoing…" : "Undo"}</span>
+              </button>
+            ) : (
+              <button
+                aria-label="Dismiss"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full"
+                onClick={() => setMoveToast(null)}
+                type="button"
+              >
+                <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        ) : null}
+      </div>
+
       {/* Native <dialog closedby="any"> Ticket Inspector Sheet */}
       <TicketInspectorDialog
         activeTab={activeTab}
         allOrderTickets={tickets.filter((item) => item.kind === "order" && item.orderId)}
         key={selectedTicket?.id ?? "closed-inspector"}
-        onChangeTab={(tab) => runViewTransition(() => setActiveTab(tab))}
-        onClose={() => setSelectedTicketId(null)}
+        onChangeTab={(tab) => {
+          setSheetStatus(null);
+          runViewTransition(() => setActiveTab(tab));
+        }}
+        onClose={() => {
+          setSheetStatus(null);
+          setSelectedTicketId(null);
+        }}
         onNotify={(message, tone = "positive") => {
+          // The sheet is a modal: the Board toast sits behind it, so the sheet
+          // shows the same message itself. The toast still covers actions that close it.
           setToastBanner({ message, tone });
+          setSheetStatus({ message, tone });
           router.refresh();
         }}
         onRemoveTicket={(ticketId) => {
@@ -1112,6 +1356,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           );
         }}
         recipePresets={initialData.recipePresets ?? STUDIO_RECIPE_PRESETS}
+        sheetStatus={sheetStatus}
         squareConfigured={initialData.squareConfigured}
         ticket={selectedTicket}
       />
@@ -1158,6 +1403,8 @@ function OrderPassCard({
               ? "Awaiting deposit"
               : ticket.relativeDateLabel;
 
+  const isSoon = ticket.relativeDateLabel === "Today" || ticket.relativeDateLabel === "Tomorrow";
+
   return (
     <article
       aria-label={`${ticket.clientName}, ${ticket.eventType} on ${ticket.eventDate}`}
@@ -1177,12 +1424,9 @@ function OrderPassCard({
         <div className="flex min-w-0 items-start gap-2.5">
           {/* Apple-Wallet Stacked Date Tile */}
           <div
-            className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl"
+            className="flex min-h-12 min-w-12 shrink-0 flex-col items-center justify-center rounded-xl px-1.5 py-1"
             style={{
-              background:
-                ticket.relativeDateLabel === "Today" || ticket.relativeDateLabel === "Tomorrow"
-                  ? "var(--brand-gold-soft)"
-                  : "var(--bg-inset)",
+              background: isSoon ? "var(--brand-gold-soft)" : "var(--bg-inset)",
               border: "1px solid var(--hairline)",
             }}
           >
@@ -1198,6 +1442,14 @@ function OrderPassCard({
             >
               {ticket.dateBadgeDay}
             </span>
+            {isSoon ? (
+              <span
+                className="mt-1 text-xs font-bold leading-none"
+                style={{ color: "var(--brand-gold-deep)" }}
+              >
+                {ticket.relativeDateLabel}
+              </span>
+            ) : null}
           </div>
 
           <div className="min-w-0">
@@ -1415,7 +1667,7 @@ function OrderPassCard({
 
       {/* Bottom Pass Footer: Relative Date / Review Prompt + 1-Tap Stage Advance */}
       <div
-        className="flex items-center justify-between gap-2 pt-1"
+        className="flex flex-wrap items-center justify-between gap-2 pt-2"
         style={{ borderTop: "1px solid var(--hairline)" }}
       >
         <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
@@ -1426,10 +1678,28 @@ function OrderPassCard({
             : ticket.relativeDateLabel}
         </span>
 
-        {ticket.nextStage && ticket.nextStageActionLabel ? (
+        {ticketNeedsPrice(ticket) ? (
+          // No "Quoted" without a price: go set one instead.
+          <button
+            className="inline-flex min-h-11 items-center gap-1 rounded-full px-4 text-sm font-semibold transition-transform active:scale-95"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(ticket, "square");
+            }}
+            style={{
+              background: "var(--brand-gold-soft)",
+              border: "1px solid var(--hairline)",
+              color: "var(--brand-gold-deep)",
+            }}
+            type="button"
+          >
+            <span>Set price</span>
+            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        ) : ticket.nextStage && ticket.nextStageActionLabel ? (
           ticket.nextStage === "baking" && ticket.lockBakingBlockers.length > 0 ? (
             <button
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-4 text-sm font-semibold transition-transform active:scale-95"
               onClick={(event) => {
                 event.stopPropagation();
                 onOpen(
@@ -1450,7 +1720,7 @@ function OrderPassCard({
             </button>
           ) : (
             <button
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-4 text-sm font-semibold transition-transform active:scale-95"
               disabled={isAdvancing}
               onClick={(event) => onAdvance(event, ticket)}
               style={{
@@ -1474,7 +1744,7 @@ function OrderPassCard({
           <div className="flex items-center gap-1.5">
             {!ticket.hasLeftReview && ticket.reviewSmsHref ? (
               <a
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold"
+                className="inline-flex min-h-11 items-center gap-1 rounded-full px-3.5 text-sm font-semibold"
                 href={ticket.reviewSmsHref}
                 onClick={(event) => event.stopPropagation()}
                 style={{
@@ -1489,7 +1759,7 @@ function OrderPassCard({
             {ticket.orderId ? (
               <button
                 aria-label={`Clear ${ticket.clientName} from Board`}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold transition-transform active:scale-95"
+                className="inline-flex min-h-11 items-center gap-1 rounded-full px-3.5 text-sm font-semibold transition-transform active:scale-95"
                 disabled={isAdvancing}
                 onClick={(event) => onDismissPickedUp(event, ticket)}
                 style={{
@@ -1804,6 +2074,7 @@ function TicketInspectorDialog({
   onRemoveTicket,
   onToggleReviewedLocal,
   recipePresets,
+  sheetStatus,
   squareConfigured,
   ticket,
 }: {
@@ -1811,10 +2082,11 @@ function TicketInspectorDialog({
   allOrderTickets: StudioBoardTicket[];
   onChangeTab: (tab: InspectorTabKey) => void;
   onClose: () => void;
-  onNotify: (message: string, tone?: "neutral" | "positive" | "warning") => void;
+  onNotify: (message: string, tone?: NoticeTone) => void;
   onRemoveTicket: (ticketId: string) => void;
   onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
   recipePresets: ReadonlyArray<StudioRecipePreset>;
+  sheetStatus: SheetStatus | null;
   squareConfigured: boolean;
   ticket: StudioBoardTicket | null;
 }) {
@@ -1877,6 +2149,14 @@ function TicketInspectorDialog({
   const [emailSubject, setEmailSubject] = useState(ticket?.intakeReview.emailSubject ?? "");
   const [reviewDraft, setReviewDraft] = useState(ticket?.reviewSmsDraft ?? "");
   const [copiedReply, setCopiedReply] = useState(false);
+
+  // On-demand AI helpers. Both wait for a tap; neither sends or saves anything.
+  const [gapCheck, setGapCheck] = useState<AiCall<string[]>>(() => {
+    const cached = ticket ? aiGapsCache.get(ticket.id) : undefined;
+    return cached ? { data: cached, status: "done" } : { status: "idle" };
+  });
+  const [draftCall, setDraftCall] = useState<AiCall<string>>({ status: "idle" });
+  const [draftBeforeAi, setDraftBeforeAi] = useState<string | null>(null);
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [closeReason, setCloseReason] = useState<StudioCloseReason>("no_response");
   const [depositDisposition, setDepositDisposition] = useState<"keep" | "refund">("keep");
@@ -2084,16 +2364,62 @@ function TicketInspectorDialog({
     }
   }
 
+  async function handleCheckMissingDetails() {
+    if (!ticket || gapCheck.status === "loading") {
+      return;
+    }
+    setGapCheck({ status: "loading" });
+    try {
+      const res = await checkMissingDetailsAction({ ticket: buildTicketAiContext(ticket) });
+      if (res.ok) {
+        aiGapsCache.set(ticket.id, res.gaps);
+      }
+      setGapCheck(res.ok ? { data: res.gaps, status: "done" } : { message: res.message, status: "error" });
+    } catch {
+      setGapCheck({ message: HELPER_OFFLINE, status: "error" });
+    }
+  }
+
+  /** Fills the editable Reply box. Sending stays with the Copy / Text / Email buttons. */
+  async function handleDraftReply() {
+    if (!ticket || draftCall.status === "loading") {
+      return;
+    }
+    setDraftCall({ status: "loading" });
+    try {
+      const res = await draftReplyAction({
+        aiGaps: gapCheck.status === "done" ? gapCheck.data : [],
+        ticket: buildTicketAiContext(ticket),
+      });
+      if (res.ok) {
+        setDraftBeforeAi(replyDraft);
+        setReplyDraft(res.message);
+        setDraftCall({
+          data:
+            res.channel === "email"
+              ? "Draft ready, written for email. Read it over, change anything, then send it yourself."
+              : "Draft ready, kept short for a text. Read it over, change anything, then send it yourself.",
+          status: "done",
+        });
+      } else {
+        setDraftCall({ message: res.message, status: "error" });
+      }
+    } catch {
+      setDraftCall({ message: HELPER_OFFLINE, status: "error" });
+    }
+  }
+
   function handleStageJump(targetStage: StudioBoardStage, forceCompleteWithBalance = false) {
     if (!ticket || targetStage === ticket.stage) {
       return;
     }
     if (targetStage === "baking" && ticket.lockBakingBlockers.length > 0) {
+      // Tab first: switching tabs clears the status line.
+      onChangeTab(ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "edit");
       onNotify(
         `Cannot lock Baking yet: ${ticket.lockBakingBlockers.join(", ")}.`,
         "warning",
       );
-      onChangeTab(ticket.lockBakingBlockers[0] === "Quote needed" ? "square" : "edit");
       return;
     }
     if (
@@ -2450,7 +2776,7 @@ function TicketInspectorDialog({
 
             <button
               aria-label="Close inspector"
-              className="btn-soft !min-h-9 !w-9 !p-0"
+              className="btn-soft !w-11 !p-0"
               onClick={onClose}
               type="button"
             >
@@ -2467,7 +2793,7 @@ function TicketInspectorDialog({
               return (
                 <button
                   aria-pressed={current}
-                  className="rounded-xl px-2 py-1.5 text-xs font-semibold transition-all"
+                  className="min-h-11 rounded-xl px-1.5 text-sm font-semibold transition-all"
                   disabled={isPending}
                   key={st.key}
                   onClick={() => handleStageJump(st.key)}
@@ -2503,14 +2829,14 @@ function TicketInspectorDialog({
               <div className="flex flex-wrap items-center gap-1.5">
                 {ticket.orderId ? (
                   <Link
-                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    className="btn-soft"
                     href={`/admin/orders/${ticket.orderId}#payments`}
                   >
                     Record Payment
                   </Link>
                 ) : null}
                 <button
-                  className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                  className="btn-soft"
                   disabled={isPending}
                   onClick={() => setConfirmingCompleteBalance(false)}
                   type="button"
@@ -2518,7 +2844,7 @@ function TicketInspectorDialog({
                   Cancel
                 </button>
                 <button
-                  className="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-xs font-semibold"
+                  className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold"
                   disabled={isPending}
                   onClick={() => handleStageJump("picked-up", true)}
                   style={{
@@ -2570,7 +2896,7 @@ function TicketInspectorDialog({
                 <button
                   aria-controls="studio-ticket-tabpanel"
                   aria-selected={selected}
-                  className="flex min-w-0 items-center justify-center gap-1 rounded-full px-1.5 py-2 text-xs font-semibold transition-all"
+                  className="flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-full px-1.5 text-sm font-semibold transition-all"
                   id={`studio-ticket-tab-${tab.key}`}
                   key={tab.key}
                   onClick={() => onChangeTab(tab.key)}
@@ -2599,6 +2925,42 @@ function TicketInspectorDialog({
               );
             })}
           </div>
+
+          {/* Save feedback lives here because the Board toast is hidden behind this modal. */}
+          <div aria-live="polite" role="status">
+            {sheetStatus ? (
+              <p
+                className="mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-sm font-medium"
+                style={{
+                  background:
+                    sheetStatus.tone === "positive"
+                      ? "var(--brand-sage-soft)"
+                      : sheetStatus.tone === "warning"
+                        ? "var(--brand-rose-soft)"
+                        : "var(--brand-gold-soft)",
+                  border: "1px solid var(--hairline)",
+                  color: "var(--ink-primary)",
+                }}
+              >
+                {sheetStatus.tone === "warning" ? (
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    strokeWidth={1.75}
+                    style={{ color: "var(--brand-rose-deep)" }}
+                  />
+                ) : (
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    strokeWidth={2}
+                    style={{ color: "var(--brand-sage)" }}
+                  />
+                )}
+                <span className="min-w-0 break-words">{sheetStatus.message}</span>
+              </p>
+            ) : null}
+          </div>
         </div>
 
         {/* Sheet Body */}
@@ -2613,17 +2975,77 @@ function TicketInspectorDialog({
               {renderNextStep()}
 
               {/* Up top so it is one tap away on a phone, before the long detail list. */}
-              <Link
-                className="btn-island !min-h-11 w-full justify-center gap-2 text-sm sm:w-auto"
-                href={
-                  ticket.orderId
-                    ? `/admin/update-details/order/${ticket.orderId}`
-                    : `/admin/update-details/inquiry/${ticket.inquiryId}`
-                }
-              >
-                <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                <span>Update details</span>
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  className="btn-island !min-h-11 w-full justify-center gap-2 text-sm sm:w-auto"
+                  href={
+                    ticket.orderId
+                      ? `/admin/update-details/order/${ticket.orderId}`
+                      : `/admin/update-details/inquiry/${ticket.inquiryId}`
+                  }
+                >
+                  <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Update details</span>
+                </Link>
+                {ticket.stage !== "picked-up" ? (
+                  <button
+                    className={AI_BUTTON_CLASS}
+                    disabled={gapCheck.status === "loading"}
+                    onClick={handleCheckMissingDetails}
+                    type="button"
+                  >
+                    <Sparkles aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                    <span>
+                      {gapCheck.status === "loading"
+                        ? "Checking…"
+                        : gapCheck.status === "done"
+                          ? "Check again"
+                          : "Check missing details"}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div aria-live="polite">
+                {gapCheck.status === "loading" ? (
+                  <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
+                    Reading the request…
+                  </p>
+                ) : null}
+                {gapCheck.status === "error" ? (
+                  <p className="text-sm font-medium" style={{ color: "var(--brand-rose-deep)" }}>
+                    {gapCheck.message}
+                  </p>
+                ) : null}
+                {gapCheck.status === "done" ? (
+                  <div
+                    className="rounded-2xl p-4"
+                    style={{
+                      background: gapCheck.data.length > 0 ? "var(--brand-gold-soft)" : "var(--brand-sage-soft)",
+                      border: "1px solid var(--hairline)",
+                    }}
+                  >
+                    {gapCheck.data.length === 0 ? (
+                      <p className="flex items-center gap-2 text-[15px] font-medium">
+                        <Check aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={2} />
+                        <span>Looks complete — nothing obvious missing</span>
+                      </p>
+                    ) : (
+                      <>
+                        <div className="text-sm font-semibold">Worth asking</div>
+                        <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[15px] leading-snug">
+                          {gapCheck.data.map((gap) => (
+                            <li key={gap}>{gap}</li>
+                          ))}
+                        </ul>
+                        <p className="mt-2 text-sm" style={{ color: "var(--ink-secondary)" }}>
+                          Draft reply on the Reply tab will ask about these.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
 
               {request.allergyNotes ? (
                 <div
@@ -2691,7 +3113,7 @@ function TicketInspectorDialog({
                     {needsTimeConfirmed ? (
                       <span className="mt-2 block">
                         <button
-                          className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                          className="btn-soft"
                           disabled={isPending}
                           onClick={handleSaveDetails}
                           type="button"
@@ -2725,7 +3147,7 @@ function TicketInspectorDialog({
                           </span>
                           <span className="mt-2 block">
                             <button
-                              className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                              className="btn-soft"
                               disabled={isPending}
                               onClick={handleSaveDetails}
                               type="button"
@@ -3441,7 +3863,7 @@ function TicketInspectorDialog({
 
                 {ticket.squareInvoiceUrl ? (
                   <a
-                    className="btn-soft !px-3 !py-1.5 !text-xs"
+                    className="btn-soft"
                     href={ticket.squareInvoiceUrl}
                     rel="noreferrer"
                     target="_blank"
@@ -3675,7 +4097,7 @@ function TicketInspectorDialog({
                   </div>
                   <div className="mt-3 flex justify-end">
                     <button
-                      className="btn-soft !px-3.5 !py-1.5 text-xs"
+                      className="btn-soft"
                       disabled={isPending}
                       onClick={handleCreateLinkedOrder}
                       type="button"
@@ -3739,7 +4161,7 @@ function TicketInspectorDialog({
                       />
                     </div>
                     <button
-                      className="btn-soft !px-3.5 !py-2 text-xs"
+                      className="btn-soft"
                       disabled={isPending}
                       onClick={handleApplyOrderCredit}
                       type="button"
@@ -3853,7 +4275,7 @@ function TicketInspectorDialog({
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {ticket.intakeReview.missingFlags.map((flag) => (
                       <button
-                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
+                        className="inline-flex min-h-11 items-center gap-1 rounded-full px-3.5 text-sm font-medium"
                         key={flag}
                         onClick={() => {
                           if (!replyDraft.toLowerCase().includes(flag.toLowerCase())) {
@@ -3880,6 +4302,47 @@ function TicketInspectorDialog({
                     ))}
                   </ul>
                 ) : null}
+              </div>
+
+              {/* Draft only: it lands in the box below for Melissa to edit and send herself. */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className={AI_BUTTON_CLASS}
+                    disabled={draftCall.status === "loading"}
+                    onClick={handleDraftReply}
+                    type="button"
+                  >
+                    <Sparkles aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                    <span>{draftCall.status === "loading" ? "Writing…" : "Draft reply"}</span>
+                  </button>
+                  {draftBeforeAi !== null ? (
+                    <button
+                      className="btn-soft w-full justify-center sm:w-auto"
+                      onClick={() => {
+                        setReplyDraft(draftBeforeAi);
+                        setDraftBeforeAi(null);
+                        setDraftCall({ status: "idle" });
+                      }}
+                      type="button"
+                    >
+                      <RotateCcw aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                      <span>Put my message back</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div aria-live="polite">
+                  {draftCall.status === "error" ? (
+                    <p className="text-sm font-medium" style={{ color: "var(--brand-rose-deep)" }}>
+                      {draftCall.message}
+                    </p>
+                  ) : null}
+                  {draftCall.status === "done" ? (
+                    <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
+                      {draftCall.data}
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
               {/* Editable Follow-Up Message */}
@@ -3989,7 +4452,7 @@ function TicketInspectorDialog({
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
-                      className="btn-soft !px-3 !py-1.5 text-xs"
+                      className="btn-soft"
                       disabled={isPending}
                       onClick={() => handleToggleReviewed(true)}
                       type="button"
@@ -4031,7 +4494,7 @@ function TicketInspectorDialog({
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      className="btn-soft !px-3 !py-1.5 text-xs"
+                      className="btn-soft"
                       disabled={isPending}
                       onClick={() => handleToggleReviewed(false)}
                       type="button"
@@ -4040,7 +4503,7 @@ function TicketInspectorDialog({
                     </button>
                     {ticket.orderId ? (
                       <button
-                        className="btn-soft !px-3 !py-1.5 text-xs"
+                        className="btn-soft"
                         disabled={isPending}
                         onClick={handleClearPickedUp}
                         type="button"
@@ -4106,7 +4569,7 @@ function TicketInspectorDialog({
                       <div className="mt-1 grid grid-cols-2 gap-1.5">
                         <button
                           aria-pressed={depositDisposition === "keep"}
-                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          className="min-h-11 rounded-xl px-2.5 text-sm font-semibold"
                           onClick={() => setDepositDisposition("keep")}
                           style={{
                             background:
@@ -4120,7 +4583,7 @@ function TicketInspectorDialog({
                         </button>
                         <button
                           aria-pressed={depositDisposition === "refund"}
-                          className="rounded-xl px-2.5 py-2 text-xs font-semibold"
+                          className="min-h-11 rounded-xl px-2.5 text-sm font-semibold"
                           onClick={() => setDepositDisposition("refund")}
                           style={{
                             background:
@@ -4155,7 +4618,7 @@ function TicketInspectorDialog({
 
                 <div className="flex items-center justify-end gap-2">
                   <button
-                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    className="btn-soft"
                     disabled={isPending}
                     onClick={() => setConfirmingClose(false)}
                     type="button"
@@ -4163,7 +4626,7 @@ function TicketInspectorDialog({
                     Keep Open
                   </button>
                   <button
-                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition-transform active:scale-95"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-transform active:scale-95"
                     disabled={isPending}
                     onClick={handleConfirmCloseTicket}
                     style={{
@@ -4193,7 +4656,7 @@ function TicketInspectorDialog({
 
                 {ticket.stage === "picked-up" && ticket.orderId ? (
                   <button
-                    className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                    className="btn-soft"
                     disabled={isPending}
                     onClick={handleClearPickedUp}
                     type="button"
@@ -4203,7 +4666,7 @@ function TicketInspectorDialog({
                   </button>
                 ) : ticket.stage !== "picked-up" ? (
                   <button
-                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors"
                     disabled={isPending}
                     onClick={() => setConfirmingClose(true)}
                     style={{

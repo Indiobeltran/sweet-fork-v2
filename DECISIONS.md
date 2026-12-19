@@ -2,6 +2,22 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - Board AI Helpers and Phone-First Admin Polish
+
+- **Status**: Accepted (`claude/admin-adhd-polish-gemini-helpers`).
+- **Context**: Melissa runs the Board from her phone. Save messages were hidden behind the ticket sheet, one-tap stage moves slid cards off screen with no Undo, and many buttons were under 44px. She also wanted help spotting missing details, drafting replies and matching stray Square invoices, without the AI touching money or sending anything.
+- **Options considered**: helpers that run on page load and store results vs on-demand with no storage; loading ticket data again on the server vs validating the fields the Board already shows; letting the AI pick a link target vs suggesting only.
+- **Decision**:
+  - Three helpers, all on tap only, via `askAiForJson` (Gemini first): `checkMissingDetailsAction`, `draftReplyAction`, `suggestSquareInvoiceMatchAction` in `src/app/admin/(protected)/board-ai-actions.ts`. Each calls `requireAdmin()`, validates input with Zod, checks the shared assistant limits, and logs nothing about the customer. No migration: missing-details results are kept in memory for the visit only.
+  - The Board sends the helper a trimmed ticket (first name, event, items, notes, amounts). No phone, email or last name for the first two helpers; the match helper gets names and emails because that is what it compares. Customer text is wrapped in a data tag with angle brackets stripped.
+  - Money stays deterministic. The reply prompt receives only amounts already on the ticket, code decides whether the 50% deposit may be mentioned (by stage and payments), and a draft that names any other dollar figure is rejected. Em and en dashes are removed from drafts.
+  - Nothing is sent or linked by the AI. A draft only fills the editable Reply box (with "Put my message back"); a match suggestion only shows a "Link to this order" button that calls the existing `linkSquareInvoiceToOrderAction`. Suggested ids outside the list that was sent are dropped.
+  - Undo for one-tap stage moves uses `advanceStudioTicketStageAction` and is offered only for inquiry Inquiries→Quoted, order Quoted→Baking and order Baking→Picked Up (`getStageMoveUndoTarget`). An inquiry that became an order gets no Undo. Undo for Clear uses `dismissPickedUpOrderAction({ restore: true })`. Moving an order back now clears `completed_at` / `fulfilled_at`.
+  - An unpriced inquiry's card button is "Set price" (opens the Price tab) instead of "Mark Quoted" (`ticketNeedsPrice`).
+  - `/admin/orders/new` defaults to Quick add; `?mode=full` shows the long form (`getManualOrderMode`).
+  - `.btn-soft` and `.btn-island` minimum height is 2.75rem across `/admin`.
+- **Consequences**: Without an AI key the three buttons show "The helper isn't set up yet" and everything else works as before. Helper calls are not logged, so they count against the hourly cap of the other assistants but not the monthly token sum. Undo of "Lock Baking" leaves the calendar entry in place.
+
 ## 2026-12-19 - Gemini as the Primary AI Provider, and the Feedback Page
 
 - **Status**: Accepted (`claude/gemini-provider-and-feedback`).

@@ -32,25 +32,25 @@ export const STUDIO_BOARD_STAGES: ReadonlyArray<{
   shortLabel: string;
 }> = [
   {
-    description: "Fresh custom requests & follow-ups",
+    description: "New requests",
     key: "inquiries",
     label: "Inquiries",
     shortLabel: "Inquiries",
   },
   {
-    description: "Priced & awaiting 50% Square deposit",
+    description: "Waiting on deposit",
     key: "quoted",
     label: "Quoted",
     shortLabel: "Quoted",
   },
   {
-    description: "Deposit locked & scheduled for kitchen",
+    description: "Booked, deposit paid",
     key: "baking",
     label: "Baking",
     shortLabel: "Baking",
   },
   {
-    description: "Recent pickups (last 30 days) · ready for review",
+    description: "Done, ask for review",
     key: "picked-up",
     label: "Picked Up",
     shortLabel: "Picked Up",
@@ -523,6 +523,38 @@ export function mapProductPricesToPresets(
       productType: product.product_type,
     };
   });
+}
+
+/** An inquiry with no price yet: its card says "Set price" instead of "Mark Quoted". */
+export function ticketNeedsPrice(ticket: {
+  lockBakingBlockers: string[];
+  stage: StudioBoardStage;
+  totalAmount: number;
+}): boolean {
+  return (
+    ticket.stage === "inquiries" &&
+    (ticket.totalAmount <= 0 || ticket.lockBakingBlockers.includes("Quote needed"))
+  );
+}
+
+/**
+ * Where Undo sends a ticket after a one-tap move to `movedTo`, or null when the
+ * move cannot be cleanly reversed (an inquiry that became an order).
+ */
+export function getStageMoveUndoTarget(
+  ticket: { kind: "inquiry" | "order"; stage: StudioBoardStage },
+  movedTo: StudioBoardStage,
+): StudioBoardStage | null {
+  if (ticket.kind === "inquiry") {
+    return ticket.stage === "inquiries" && movedTo === "quoted" ? "inquiries" : null;
+  }
+  if (ticket.stage === "quoted" && movedTo === "baking") {
+    return "quoted";
+  }
+  if (ticket.stage === "baking" && movedTo === "picked-up") {
+    return "baking";
+  }
+  return null;
 }
 
 export function ticketNeedsReply(ticket: {

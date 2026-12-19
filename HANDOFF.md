@@ -4,6 +4,24 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Admin phone polish (Phase 1) + three Board AI helpers — 2026-12-19
+
+- **Branch**: `claude/admin-adhd-polish-gemini-helpers` (from `main` at `362dcb7`).
+- **Current objective**: (A) ADHD-friendly, phone-first polish across `/admin`; (B) three on-demand Gemini helpers on the Board (missing details, reply draft, Square invoice match suggestions). Admin only; no public pages touched; no migration.
+- **Last completed work**:
+  - Board (`studio-board-workspace.tsx`): status line inside the ticket sheet under the tabs (`aria-live`), fixed "moved to <Stage>" toast above the dock with Undo (8 s) after one-tap moves and Clear, stage count flash, 44px tap targets, "Set price" on unpriced inquiries (opens the Price tab), plain stage subtitles, "Missing details" chip, Today/Tomorrow on the date tile.
+  - `board-actions.ts`: `dismissPickedUpOrderAction({ restore: true })` for Undo of Clear; moving an order back to Quoted/Baking now clears `completed_at` / `fulfilled_at`.
+  - Orders: "Mark paid" / "Mark completed" are visible buttons on each card (picker and Undo kept; the "…" menu and long-press are gone). `/admin/orders/new` opens on Quick add; `?mode=full` is the long form.
+  - Wording: calendar tab "Calendar matches to check"; 12px labels on the legacy inquiries list.
+  - AI: `src/lib/admin/board-ai.ts` (pure prompts, parsers, input schemas, tests) and `src/app/admin/(protected)/board-ai-actions.ts` (three server actions).
+- **In-progress work**: none.
+- **Next exact task**: on the deploy preview, signed in on a phone: (a) one-tap "Lock Baking", check the toast and Undo; (b) open an inquiry, tap "Check missing details", then Reply → "Draft reply"; (c) with an unmatched Square invoice, tap "Suggest match" and confirm nothing links until "Link to this order" is tapped.
+- **Commands run**: `npx tsc --noEmit`, `npm run typecheck`, `npm run lint`, `npm test` (543 + 27 pass), `npm run build`; a throwaway fixture page (deleted, not committed) screenshotted at 390px for the Board, ticket sheet and order buttons: no sideways scroll, no button under 44px.
+- **Commands still needed**: a real Gemini call (no key locally); signed-in check of `/admin/orders` and `/admin/orders/new` at 390px; the move toast and Undo against a real database.
+- **Files changed recently**: `src/components/admin/studio-board-workspace.tsx`, `src/components/admin/studio-calendar-workspace.tsx`, `src/app/admin/studio-theme.css`, `src/app/admin/(protected)/{board-actions,board-ai-actions}.ts`, `src/app/admin/(protected)/orders/{actions.ts,page.tsx,order-quick-actions.tsx,new/page.tsx}`, `src/app/admin/(protected)/inquiries/page.tsx`, `src/lib/admin/{board-ai,studio-board,order-list-view}{,.test}.ts`, `package.json` (test list only), `DECISIONS.md`, `HANDOFF.md`.
+- **Known issues**: Undo of "Lock Baking" moves the order back to Quoted but leaves the calendar entry the lock created (same as moving it back by hand in the sheet). The helpers are rate-limited by the shared assistant limits but not logged, so they add nothing to the monthly token sum. `.btn-soft` and `.btn-island` are now 44px tall everywhere in `/admin`.
+- **Open decisions**: whether Undo of "Lock Baking" should also remove the calendar entry; whether to log Board helper calls for the token budget.
+
 ## Gemini provider + Feedback page — 2026-12-19
 
 - **Branch**: `claude/gemini-provider-and-feedback` (from `main` at `fbb63d8`).
