@@ -248,8 +248,11 @@ export function StartOrderWizardV4({
 
   const minimumEventDate = getMinimumInquiryDate();
   const currentStepIndex = getStepIndexByIdV4(currentStepId);
-  const currentStepTitle = inquiryStepTitlesV4[currentStepIndex];
-  const currentStepDescription = inquiryStepDescriptionsV4[currentStepIndex];
+  const describeActive = describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe";
+  const currentStepTitle = describeActive ? "Tell me about your order" : inquiryStepTitlesV4[currentStepIndex];
+  const currentStepDescription = describeActive
+    ? "Write it your way and I'll sort it into the form for you to check."
+    : inquiryStepDescriptionsV4[currentStepIndex];
   // Progress reflects the step on screen (recomputed after Back), so Review reads 100%.
   const progressPercentage = Math.round(
     ((currentStepIndex + 1) / INQUIRY_STEP_ORDER_V4.length) * 100,
@@ -2012,7 +2015,7 @@ export function StartOrderWizardV4({
                 </div>
               ) : null}
 
-              {describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe" ? (
+              {describeActive ? (
                 <DescribeIntakePanel
                   catalog={catalog}
                   minimumEventDate={minimumEventDate}
@@ -2112,7 +2115,7 @@ export function StartOrderWizardV4({
                 : undefined
             }
             data-v4-action-bar=""
-            hidden={describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe"}
+            hidden={describeActive}
             className="fixed inset-x-0 bottom-0 z-30 border-t border-charcoal/12 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur lg:sticky lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-[1.6rem] lg:border lg:border-charcoal/10 lg:bg-white/95 lg:px-6 lg:py-4 lg:shadow-soft"
           >
             {submitError ? (

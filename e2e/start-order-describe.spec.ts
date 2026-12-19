@@ -75,6 +75,7 @@ test.describe("describe: the second door", () => {
 
     await openDescribe(page);
     await expect(page.getByRole("button", { name: "In my own words" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Tell me about your order").first()).toBeVisible();
     await expect(page.locator("[data-v4-action-bar]")).toBeHidden();
     await expect(page.getByRole("link", { name: "How your note is handled" })).toHaveAttribute("href", "/privacy#describe-note");
     // No "AI" label anywhere on the order screen.
@@ -83,6 +84,8 @@ test.describe("describe: the second door", () => {
     await press(page, page.getByRole("button", { name: "Step by step", exact: true }));
     await expect(page.getByRole("group", { name: "Dessert selections" })).toBeVisible();
     await expect(page.locator("[data-v4-action-bar]")).toBeVisible();
+    await expect(page.getByText("Select Desserts").first()).toBeVisible();
+    await expect(page.getByText("Tell me about your order")).toHaveCount(0);
   });
 
   test("a too-short note asks for more and sends nothing", async ({ page }) => {

@@ -17,7 +17,7 @@ Record durable repo, product, architecture, tooling, branch, validation, securit
   - The privacy section is rendered only when the build flag is on, so the live privacy page does not change.
   - The Board's allergy word check now matches "allerg" (allergy, allergic, allergies).
   - GA4: the `inquiry_assist` event, with `assist_action` (opened, read_ok, read_failed, applied, switched_to_form) and `fields_filled`. Never any text.
-- **Consequences**: The in-memory caps reset on a cold start (marked `shortcut:` in the route). **Before production is turned on**, the daily and 2,000,000-token monthly caps must move to one `site_settings` counter row, and `intake_mode` plus seconds-to-send must be stored in `inquiries.metadata` (Phase 1). The step title still reads "Select Desserts" above the note box.
+- **Consequences**: The in-memory caps reset on a cold start (marked `shortcut:` in the route). **Before production is turned on**, the daily and 2,000,000-token monthly caps must move to one `site_settings` counter row, and `intake_mode` plus seconds-to-send must be stored in `inquiries.metadata` (Phase 1). Polish (same day): in describe mode the step title reads "Tell me about your order" ("Select Desserts" stays for Step by step). The privacy wording was checked against Google's Gemini API terms for paid services (effective March 23, 2026): no product improvement; kept for a limited time to catch misuse or meet legal requirements; may be processed in any country where Google has facilities.
 
 ## 2026-12-19 - "In My Own Words" Inquiry Path: Design Locked, Phase 0a Only
 
