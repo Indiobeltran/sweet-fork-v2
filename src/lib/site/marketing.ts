@@ -519,7 +519,7 @@ export const siteSettingDefinitions: SiteSettingDefinition[] = [
     fallback: {
       rating: "4.9",
       reviewCount: "25",
-      url: "https://www.google.com/maps/place/The+Sweet+Fork/@40.930985,-111.8740787,17z",
+      url: "https://www.google.com/search?q=The+Sweet+Fork+Centerville+UT+reviews",
     },
   },
   {
