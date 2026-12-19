@@ -2,6 +2,24 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - Gemini as the Primary AI Provider, and the Feedback Page
+
+- **Status**: Accepted (`claude/gemini-provider-and-feedback`).
+- **Context**: `GEMINI_API_KEY` is set in Netlify for every deploy context. The three assistants called Claude through `src/lib/assistant/claude.ts`. Melissa also needs an easy place in `/admin` to send Brandon bugs, annoyances and ideas, with AI help turning a messy thought into a clear note.
+- **Options considered**: a separate helper per assistant vs one shared provider; Gemini fallback on any error vs only when the model is unavailable; enum vs text+check for feedback status; triage limited to the owner role vs any admin.
+- **Decision**:
+  - Added `@google/genai` (official Google Gen AI SDK). `src/lib/ai/provider.ts` (`server-only`, moved from `src/lib/assistant/claude.ts`) exposes `askAiForJson`, which all assistants and Feedback call. Pure rules live in `src/lib/ai/core.ts` and are unit-tested.
+  - Order: `GEMINI_API_KEY` set → Gemini; else `ANTHROPIC_API_KEY` → Claude (unchanged behavior); neither → `not_configured` (unchanged messages, now "Ask Brandon to add the AI key").
+  - Gemini model: `GEMINI_MODEL` if it looks like a `gemini-*` id, else `gemini-helium`. If that model answers 404, 503, or a 400 saying the model is not found/supported, the same request is retried once on `gemini-4-hydrogen`. Other errors (bad key, rate limit, timeout, bad schema) do not retry. Both attempts share one 22 s abort deadline and SDK retries are off, so the call still fits Netlify's limit.
+  - Structured output uses `responseJsonSchema` with the existing JSON schemas; every reply still goes through each assistant's Zod allowlist. Safety blocks map to `refused`, truncation or bad JSON to `failed`. Thinking tokens count as output tokens for the monthly budget.
+  - No thinking-level setting is sent to Gemini (unknown support on Helium/Hydrogen; a wrong value would fail every call). Revisit if latency is a problem.
+  - Feedback: `/admin/feedback`, table `app_feedback` (migration `20261220120000_app_feedback.sql`, NOT applied). Same access as `site_change_log`: admins read via RLS, all writes via server actions using the service role after `requireAdmin()`. Status and category are text with checks (no new enum types). Added `is_test` like the other admin logs.
+  - "Help me shape this" saves nothing; only "Send to Brandon" / "Send as-is" insert a row. Send as-is fills the title from her first sentence and guesses a category from plain keywords. `source_path` only accepts `/admin...` paths (no query/hash), from `?from=` or the helper's guess.
+  - Every submission fires a non-blocking `feedback.submitted` webhook through `postForkyEvent` (same HMAC `X-Hub-Signature-256` signing; event id = feedback id).
+  - Entry points: "Feedback" under System in `ADMIN_MORE_NAV_ITEMS`, and "Send feedback" in the account menu (reachable on every admin page on mobile; adds `?from=<current page>`). The `MoreMenuSheet` component is not rendered by the current shell, so the account menu is the working mobile entry.
+  - Any admin can change status/reply (role-gating to Brandon was not requested and roles do not identify him).
+- **Consequences**: Removing `GEMINI_API_KEY` switches every assistant back to Claude with no code change. Feedback shaping calls are rate-limited by the shared assistant limits but are not logged, so they do not add to the monthly token sum (noted as a shortcut in `feedback/actions.ts`). The migration must be applied before the page can list or save feedback.
+
 ## 2026-12-19 - Photo Updates and Tap-to-Talk (PR D)
 
 - **Status**: Accepted (PR D, `claude/photo-and-voice-assistant`, stacked on PR C).

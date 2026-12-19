@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { ADMIN_PRIMARY_NAV_ITEMS, getAdminMoreGroups, getAdminPageMeta } from "./navigation.ts";
+import { ADMIN_PRIMARY_NAV_ITEMS, getAdminMoreGroups, getAdminPageMeta, getFeedbackHref } from "./navigation.ts";
 
 describe("studio 4-tab primary navigation", () => {
   it("exposes exactly the 4 Spatial Atelier studio tabs in order", () => {
@@ -133,5 +133,19 @@ describe("decisions navigation", () => {
       key: "decisions",
       title: "Decision",
     });
+  });
+});
+
+describe("feedback navigation", () => {
+  it("lists Feedback under System and resolves its page meta", () => {
+    const system = getAdminMoreGroups().find((group) => group.group === "System");
+    assert.ok(system?.items.some((item) => item.href === "/admin/feedback" && item.label === "Feedback"));
+    assert.deepEqual(getAdminPageMeta("/admin/feedback"), { activePrimaryKey: "studio", key: "feedback", title: "Feedback" });
+  });
+
+  it("remembers the admin page she came from", () => {
+    assert.equal(getFeedbackHref("/admin/orders/123"), "/admin/feedback?from=%2Fadmin%2Forders%2F123");
+    assert.equal(getFeedbackHref("/admin/feedback"), "/admin/feedback");
+    assert.equal(getFeedbackHref(null), "/admin/feedback");
   });
 });

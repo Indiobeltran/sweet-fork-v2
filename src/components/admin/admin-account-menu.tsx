@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, ExternalLink, LogOut } from "lucide-react";
+import { ChevronDown, ExternalLink, LogOut, MessageSquareHeart } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { signOutAdmin } from "@/app/admin/actions";
+import { getFeedbackHref } from "@/lib/admin/navigation";
 import { cn, toTitleCase } from "@/lib/utils";
 
 type AdminAccountMenuProps = {
@@ -117,6 +118,15 @@ export function AdminAccountMenu({ admin }: Readonly<AdminAccountMenuProps>) {
             </div>
 
             <div className="mt-4 grid gap-2 border-t border-[var(--hairline)] pt-3.5">
+              <Link
+                href={getFeedbackHref(pathname)}
+                onClick={() => setIsOpen(false)}
+                className="btn-soft w-full justify-between !px-3.5"
+              >
+                <span>Send feedback</span>
+                <MessageSquareHeart aria-hidden="true" className="h-4 w-4 text-[var(--ink-muted)]" strokeWidth={1.75} />
+              </Link>
+
               <Link
                 href="/"
                 onClick={() => setIsOpen(false)}

@@ -6,7 +6,7 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { revalidateMarketingSite } from "@/lib/admin/action-helpers";
-import { askClaudeForJson } from "@/lib/assistant/claude";
+import { askAiForJson } from "@/lib/ai/provider";
 import { checkAssistantLimits, checkPhotoUploadLimit } from "@/lib/assistant/limits";
 import { isPreviewServerAction } from "@/lib/assistant/preview";
 import type { ApplyResult } from "@/lib/assistant/types";
@@ -88,13 +88,13 @@ export async function proposePhotoChangeAction(formData: FormData): Promise<Phot
     return { ok: false, message: TRY_AGAIN };
   }
 
-  const claude = await askClaudeForJson({
+  const ai = await askAiForJson({
     images: [{ data: Buffer.from(photo.bytes).toString("base64"), mediaType: photo.mime }],
     schema: PHOTO_ASSISTANT_REPLY_SCHEMA,
     system: PHOTO_ASSISTANT_SYSTEM_PROMPT,
     user: buildPhotoAssistantUserMessage({ ...context, note: note.data }),
   });
-  const proposal = claude.ok ? validatePhotoProposal(claude.data, context.targets, context.categories) : null;
+  const proposal = ai.ok ? validatePhotoProposal(ai.data, context.targets, context.categories) : null;
   const target = proposal?.kind === "photo" ? context.targets.find((entry) => entry.key === proposal.plan.targetKey) : null;
 
   let slot: Awaited<ReturnType<typeof loadSlotAssignments>> = [];
@@ -120,10 +120,10 @@ export async function proposePhotoChangeAction(formData: FormData): Promise<Phot
     .insert({
       attachments: [attachment] as unknown as Json,
       id,
-      input_tokens: claude.inputTokens,
+      input_tokens: ai.inputTokens,
       is_test: isTest,
-      model: claude.ok ? claude.model : null,
-      output_tokens: claude.outputTokens,
+      model: ai.ok ? ai.model : null,
+      output_tokens: ai.outputTokens,
       request_text: note.data,
       request_via: "typed",
       requested_by: admin.id,
@@ -137,8 +137,8 @@ export async function proposePhotoChangeAction(formData: FormData): Promise<Phot
     return { ok: false, message: TRY_AGAIN };
   }
 
-  if (!claude.ok && claude.reason === "not_configured") {
-    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the Claude key." };
+  if (!ai.ok && ai.reason === "not_configured") {
+    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the AI key." };
   }
 
   if (!proposal) {
@@ -173,7 +173,7 @@ async function loadPhotoRow(id: string) {
   return data && attachment ? { ...data, attachment } : null;
 }
 
-/** She sends the same photo again with Approve; it must match the one Claude saw. */
+/** She sends the same photo again with Approve; it must match the one the AI saw. */
 export async function approvePhotoChangeAction(formData: FormData): Promise<ApplyResult> {
   const admin = await requireAdmin();
   const id = idSchema.safeParse(formData.get("id"));

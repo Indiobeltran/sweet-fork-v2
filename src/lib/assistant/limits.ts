@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 export const ASSISTANT_REQUESTS_PER_HOUR = 30;
 const DEFAULT_MONTHLY_TOKEN_BUDGET = 3_000_000;
 
-// Every assistant logs its Claude calls (requested_by, input/output tokens) in one of these.
+// Every assistant logs its AI calls (requested_by, input/output tokens) in one of these.
 const USAGE_TABLES = ["site_change_log", "order_change_log"] as const;
 
 export type AssistantLimitResult = { ok: true } | { ok: false; message: string };
@@ -19,7 +19,7 @@ export function startOfUtcMonth(now: Date) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-/** Checked before every Claude call: 30 requests/hour per person and a shared monthly token budget. */
+/** Checked before every AI call: 30 requests/hour per person and a shared monthly token budget. */
 export async function checkAssistantLimits(userId: string, now = new Date()): Promise<AssistantLimitResult> {
   const admin = createAdminClient();
   const hourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
@@ -57,7 +57,7 @@ export async function checkAssistantLimits(userId: string, now = new Date()): Pr
   return { ok: true };
 }
 
-/** Photo requests (each one sends an image to Claude) per person per hour. */
+/** Photo requests (each one sends an image to the AI) per person per hour. */
 export async function checkPhotoUploadLimit(userId: string, perHour: number, now = new Date()): Promise<AssistantLimitResult> {
   const { count, error } = await createAdminClient()
     .from("site_change_log")

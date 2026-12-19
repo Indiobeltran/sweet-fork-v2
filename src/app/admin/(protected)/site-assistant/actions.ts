@@ -6,7 +6,7 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { revalidateMarketingSite } from "@/lib/admin/action-helpers";
-import { askClaudeForJson } from "@/lib/assistant/claude";
+import { askAiForJson } from "@/lib/ai/provider";
 import { checkAssistantLimits } from "@/lib/assistant/limits";
 import { isPreviewServerAction } from "@/lib/assistant/preview";
 import type { ApplyResult, AssistantInput, ProposeResult } from "@/lib/assistant/types";
@@ -57,12 +57,12 @@ export async function proposeSiteChangeAction(input: AssistantInput): Promise<Pr
     return { ok: false, message: TRY_AGAIN };
   }
 
-  const claude = await askClaudeForJson({
+  const ai = await askAiForJson({
     schema: SITE_ASSISTANT_REPLY_SCHEMA,
     system: SITE_ASSISTANT_SYSTEM_PROMPT,
     user: buildSiteAssistantUserMessage(catalog, parsed.data.text),
   });
-  const proposal = claude.ok ? validateSiteProposal(claude.data, catalog) : null;
+  const proposal = ai.ok ? validateSiteProposal(ai.data, catalog) : null;
   const isTest = await isPreviewServerAction();
   const kind = !proposal
     ? null
@@ -77,10 +77,10 @@ export async function proposeSiteChangeAction(input: AssistantInput): Promise<Pr
     .insert({
       changes: proposal?.changes ?? [],
       id,
-      input_tokens: claude.inputTokens,
+      input_tokens: ai.inputTokens,
       is_test: isTest,
-      model: claude.ok ? claude.model : null,
-      output_tokens: claude.outputTokens,
+      model: ai.ok ? ai.model : null,
+      output_tokens: ai.outputTokens,
       price_change: proposal?.changes.some((change) => change.price) ?? false,
       request_text: parsed.data.text,
       request_via: "typed",
@@ -95,8 +95,8 @@ export async function proposeSiteChangeAction(input: AssistantInput): Promise<Pr
     return { ok: false, message: TRY_AGAIN };
   }
 
-  if (!claude.ok && claude.reason === "not_configured") {
-    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the Claude key." };
+  if (!ai.ok && ai.reason === "not_configured") {
+    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the AI key." };
   }
 
   if (!proposal || !kind) {

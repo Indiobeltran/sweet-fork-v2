@@ -3,6 +3,7 @@ export type AdminMoreNavGroup = "Catalog" | "Site" | "Operations" | "System";
 export type AdminPageKey =
   | AdminPrimaryNavKey
   | "decisions"
+  | "feedback"
   | "inquiries"
   | "orders"
   | "products"
@@ -65,6 +66,7 @@ export const ADMIN_MORE_NAV_ITEMS: AdminMoreNavItem[] = [
   },
   { group: "System", href: "/admin/users", key: "users", label: "Users" },
   { group: "System", href: "/admin/settings", key: "settings", label: "Settings" },
+  { group: "System", href: "/admin/feedback", key: "feedback", label: "Feedback" },
 ];
 
 const PRIMARY_TITLE_BY_KEY: Record<AdminPrimaryNavKey, string> = {
@@ -156,6 +158,7 @@ const LEGACY_SECTION_META: Array<{
   },
   { activePrimaryKey: "studio", href: "/admin/users", key: "users", title: "Users" },
   { activePrimaryKey: "studio", href: "/admin/settings", key: "settings", title: "Settings" },
+  { activePrimaryKey: "studio", href: "/admin/feedback", key: "feedback", title: "Feedback" },
 ];
 
 function normalizeAdminPathname(pathname: string) {
@@ -254,4 +257,14 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
     key: "board",
     title: PRIMARY_TITLE_BY_KEY.board,
   };
+}
+
+export const ADMIN_FEEDBACK_HREF = "/admin/feedback";
+
+/** Link to the feedback page that remembers which admin page she came from. */
+export function getFeedbackHref(pathname: string | null) {
+  const from = pathname ? normalizeAdminPathname(pathname) : null;
+  return from && from.startsWith("/admin") && !isAdminHrefActive(from, ADMIN_FEEDBACK_HREF)
+    ? `${ADMIN_FEEDBACK_HREF}?from=${encodeURIComponent(from)}`
+    : ADMIN_FEEDBACK_HREF;
 }
