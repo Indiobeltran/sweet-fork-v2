@@ -62,7 +62,7 @@ export default async function SiteAssistantPage() {
         <AssistantFlow
           approve={approveSiteChangeAction}
           discard={discardSiteChangeAction}
-          examples={["Turn on the booking banner: fully booked until March", "Change my phone number to 801-555-0100"]}
+          examples={["Turn on the booking banner: fully booked until March", "Change the home page headline to Custom cakes, baked from scratch"]}
           handoffMessage="Sent to Brandon to publish."
           label="What should change on your website?"
           placeholder="Example: Change the home page headline to…"
