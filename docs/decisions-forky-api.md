@@ -99,3 +99,10 @@ Same headers and signature as above. The body always has `event`, `event_id`, `s
 
 - `site_change.code_request`: Melissa asked for something the assistant cannot change (layout, photos, Terms, the order form…). Also has `request_text` and `summary` (a plain sentence for Brandon). The row's status is `awaiting_brandon`.
 - `site_change.price_changed`: an approved change touched a price on the website (not Square, not orders). Also has `request_text`, `summary` and `changes`: `[{ field_id, label, before, after, price }]`.
+
+### Order assistant events (PR C)
+
+Same headers and signature. Sent after Melissa approves or undoes an "Update details" change.
+
+- `order_change.applied` / `order_change.undone`. Body: `id` (the `order_change_log` row), `entity_type` (`inquiry` or `order`), `entity_id`, `note` (her raw words), `summary`, `changes`: `[{ field_id, label, before, after }]`, `confirm_reasons` (any of `status`, `payment`, `price`), `is_test`, `dry_run` (true on deploy previews, where nothing was written).
+- When `confirm_reasons` includes `payment` or `price`, nothing in Square or the payments table changed; Forky should check.

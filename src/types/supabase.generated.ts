@@ -1123,6 +1123,106 @@ export type Database = {
           },
         ]
       }
+      order_change_log: {
+        Row: {
+          applied_at: string | null
+          approved_at: string | null
+          approved_by: string | null
+          changes: Json
+          confirm_reasons: string[]
+          created_at: string
+          entity_id: string
+          entity_type: string
+          forky_notified_at: string | null
+          id: string
+          input_tokens: number | null
+          is_test: boolean
+          model: string | null
+          output_tokens: number | null
+          request_text: string
+          request_via: string | null
+          requested_by: string | null
+          rolled_back_at: string | null
+          rolled_back_by: string | null
+          status: string
+          summary: string | null
+          updated_at: string
+          writes: Json
+        }
+        Insert: {
+          applied_at?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          changes?: Json
+          confirm_reasons?: string[]
+          created_at?: string
+          entity_id: string
+          entity_type: string
+          forky_notified_at?: string | null
+          id?: string
+          input_tokens?: number | null
+          is_test?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          request_text: string
+          request_via?: string | null
+          requested_by?: string | null
+          rolled_back_at?: string | null
+          rolled_back_by?: string | null
+          status?: string
+          summary?: string | null
+          updated_at?: string
+          writes?: Json
+        }
+        Update: {
+          applied_at?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          changes?: Json
+          confirm_reasons?: string[]
+          created_at?: string
+          entity_id?: string
+          entity_type?: string
+          forky_notified_at?: string | null
+          id?: string
+          input_tokens?: number | null
+          is_test?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          request_text?: string
+          request_via?: string | null
+          requested_by?: string | null
+          rolled_back_at?: string | null
+          rolled_back_by?: string | null
+          status?: string
+          summary?: string | null
+          updated_at?: string
+          writes?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_change_log_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_change_log_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_change_log_rolled_back_by_fkey"
+            columns: ["rolled_back_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       order_items: {
         Row: {
           capacity_points_override: number | null

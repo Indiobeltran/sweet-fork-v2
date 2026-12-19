@@ -1,4 +1,4 @@
-import type { Enums } from "@/types/supabase.generated";
+import type { Enums, TablesUpdate } from "@/types/supabase.generated";
 
 export function getOrderStatusLabel(status: Enums<"order_status"> | string) {
   switch (status) {
@@ -111,4 +111,43 @@ export function getOrderNextActionClasses(tone: OrderNextActionTone) {
     default:
       return "border-gold/25 bg-gold/12 text-charcoal";
   }
+}
+
+export type OrderStatusTransitionRow = {
+  cancelled_at: string | null;
+  completed_at: string | null;
+  confirmed_at: string | null;
+  fulfilled_at: string | null;
+  quoted_at: string | null;
+};
+
+/** Timestamps to set when an order moves to a status (only fills empty ones). */
+export function getStatusTransitionPatch(
+  nextStatus: Enums<"order_status">,
+  currentRow: OrderStatusTransitionRow,
+): TablesUpdate<"orders"> {
+  const now = new Date().toISOString();
+  const update: TablesUpdate<"orders"> = {};
+
+  if (nextStatus === "quoted" && !currentRow.quoted_at) {
+    update.quoted_at = now;
+  }
+
+  if (nextStatus === "confirmed" && !currentRow.confirmed_at) {
+    update.confirmed_at = now;
+  }
+
+  if (nextStatus === "fulfilled" && !currentRow.fulfilled_at) {
+    update.fulfilled_at = now;
+  }
+
+  if (nextStatus === "completed" && !currentRow.completed_at) {
+    update.completed_at = now;
+  }
+
+  if (nextStatus === "cancelled" && !currentRow.cancelled_at) {
+    update.cancelled_at = now;
+  }
+
+  return update;
 }

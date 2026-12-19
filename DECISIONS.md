@@ -2,6 +2,20 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-18 - "Update details" Assistant for Inquiries and Orders (PR C)
+
+- **Status**: Accepted (PR C, `claude/order-assistant`, stacked on PR B).
+- **Context**: Melissa wants to type or dictate quick updates ("Erika confirmed 10 AM pickup", "Close out Maizy, no reply") on any inquiry or order card. Brandon's rules: allowlisted columns only, no deletes, no payments table, no customer messages, no Square, nothing written before Approve, undo, signed Forky ping.
+- **Decision**:
+  - New table `order_change_log` (migration `20261219120000_order_change_log.sql`, NOT applied). Each row stores the change list shown to her and a `writes` list (table, row, column, before, after) used for Approve and Undo. Admin read only; writes only via server actions.
+  - Allowlist (`src/lib/order-assistant/core.ts`): inquiries `event_date`, `event_time`, `delivery_window`, `fulfillment_method`, `internal_summary`, `status`; orders `event_date`, `fulfillment_window`, `fulfillment_method`, `production_notes`, `internal_summary`, `status`; item `flavor_notes` and `design_notes`. Customer-written `additional_notes`, prices, totals, payments and contact details are not editable. One bad field rejects the whole proposal.
+  - Status changes, and any note or change that mentions a payment or price, show "Updates admin only, not Square; Forky will check." and need a ticked confirm. Payment/price mentions become a line in "Your notes" for Forky, never a money field.
+  - Side effects match the existing edit screens: order status timestamps (`getStatusTransitionPatch`, moved to `src/lib/admin/order-status.ts`), inquiry `archived_at`/`reviewed_at`, and the linked inquiry mirror for main orders.
+  - Approve/Undo claim the log row and re-read every touched column first; if anything changed since, nothing is written.
+  - Forky events `order_change.applied` and `order_change.undone` (same signature) with entity id/type, before/after, her raw note, confirm reasons, `is_test` and `dry_run`. Deploy previews dry-run and still send the event with `is_test: true`.
+  - Shares PR B's Claude helper, limits (the log is counted in the same hourly/monthly budget), preview guard and flow/preview/undo UI.
+- **Consequences**: writes are per-row updates, not one transaction. Square, Google Calendar and customer emails are not touched; a date change does not re-push the calendar event.
+
 ## 2026-12-18 - "Change my site" Assistant (PR B)
 
 - **Status**: Accepted (PR B, `claude/site-assistant`, stacked on PR A).

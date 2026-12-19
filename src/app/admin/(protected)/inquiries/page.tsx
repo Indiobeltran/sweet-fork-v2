@@ -423,7 +423,12 @@ function InquiryCard({ entry }: Readonly<{ entry: InquiryListEntry }>) {
         </div>
 
         {/* Right Col: Actions */}
-        <div className="mt-1 lg:mt-0 lg:ml-4 lg:shrink-0 flex items-center justify-end border-t border-charcoal/8 pt-4 lg:border-t-0 lg:pt-0">
+        <div className="mt-1 lg:mt-0 lg:ml-4 lg:shrink-0 flex flex-wrap items-center justify-end gap-2 border-t border-charcoal/8 pt-4 lg:border-t-0 lg:pt-0">
+          <LinkButton
+            href={`/admin/update-details/inquiry/${entry.id}`}
+            label="Update details"
+            variant="secondary"
+          />
           <LinkButton
             href={`/admin/inquiries/${entry.id}`}
             label="View details"
