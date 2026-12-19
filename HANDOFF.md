@@ -4,6 +4,19 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Site-assistant example chip cleanup — 2026-12-19
+
+- **Branch**: `cursor/site-assistant-example-chip-cd38` (from `main`).
+- **Current objective**: Remove the fake `801-555-0100` example chip from `/admin/site-assistant` so Melissa sees bakery-relevant prompts.
+- **Last completed work**: Replaced `"Change my phone number to 801-555-0100"` with `"Change the home page headline to Custom cakes, baked from scratch"` on `src/app/admin/(protected)/site-assistant/page.tsx`. Kept the booking-banner chip. The fake number did not appear in site-assistant UI tests.
+- **In-progress work**: Quality gates and PR against `main`.
+- **Next exact task**: Review the PR, then on `/admin/site-assistant` confirm the two chips are the booking banner and the home-page headline example.
+- **Commands run**: see task-end report after gates.
+- **Commands still needed**: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` if not yet recorded below.
+- **Files changed recently**: `src/app/admin/(protected)/site-assistant/page.tsx`, `HANDOFF.md`.
+- **Known issues**: none for this chip change.
+- **Open decisions**: none.
+
 ## Photo Updates and Tap-to-Talk (PR D) — 2026-12-19
 
 - **Branch**: `claude/photo-and-voice-assistant`, stacked on `claude/order-assistant` (PR targets that branch).
