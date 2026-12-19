@@ -1,9 +1,12 @@
+import Link from "next/link";
+
 import { createManualOrder } from "@/app/admin/(protected)/orders/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
+import { FillFromMessage } from "@/components/admin/fill-from-message";
 import { StatusChipRow } from "@/components/admin/status-chip-row";
-import { Button } from "@/components/ui/button";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -54,16 +57,23 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
 
   return (
     <div className="space-y-4 pb-24 sm:pb-8">
+      <Link
+        href="/admin/orders"
+        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
+      >
+        ← Back to orders
+      </Link>
+
       <AdminNoticeBanner
         notice={notice}
         notices={{
           "manual-order-error": {
             className: "border-rose/24 bg-rose/10 text-charcoal",
-            text: "The manual order could not be created. Please review the fields and try again.",
+            text: "That order didn't save. Nothing changed. Check the name, occasion, due date and item, then try again.",
           },
           "manual-order-amount-error": {
             className: "border-rose/24 bg-rose/10 text-charcoal",
-            text: "Order total must be greater than $0, and amount paid cannot be negative or exceed the total.",
+            text: "That order didn't save. The total must be more than $0, and the amount paid can't be more than the total.",
           },
         }}
       />
@@ -95,12 +105,13 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
         description={
           mode === "quick"
             ? "Backfill an existing order with just the essentials. Contact details can be added later."
-            : "Save the essentials first. You can add fuller production notes, payments, and fulfillment details from the order record."
+            : "Save the essentials first. You can add fuller production notes, payments, and pickup or delivery details from the order page."
         }
       >
         <form action={createManualOrder} className="grid gap-4 lg:grid-cols-2">
           <input type="hidden" name="variant" value={mode} />
           <input type="hidden" name="fallbackProductType" value={firstProduct?.productType ?? "custom-cake"} />
+          {mode === "quick" ? <FillFromMessage /> : null}
 
           <FieldCard label="Customer name" htmlFor="manual-customer-name">
             <Input id="manual-customer-name" name="customerName" required placeholder="Melissa Smith" />
@@ -126,7 +137,7 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
             <Input id="manual-event-date" name="eventDate" required type="date" />
           </FieldCard>
 
-          <FieldCard label="Fulfillment" htmlFor="manual-fulfillment">
+          <FieldCard label="Pickup or delivery" htmlFor="manual-fulfillment">
             <Select id="manual-fulfillment" name="fulfillmentMethod" defaultValue="pickup">
               <option value="pickup">Pickup</option>
               <option value="delivery">Delivery</option>
@@ -193,9 +204,13 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
           )}
 
           <div className="flex justify-end lg:col-span-2">
-            <Button type="submit" disabled={data.productOptions.length === 0}>
+            <SubmitButton
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-charcoal px-5 text-sm font-medium tracking-[0.02em] text-ivory shadow-soft transition hover:bg-charcoal/90 disabled:opacity-60"
+              disabled={data.productOptions.length === 0}
+              pendingLabel="Creating order…"
+            >
               {mode === "quick" ? "Quick add order" : "Create order"}
-            </Button>
+            </SubmitButton>
           </div>
         </form>
       </AdminSectionCard>

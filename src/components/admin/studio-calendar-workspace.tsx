@@ -1,15 +1,15 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   Ban,
-  Bell,
   CalendarDays,
   CalendarPlus,
   Check,
+  AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -31,14 +31,14 @@ import {
   deleteBlackoutDate,
   pushOrderToSkylightAction,
   reconcileGoogleCalendarAction,
-  saveSiteBookingBannerAction,
-  toggleBlackoutDateState,
 } from "@/app/admin/(protected)/calendar/actions";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { InteractiveCalendar } from "@/components/admin/interactive-calendar";
+import { SubmitButton } from "@/components/admin/submit-button";
 import type { CalendarBlackoutWindow, CalendarDay } from "@/lib/admin/calendar";
 import type { CapacityWeekLoad } from "@/lib/admin/capacity";
+import { formatFriendlyDate, formatWeekdayDate } from "@/lib/admin/friendly-date";
 import type { OrderCalendarSyncStatus } from "@/lib/admin/google-calendar-sync";
-import { toTitleCase } from "@/lib/utils";
 import type { Tables } from "@/types/supabase.generated";
 
 export type ScheduleFilterTab =
@@ -85,13 +85,6 @@ export type StudioManualNoteItem = {
   isPrivate: boolean;
 };
 
-export type StudioBookingBannerState = {
-  enabled: boolean;
-  title: string;
-  message: string;
-  tone: "info" | "limited" | "closed";
-};
-
 export type StudioCalendarOnlyHint = {
   eventId: string;
   title: string;
@@ -107,10 +100,10 @@ type StudioCalendarWorkspaceProps = {
   defaultDate: string;
   redirectTo: string;
   initialNotice: string;
+  noticeStamp: string;
   defaultExpandGrid: boolean;
   gcalConfigured: boolean;
   lastReconciledAt: string | null;
-  bookingBanner: StudioBookingBannerState;
   scheduleOrders: StudioScheduleOrderItem[];
   manualNotes: StudioManualNoteItem[];
   blackoutWindows: CalendarBlackoutWindow[];
@@ -131,6 +124,26 @@ const ENTRY_TYPE_OPTIONS = [
   "personal",
   "holiday",
 ] as const;
+
+const CALENDAR_NOTICES: Record<string, { tone: "sage" | "rose"; text: string }> = {
+  "calendar-blocked": { tone: "sage", text: "Dates blocked." },
+  "calendar-note-saved": { tone: "sage", text: "Note saved." },
+  "calendar-block-removed": { tone: "sage", text: "Block removed. Those days are open again." },
+  "calendar-block-invalid": {
+    tone: "rose",
+    text: "That block didn't save. Add a reason, and make sure the end date isn't before the start.",
+  },
+  "calendar-note-invalid": {
+    tone: "rose",
+    text: "That note didn't save. Add a title, and make sure the end date isn't before the start.",
+  },
+  "calendar-save-error": { tone: "rose", text: "That didn't save. Nothing changed. Try again." },
+};
+
+function sentenceLabel(value: string) {
+  const words = value.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 function runWithViewTransition(update: () => void) {
   if (
@@ -181,16 +194,17 @@ function getPaymentBadge(status: StudioScheduleOrderItem["paymentStatus"]) {
 }
 
 export function StudioCalendarWorkspace({
+  monthKey,
   monthLabel,
   previousMonthKey,
   nextMonthKey,
   defaultDate,
   redirectTo,
   initialNotice,
+  noticeStamp,
   defaultExpandGrid,
   gcalConfigured,
   lastReconciledAt,
-  bookingBanner: initialBookingBanner,
   scheduleOrders,
   manualNotes,
   blackoutWindows,
@@ -201,31 +215,45 @@ export function StudioCalendarWorkspace({
   products,
 }: Readonly<StudioCalendarWorkspaceProps>) {
   const router = useRouter();
+  // Keep her place on the page when the month changes.
+  const goToMonth = (key: string) => router.push(`/admin/calendar?month=${key}`, { scroll: false });
   const [activeTab, setActiveTab] = useState<ScheduleFilterTab>("all");
-  const [bannerState, setBannerState] = useState<StudioBookingBannerState>(initialBookingBanner);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: "sage" | "gold" | "rose";
     text: string;
-  } | null>(() => {
-    if (initialNotice === "calendar-updated") {
-      return { tone: "sage", text: "Studio calendar updated." };
-    }
-    if (initialNotice === "calendar-error") {
-      return {
-        tone: "rose",
-        text: "Could not save calendar change. Please review the dates and try again.",
-      };
-    }
-    return null;
-  });
+  } | null>(null);
 
   const [isReconciling, startReconcileTransition] = useTransition();
-  const [isSavingBanner, startBannerTransition] = useTransition();
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const blackoutDialogRef = useRef<HTMLDialogElement | null>(null);
   const noteDialogRef = useRef<HTMLDialogElement | null>(null);
-  const bannerDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // A form save comes back as ?notice=…&t=…: show it as a toast, close the dialog on success, then
+  // strip both params so a refresh doesn't replay it (same as AdminNoticeBanner).
+  useEffect(() => {
+    const copy = CALENDAR_NOTICES[initialNotice];
+    if (copy) {
+      setFeedbackBanner(copy);
+      if (copy.tone === "sage") {
+        blackoutDialogRef.current?.close();
+        noteDialogRef.current?.close();
+      }
+    }
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("notice") || url.searchParams.has("t")) {
+      url.searchParams.delete("notice");
+      url.searchParams.delete("t");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [initialNotice, noticeStamp]);
+
+  // Success toasts fade on their own; warnings stay until dismissed.
+  useEffect(() => {
+    if (feedbackBanner?.tone !== "sage") return;
+    const timer = window.setTimeout(() => setFeedbackBanner(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [feedbackBanner]);
 
   const onSkylightCount = scheduleOrders.filter((o) => o.syncStatus === "synced").length;
   const hydrogenMatchCount = scheduleOrders.filter((o) => o.syncStatus === "fuzzy_match").length;
@@ -252,11 +280,11 @@ export function StudioCalendarWorkspace({
     label: string;
     count: number;
   }> = [
-    { key: "all", label: "All Upcoming", count: scheduleOrders.length },
+    { key: "all", label: "All upcoming", count: scheduleOrders.length },
     { key: "on-skylight", label: "On Skylight", count: onSkylightCount },
-    { key: "needs-sync", label: "Needs Sync", count: needsSyncCount },
+    { key: "needs-sync", label: "Not on Skylight yet", count: needsSyncCount },
     { key: "hydrogen-match", label: "Calendar matches to check", count: hydrogenMatchCount },
-    { key: "blockouts-notes", label: "Blockouts & Notes", count: blockoutsAndNotesCount },
+    { key: "blockouts-notes", label: "Blocked & notes", count: blockoutsAndNotesCount },
   ];
 
   const handleSelectTab = (next: ScheduleFilterTab) => {
@@ -276,53 +304,6 @@ export function StudioCalendarWorkspace({
       if (result.ok) {
         router.refresh();
       }
-    });
-  };
-
-  const handleQuickToggleBanner = () => {
-    const nextEnabled = !bannerState.enabled;
-    startBannerTransition(async () => {
-      const formData = new FormData();
-      formData.set("enabled", String(nextEnabled));
-      formData.set("title", bannerState.title);
-      formData.set("message", bannerState.message);
-      formData.set("tone", bannerState.tone);
-
-      const res = await saveSiteBookingBannerAction(formData);
-      if (res.ok) {
-        setBannerState({
-          enabled: res.enabled,
-          title: res.title,
-          message: res.message,
-          tone: res.tone,
-        });
-      }
-      setFeedbackBanner({
-        tone: res.ok ? "sage" : "rose",
-        text: res.feedback,
-      });
-    });
-  };
-
-  const handleSaveBannerDetails = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-
-    startBannerTransition(async () => {
-      const res = await saveSiteBookingBannerAction(formData);
-      if (res.ok) {
-        setBannerState({
-          enabled: res.enabled,
-          title: res.title,
-          message: res.message,
-          tone: res.tone,
-        });
-        bannerDialogRef.current?.close();
-      }
-      setFeedbackBanner({
-        tone: res.ok ? "sage" : "rose",
-        text: res.feedback,
-      });
     });
   };
 
@@ -378,36 +359,36 @@ export function StudioCalendarWorkspace({
 
   return (
     <div className="space-y-5 pb-20">
-      {/* Live Feedback Banner */}
-      {feedbackBanner ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pass-card flex items-start justify-between gap-3 !py-3 !px-4"
-          style={{
-            background:
-              feedbackBanner.tone === "sage"
-                ? "var(--brand-sage-soft)"
-                : feedbackBanner.tone === "gold"
-                  ? "var(--brand-gold-soft)"
-                  : "var(--brand-rose-soft)",
-            borderColor: "var(--hairline-strong)",
-          }}
-        >
-          <p className="text-sm leading-relaxed" style={{ color: "var(--ink-primary)" }}>
-            {feedbackBanner.text}
-          </p>
-          <button
-            type="button"
-            onClick={() => setFeedbackBanner(null)}
-            aria-label="Dismiss notification"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-            style={{ color: "var(--ink-secondary)" }}
+      {/* Feedback toast, fixed above the dock */}
+      <div aria-live="polite" className="board-move-toast" role="status">
+        {feedbackBanner ? (
+          <div
+            className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl py-2 pl-4 pr-2 text-sm font-medium"
+            style={{
+              background: "var(--ink-primary)",
+              boxShadow: "var(--shadow-dock)",
+              color: "var(--bg-canvas)",
+            }}
           >
-            <X className="h-4 w-4" strokeWidth={1.75} />
-          </button>
-        </div>
-      ) : null}
+            <span className="flex min-w-0 items-center gap-2 py-1.5">
+              {feedbackBanner.tone === "sage" ? (
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              ) : (
+                <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              )}
+              <span className="min-w-0 break-words">{feedbackBanner.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setFeedbackBanner(null)}
+              aria-label="Dismiss"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       {/* Top Spatial Control Bar */}
       <section className="pass-card space-y-4">
@@ -429,82 +410,57 @@ export function StudioCalendarWorkspace({
                     background: gcalConfigured ? "var(--brand-sage)" : "var(--brand-gold)",
                   }}
                 />
-                {gcalConfigured ? "Google Calendar connected" : "Setup ready for Skylight"}
+                {gcalConfigured ? "Google Calendar connected" : "Google Calendar not connected"}
               </span>
             </div>
             <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
-              Orders pushed here sync to Melissa&apos;s Google Calendar and display automatically on the home Skylight Family Calendar.
+              {gcalConfigured
+                ? "Orders you send from here go to your Google Calendar and show up on the Skylight at home."
+                : "Sending orders to Skylight needs Google Calendar connected. Ask Brandon to set it up."}
             </p>
           </div>
 
-          {/* Right Controls: Booking Banner Pill + Reconcile GCal + Quick Add */}
+          {/* Right Controls: Website banner link + Reconcile GCal + Quick Add */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Compact Site Booking Banner Status Pill Toggle (never blocks /start-order per CAL-9) */}
-            <div
-              className="inline-flex items-center rounded-full p-0.5"
-              style={{
-                background: "var(--bg-inset)",
-                border: "1px solid var(--hairline)",
-              }}
-            >
-              <button
-                type="button"
-                disabled={isSavingBanner}
-                onClick={handleQuickToggleBanner}
-                aria-pressed={bannerState.enabled}
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition"
-                style={{
-                  background: bannerState.enabled ? "var(--brand-gold-soft)" : "transparent",
-                  color: bannerState.enabled ? "var(--brand-gold-deep)" : "var(--ink-secondary)",
-                }}
-                title="Toggle Studio Site Booking Banner reference (never blocks public /start-order dates)"
-              >
-                <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Site Booking Banner: {bannerState.enabled ? "On" : "Off"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => bannerDialogRef.current?.showModal()}
-                className="rounded-full px-2.5 py-1.5 text-xs font-medium transition"
-                style={{ color: "var(--ink-muted)" }}
-                aria-label="Edit Site Booking Banner text"
-              >
-                Edit
-              </button>
-            </div>
+            <Link href="/admin/website" className="btn-soft !px-4">
+              <span>Website banner</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Link>
 
             <button
               type="button"
               onClick={() => blackoutDialogRef.current?.showModal()}
-              className="btn-soft !min-h-[2.25rem] !px-3 !text-xs"
+              className="btn-soft !px-4"
             >
               <Ban className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Block Date</span>
+              <span>Block dates</span>
             </button>
 
             <button
               type="button"
               onClick={() => noteDialogRef.current?.showModal()}
-              className="btn-soft !min-h-[2.25rem] !px-3 !text-xs"
+              className="btn-soft !px-4"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Add Note</span>
+              <span>Add note</span>
             </button>
 
-            <button
-              type="button"
-              disabled={isReconciling}
-              onClick={handleReconcile}
-              className="btn-island !min-h-[2.25rem]"
-            >
-              <span className="btn-island-circle !h-6 !w-6">
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${isReconciling ? "animate-spin" : ""}`}
-                  strokeWidth={1.75}
-                />
-              </span>
-              <span>{isReconciling ? "Reconciling..." : "Reconcile GCal"}</span>
-            </button>
+            {gcalConfigured ? (
+              <button
+                type="button"
+                disabled={isReconciling}
+                onClick={handleReconcile}
+                className="btn-island"
+              >
+                <span className="btn-island-circle">
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${isReconciling ? "animate-spin" : ""}`}
+                    strokeWidth={1.75}
+                  />
+                </span>
+                <span>{isReconciling ? "Checking…" : "Check Google Calendar"}</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -513,7 +469,7 @@ export function StudioCalendarWorkspace({
           <div
             role="tablist"
             aria-label="Schedule filter views"
-            className="well-tray flex flex-wrap items-center gap-1 !rounded-full !p-1"
+            className="no-scrollbar flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto"
           >
             {filterItems.map((tab) => {
               const isSelected = activeTab === tab.key;
@@ -524,16 +480,16 @@ export function StudioCalendarWorkspace({
                   type="button"
                   aria-selected={isSelected}
                   onClick={() => handleSelectTab(tab.key)}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
+                  className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-sm font-semibold transition"
                   style={{
-                    background: isSelected ? "var(--bg-card)" : "transparent",
-                    color: isSelected ? "var(--ink-primary)" : "var(--ink-secondary)",
-                    boxShadow: isSelected ? "var(--shadow-pass)" : "none",
+                    background: isSelected ? "var(--ink-primary)" : "var(--bg-card)",
+                    border: `1px solid ${isSelected ? "var(--ink-primary)" : "var(--hairline-strong)"}`,
+                    color: isSelected ? "var(--bg-canvas)" : "var(--ink-secondary)",
                   }}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className="mono-num inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px]"
+                    className="mono-num inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-xs"
                     style={{
                       background:
                         tab.key === "hydrogen-match" && tab.count > 0
@@ -552,33 +508,60 @@ export function StudioCalendarWorkspace({
             })}
           </div>
 
-          {/* Month Stepper */}
-          <div
-            className="inline-flex items-center self-start rounded-full p-1 md:self-auto"
-            style={{
-              background: "var(--bg-inset)",
-              border: "1px solid var(--hairline)",
-            }}
-          >
-            <Link
-              href={`/admin/calendar?month=${previousMonthKey}`}
-              aria-label="Previous month"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full transition"
-              style={{ color: "var(--ink-secondary)" }}
+          {/* Month Stepper: arrows step a month; tapping the month opens a month/year picker. */}
+          <div className="flex items-center gap-2 self-start md:self-auto">
+            <div
+              className="inline-flex items-center rounded-full p-1"
+              style={{
+                background: "var(--bg-inset)",
+                border: "1px solid var(--hairline)",
+              }}
             >
-              <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
-            </Link>
-            <span className="tabular min-w-[8.5rem] px-2 text-center text-xs font-semibold">
-              {monthLabel}
-            </span>
-            <Link
-              href={`/admin/calendar?month=${nextMonthKey}`}
-              aria-label="Next month"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full transition"
-              style={{ color: "var(--ink-secondary)" }}
-            >
-              <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
-            </Link>
+              <Link
+                href={`/admin/calendar?month=${previousMonthKey}`}
+                aria-label="Previous month"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
+                scroll={false}
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+              </Link>
+              <label className="relative inline-flex h-11 min-w-[8.5rem] cursor-pointer items-center justify-center px-2">
+                <span className="tabular text-sm font-semibold underline decoration-dotted underline-offset-4">
+                  {monthLabel}
+                </span>
+                <input
+                  aria-label="Jump to a month"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  onChange={(event) => {
+                    if (/^\d{4}-\d{2}$/.test(event.target.value)) goToMonth(event.target.value);
+                  }}
+                  onClick={(event) => {
+                    try {
+                      event.currentTarget.showPicker?.();
+                    } catch {
+                      // Some browsers only open the picker from a direct tap on the field.
+                    }
+                  }}
+                  type="month"
+                  value={monthKey}
+                />
+              </label>
+              <Link
+                href={`/admin/calendar?month=${nextMonthKey}`}
+                aria-label="Next month"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
+                scroll={false}
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
+              </Link>
+            </div>
+            {monthKey !== defaultDate.slice(0, 7) ? (
+              <button className="btn-soft" onClick={() => goToMonth(defaultDate.slice(0, 7))} type="button">
+                Today
+              </button>
+            ) : null}
           </div>
         </div>
       </section>
@@ -610,7 +593,7 @@ export function StudioCalendarWorkspace({
                       }}
                     >
                       <span
-                        className="text-[11px] font-semibold leading-none"
+                        className="text-xs font-semibold leading-none"
                         style={{
                           color: order.isToday
                             ? "var(--brand-gold-deep)"
@@ -642,7 +625,7 @@ export function StudioCalendarWorkspace({
                         </Link>
 
                         <span
-                          className="mono-num rounded-full px-2 py-0.5 text-[11px]"
+                          className="mono-num rounded-full px-2 py-0.5 text-xs"
                           style={{
                             background: "var(--bg-inset)",
                             color: "var(--ink-secondary)",
@@ -652,7 +635,7 @@ export function StudioCalendarWorkspace({
                         </span>
 
                         <span
-                          className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                          className="rounded-full px-2.5 py-0.5 text-xs font-medium"
                           style={{
                             background: paymentBadge.bg,
                             color: paymentBadge.color,
@@ -679,7 +662,7 @@ export function StudioCalendarWorkspace({
                         <span className="inline-flex items-center gap-1">
                           <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
                           <span>
-                            {order.weekdayShort} ·{" "}
+                            {formatFriendlyDate(order.eventDate)} ·{" "}
                             {order.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
                             {order.fulfillmentWindow ? ` (${order.fulfillmentWindow})` : ""}
                           </span>
@@ -693,7 +676,7 @@ export function StudioCalendarWorkspace({
                         ) : null}
                       </div>
 
-                      {/* Gold Hydrogen Handwritten Match Callout */}
+                      {/* Handwritten match callout */}
                       {order.syncStatus === "fuzzy_match" && order.matchedGcalTitle ? (
                         <div
                           className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs"
@@ -714,7 +697,7 @@ export function StudioCalendarWorkspace({
                           </span>
                           {order.matchConfidence !== null ? (
                             <span
-                              className="mono-num rounded-full px-1.5 py-0.5 text-[11px]"
+                              className="mono-num rounded-full px-1.5 py-0.5 text-xs"
                               style={{
                                 background: "var(--bg-card)",
                                 color: "var(--brand-gold-deep)",
@@ -730,7 +713,7 @@ export function StudioCalendarWorkspace({
 
                   {/* Right: Skylight Sync Status & 1-Tap Action */}
                   <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
-                    {order.syncStatus === "synced" ? (
+                    {!gcalConfigured ? null : order.syncStatus === "synced" ? (
                       <>
                         <span
                           className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold"
@@ -746,13 +729,13 @@ export function StudioCalendarWorkspace({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handlePushToSkylight(order.id)}
-                          className="btn-soft !min-h-[2.125rem] !px-3 !text-xs"
+                          className="btn-soft !px-4"
                         >
                           <RefreshCw
                             className={`h-3.5 w-3.5 ${isBusy ? "animate-spin" : ""}`}
                             strokeWidth={1.75}
                           />
-                          <span>{isBusy ? "Updating..." : "Refresh"}</span>
+                          <span>{isBusy ? "Updating…" : "Update"}</span>
                         </button>
                       </>
                     ) : order.syncStatus === "fuzzy_match" ? (
@@ -761,21 +744,21 @@ export function StudioCalendarWorkspace({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleConfirmLink(order)}
-                          className="btn-island !min-h-[2.25rem]"
+                          className="btn-island"
                         >
-                          <span className="btn-island-circle !h-6 !w-6">
+                          <span className="btn-island-circle">
                             <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                           </span>
-                          <span>{isBusy ? "Linking..." : "Confirm Link"}</span>
+                          <span>{isBusy ? "Linking…" : "Yes, same order"}</span>
                         </button>
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handlePushToSkylight(order.id)}
-                          className="btn-soft !min-h-[2.25rem] !px-3 !text-xs"
+                          className="btn-soft !px-4"
                         >
                           <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>Push Separate</span>
+                          <span>Add as new event</span>
                         </button>
                       </>
                     ) : (
@@ -783,12 +766,12 @@ export function StudioCalendarWorkspace({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePushToSkylight(order.id)}
-                        className="btn-island !min-h-[2.25rem]"
+                        className="btn-island"
                       >
-                        <span className="btn-island-circle !h-6 !w-6">
+                        <span className="btn-island-circle">
                           <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </span>
-                        <span>{isBusy ? "Pushing..." : "Push to Skylight"}</span>
+                        <span>{isBusy ? "Sending…" : "Send to Skylight"}</span>
                       </button>
                     )}
                   </div>
@@ -799,17 +782,17 @@ export function StudioCalendarWorkspace({
             <div className="pass-card py-10 text-center space-y-2">
               <p className="studio-h3">
                 {activeTab === "hydrogen-match"
-                  ? "No pending handwritten GCal matches"
+                  ? "No calendar matches to check."
                   : activeTab === "needs-sync"
-                    ? "Every upcoming order is synced to Skylight"
+                    ? "Every upcoming order is on Skylight."
                     : activeTab === "on-skylight"
-                      ? "No upcoming orders pushed to Skylight yet"
-                      : "No upcoming orders scheduled yet"}
+                      ? "Nothing sent to Skylight yet."
+                      : "Nothing coming up yet."}
               </p>
               <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
                 {activeTab === "hydrogen-match"
-                  ? "Tap Reconcile GCal whenever Melissa jots a cake or wedding directly into Google Calendar."
-                  : "Confirmed and active Studio orders appear here ready for 1-tap Google Calendar & Skylight publishing."}
+                  ? "If you add a cake straight into Google Calendar, tap Check Google Calendar to match it."
+                  : "Confirmed orders show up here."}
               </p>
             </div>
           )}
@@ -823,7 +806,7 @@ export function StudioCalendarWorkspace({
                 </span>
                 {lastReconciledAt ? (
                   <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-                    Synced from GCal
+                    From Google Calendar
                   </span>
                 ) : null}
               </div>
@@ -839,7 +822,7 @@ export function StudioCalendarWorkspace({
                     }}
                   >
                     <span className="mono-num font-medium" style={{ color: "var(--ink-primary)" }}>
-                      {evt.dateKey.slice(5)}
+                      {formatWeekdayDate(evt.dateKey)}
                     </span>
                     <span>{evt.title}</span>
                   </span>
@@ -852,32 +835,32 @@ export function StudioCalendarWorkspace({
         /* Blockouts & Prep Notes Tray */
         <section aria-label="Studio blockouts and prep notes" className="well-tray space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1">
-            <h3 className="studio-h2">Studio Blackout Dates &amp; Prep Notes</h3>
+            <h3 className="studio-h2">Blocked dates &amp; notes</h3>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => blackoutDialogRef.current?.showModal()}
-                className="btn-soft !min-h-[2rem] !px-3 !text-xs"
+                className="btn-soft !px-4"
               >
                 <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Add Blackout</span>
+                <span>Block dates</span>
               </button>
               <button
                 type="button"
                 onClick={() => noteDialogRef.current?.showModal()}
-                className="btn-soft !min-h-[2rem] !px-3 !text-xs"
+                className="btn-soft !px-4"
               >
                 <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Add Prep Note</span>
+                <span>Add note</span>
               </button>
             </div>
           </div>
 
           {blackoutWindows.length === 0 && manualNotes.length === 0 ? (
             <div className="pass-card py-8 text-center space-y-1.5">
-              <p className="studio-h3">No studio blackouts or notes in {monthLabel}</p>
+              <p className="studio-h3">Nothing blocked in {monthLabel}.</p>
               <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
-                Add vacation holds, sold-out weekend reminders, or tasting prep notes above.
+                Block a vacation or a full weekend, or add a tasting note, with the buttons above.
               </p>
             </div>
           ) : null}
@@ -901,16 +884,7 @@ export function StudioCalendarWorkspace({
                     }}
                   >
                     <Ban className="h-3 w-3" strokeWidth={1.75} />
-                    <span>{blackout.isActive ? "Active Blockout" : "Paused Blockout"}</span>
-                  </span>
-                  <span
-                    className="rounded-full px-2.5 py-0.5 text-xs"
-                    style={{
-                      background: "var(--bg-inset)",
-                      color: "var(--ink-secondary)",
-                    }}
-                  >
-                    {toTitleCase(blackout.scope)}
+                    <span>{blackout.isActive ? "Blocked" : "Paused"}</span>
                   </span>
                   <span className="tabular text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
                     {blackout.dateLabel}
@@ -925,24 +899,18 @@ export function StudioCalendarWorkspace({
               </div>
 
               <div className="flex items-center gap-2">
-                <form action={toggleBlackoutDateState}>
-                  <input type="hidden" name="blackoutId" value={blackout.id} />
-                  <input type="hidden" name="isActive" value={String(!blackout.isActive)} />
-                  <input type="hidden" name="redirectTo" value={redirectTo} />
-                  <button type="submit" className="btn-soft !min-h-[2rem] !px-3 !text-xs">
-                    {blackout.isActive ? "Pause" : "Reactivate"}
-                  </button>
-                </form>
                 <form action={deleteBlackoutDate}>
                   <input type="hidden" name="blackoutId" value={blackout.id} />
                   <input type="hidden" name="redirectTo" value={redirectTo} />
-                  <button
-                    type="submit"
-                    className="btn-soft !min-h-[2rem] !px-3 !text-xs"
+                  <ConfirmSubmitButton
+                    confirmMessage={`Remove the block for ${blackout.dateLabel}? Every day in it is freed up.`}
+                    pendingLabel="Removing…"
+                    variant="ghost"
+                    className="btn-soft !px-4"
                     style={{ color: "var(--brand-rose-deep)" }}
                   >
                     Remove
-                  </button>
+                  </ConfirmSubmitButton>
                 </form>
               </div>
             </article>
@@ -957,7 +925,7 @@ export function StudioCalendarWorkspace({
                   border: "1px solid var(--hairline)",
                 }}
               >
-                <span className="text-[10px] font-semibold leading-none" style={{ color: "var(--ink-muted)" }}>
+                <span className="text-xs font-semibold leading-none" style={{ color: "var(--ink-muted)" }}>
                   {note.monthAbbrev}
                 </span>
                 <span className="mono-num mt-1 text-base font-bold leading-none">
@@ -974,7 +942,7 @@ export function StudioCalendarWorkspace({
                     }}
                   >
                     <StickyNote className="h-3 w-3" strokeWidth={1.75} />
-                    <span>{toTitleCase(note.entryType.replace(/-/g, " "))}</span>
+                    <span>{sentenceLabel(note.entryType)}</span>
                   </span>
                   {note.locationText ? (
                     <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
@@ -1012,15 +980,15 @@ export function StudioCalendarWorkspace({
               <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
             </span>
             <div>
-              <h3 className="studio-h2">Month Capacity Grid &amp; Prep Shadows</h3>
+              <h3 className="studio-h2">Month view &amp; workload</h3>
               <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
-                {monthLabel} heat map, day-by-day workload points, and weekly capacity calibration
+                {monthLabel}: how busy each day is, and your weekly limit
               </p>
             </div>
           </div>
-          <span className="btn-soft !min-h-[2rem] !px-3 !text-xs">
-            <span className="group-open/grid:hidden">Open Month Grid</span>
-            <span className="hidden group-open/grid:inline">Hide Grid</span>
+          <span className="btn-soft !px-4">
+            <span className="group-open/grid:hidden">Show month</span>
+            <span className="hidden group-open/grid:inline">Hide month</span>
             <ChevronDown
               className="h-3.5 w-3.5 transition-transform group-open/grid:rotate-180"
               strokeWidth={1.75}
@@ -1051,16 +1019,16 @@ export function StudioCalendarWorkspace({
         <div className="p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="studio-h2">Block Studio Dates</h3>
+              <h3 className="studio-h2">Block dates</h3>
               <p className="text-xs mt-0.5" style={{ color: "var(--ink-secondary)" }}>
-                Internal studio blackout window (does not restrict public inquiry form dates).
+                Just a reminder for you — customers can still request this date.
               </p>
             </div>
             <button
               type="button"
               onClick={() => blackoutDialogRef.current?.close()}
               aria-label="Close blackout dialog"
-              className="btn-soft !h-8 !w-8 !min-h-0 !p-0"
+              className="btn-soft !h-11 !w-11 !min-h-0 !p-0"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -1085,33 +1053,18 @@ export function StudioCalendarWorkspace({
                 </div>
                 <div className="field-row">
                   <label htmlFor="studio-blackout-end" className="field-label">
-                    Ends on
+                    Ends on (leave blank for one day)
                   </label>
                   <input
                     id="studio-blackout-end"
                     name="endsOn"
                     type="date"
-                    defaultValue={defaultDate}
-                    required
                     className="field-input"
                   />
                 </div>
               </div>
-              <div className="field-row">
-                <label htmlFor="studio-blackout-scope" className="field-label">
-                  Scope
-                </label>
-                <select
-                  id="studio-blackout-scope"
-                  name="scope"
-                  defaultValue="all"
-                  className="field-input"
-                >
-                  <option value="all">All bookings</option>
-                  <option value="pickup">Pickup only</option>
-                  <option value="delivery">Delivery only</option>
-                </select>
-              </div>
+              {/* Scope has no effect (blocks never reach the public form); always "all". */}
+              <input type="hidden" name="scope" value="all" />
               <div className="field-row">
                 <label htmlFor="studio-blackout-reason" className="field-label">
                   Reason
@@ -1145,12 +1098,12 @@ export function StudioCalendarWorkspace({
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-island">
+              <SubmitButton className="btn-island" pendingLabel="Blocking…">
                 <span className="btn-island-circle">
                   <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
-                <span>Save Blockout</span>
-              </button>
+                <span>Block these dates</span>
+              </SubmitButton>
             </div>
           </form>
         </div>
@@ -1165,16 +1118,16 @@ export function StudioCalendarWorkspace({
         <div className="p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="studio-h2">Add Studio Prep Note</h3>
+              <h3 className="studio-h2">Add a note</h3>
               <p className="text-xs mt-0.5" style={{ color: "var(--ink-secondary)" }}>
-                Keep tastings, fondant prep reminders, and deadlines on the studio calendar.
+                Tastings, prep reminders and deadlines. Just for you.
               </p>
             </div>
             <button
               type="button"
               onClick={() => noteDialogRef.current?.close()}
               aria-label="Close note dialog"
-              className="btn-soft !h-8 !w-8 !min-h-0 !p-0"
+              className="btn-soft !h-11 !w-11 !min-h-0 !p-0"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -1197,7 +1150,7 @@ export function StudioCalendarWorkspace({
               </div>
               <div className="field-row">
                 <label htmlFor="studio-note-type" className="field-label">
-                  Entry type
+                  Type
                 </label>
                 <select
                   id="studio-note-type"
@@ -1207,7 +1160,7 @@ export function StudioCalendarWorkspace({
                 >
                   {ENTRY_TYPE_OPTIONS.map((opt) => (
                     <option key={opt} value={opt}>
-                      {toTitleCase(opt.replace(/-/g, " "))}
+                      {sentenceLabel(opt)}
                     </option>
                   ))}
                 </select>
@@ -1228,13 +1181,12 @@ export function StudioCalendarWorkspace({
                 </div>
                 <div className="field-row">
                   <label htmlFor="studio-note-end" className="field-label">
-                    Ends on
+                    Ends on (leave blank for one day)
                   </label>
                   <input
                     id="studio-note-end"
                     name="endsOn"
                     type="date"
-                    defaultValue={defaultDate}
                     className="field-input"
                   />
                 </div>
@@ -1263,17 +1215,6 @@ export function StudioCalendarWorkspace({
               </div>
             </div>
 
-            <label
-              className="flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm"
-              style={{
-                background: "var(--bg-inset)",
-                border: "1px solid var(--hairline)",
-                color: "var(--ink-secondary)",
-              }}
-            >
-              <input type="checkbox" name="isPrivate" defaultChecked className="h-4 w-4" />
-              <span>Keep internal to Studio</span>
-            </label>
 
             <div className="flex justify-end gap-2">
               <button
@@ -1283,113 +1224,17 @@ export function StudioCalendarWorkspace({
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-island">
+              <SubmitButton className="btn-island" pendingLabel="Saving note…">
                 <span className="btn-island-circle">
                   <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
-                <span>Save Note</span>
-              </button>
+                <span>Save note</span>
+              </SubmitButton>
             </div>
           </form>
         </div>
       </dialog>
 
-      {/* Dialog 3: Site Booking Banner Reference Editor */}
-      <dialog
-        ref={bannerDialogRef}
-        className="studio-dialog"
-        onClick={(e) => handleBackdropDismiss(e, bannerDialogRef.current)}
-      >
-        <div className="p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h3 className="studio-h2">Site Booking Banner Reference</h3>
-              <p className="text-xs mt-0.5" style={{ color: "var(--ink-secondary)" }}>
-                Saves to <code>site.booking-notice</code> for studio display/reference only — never blocks <code>/start-order</code> dates (CAL-9).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => bannerDialogRef.current?.close()}
-              aria-label="Close booking banner dialog"
-              className="btn-soft !h-8 !w-8 !min-h-0 !p-0"
-            >
-              <X className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-          </div>
-
-          <form onSubmit={handleSaveBannerDetails} className="space-y-4">
-            <div className="field-group">
-              <div className="field-row">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span className="field-label !mb-0">Banner status</span>
-                  <input
-                    type="checkbox"
-                    name="enabled"
-                    defaultChecked={bannerState.enabled}
-                    className="h-4 w-4"
-                  />
-                </label>
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-tone" className="field-label">
-                  Tone
-                </label>
-                <select
-                  id="banner-tone"
-                  name="tone"
-                  defaultValue={bannerState.tone}
-                  className="field-input"
-                >
-                  <option value="limited">Limited availability</option>
-                  <option value="info">Informational</option>
-                  <option value="closed">Temporarily booked full</option>
-                </select>
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-title" className="field-label">
-                  Headline
-                </label>
-                <input
-                  id="banner-title"
-                  name="title"
-                  defaultValue={bannerState.title}
-                  required
-                  className="field-input"
-                />
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-message" className="field-label">
-                  Note
-                </label>
-                <textarea
-                  id="banner-message"
-                  name="message"
-                  defaultValue={bannerState.message}
-                  required
-                  className="field-input"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => bannerDialogRef.current?.close()}
-                className="btn-soft"
-              >
-                Cancel
-              </button>
-              <button type="submit" disabled={isSavingBanner} className="btn-island">
-                <span className="btn-island-circle">
-                  <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <span>{isSavingBanner ? "Saving..." : "Save Banner"}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </dialog>
     </div>
   );
 }

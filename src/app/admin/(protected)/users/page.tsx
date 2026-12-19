@@ -44,11 +44,11 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
         notices={{
           "users-error": {
             className: "border-rose/24 bg-rose/10 text-charcoal",
-            text: "That access change could not be saved. The app keeps at least one owner in place for safety.",
+            text: "That didn't save. There must always be at least one owner.",
           },
           "users-updated": {
             className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-            text: "Admin role updated.",
+            text: "Role updated.",
           },
         }}
       />
@@ -58,7 +58,7 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
         title="Users"
         meta={
           <span>
-            <span className="font-semibold text-charcoal">{data.adminUsers.length}</span> admin users
+            <span className="font-semibold text-charcoal">{data.adminUsers.length}</span> with access
           </span>
         }
       >
@@ -75,8 +75,8 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
       </AdminPageHeader>
 
       <AdminSectionCard
-        title="Admin users"
-        description="Accounts that can currently reach the protected bakery admin."
+        title="People with access"
+        description="Everyone who can sign in to this admin."
       >
         <div className="space-y-4">
           {data.adminUsers.map((user) => (
@@ -119,7 +119,11 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
                   </div>
                 </div>
 
-                {canManageRoles ? (
+                {canManageRoles && user.userId === admin.id ? (
+                  <div className="rounded-[1.4rem] border border-charcoal/8 bg-paper/70 px-4 py-3 text-sm leading-7 text-charcoal/62 lg:max-w-xs">
+                    This is you. Another owner can change your role.
+                  </div>
+                ) : canManageRoles ? (
                   <form action={updateAdminUserRole} className="w-full max-w-xs space-y-3">
                     <input type="hidden" name="userId" value={user.userId} />
                     <input type="hidden" name="redirectTo" value="/admin/users" />
@@ -147,7 +151,7 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
 
       <AdminSectionCard
         title="Role guide"
-        description="Access management stays intentionally simple here: visibility first, no invitation workflow."
+        description="What each role can do."
         collapsible
         defaultOpen={false}
       >
@@ -175,7 +179,7 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
       {data.profilesWithoutAdmin.length > 0 ? (
         <AdminSectionCard
           title="Profiles without admin access"
-          description="These profiles exist in the system but do not currently have an owner or manager role."
+          description="These people have an account but can't open the admin."
         >
           <div className="grid gap-4 lg:grid-cols-2">
             {data.profilesWithoutAdmin.map((profile) => (

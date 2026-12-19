@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 
+import { markOrderPaidQuickAction, undoMarkOrderPaidQuickAction } from "@/app/admin/(protected)/orders/actions";
 import { requireAdmin } from "@/lib/auth";
-import { buildOrderCalendarTimestamps } from "@/lib/business-time";
+import { buildOrderCalendarTimestamps, getBusinessDateKey } from "@/lib/business-time";
 import {
   deleteOrderGoogleCalendarEvent,
   isGoogleCalendarConfigured,
@@ -33,6 +34,8 @@ import {
   buildCopyForSquareSummary,
   buildCustomerItemSummary,
   getLockBakingBlockers,
+  isPickupPayMethod,
+  type PickupPayMethod,
   type StudioBoardStage,
 } from "@/lib/admin/studio-board";
 import { customerSafeSummary, isStartOrderWizardSummary } from "@/lib/inquiries/wizard-readback";
@@ -92,11 +95,11 @@ function assertSupabaseOk(
       error.code === "PGRST204" ||
       /column .* does not exist|schema cache|could not find the .* column/i.test(error.message)
     ) {
-      throw new Error(
-        `Database migration pending — apply the latest Supabase migrations before running "${actionLabel}".`,
-      );
+      console.error(`[board] ${actionLabel}: database migration pending`, error.code);
+      throw new Error("That didn't save. The app needs an update first. Ask Brandon.");
     }
-    throw new Error(`${actionLabel}: ${error.message}`);
+    console.error(`[board] ${actionLabel} failed`, error.code ?? "", error.message);
+    throw new Error("That didn't save. Nothing changed. Try again.");
   }
 }
 
@@ -123,7 +126,8 @@ async function ensureOrderCalendarRow(
     .maybeSingle();
 
   if (lookupError) {
-    throw new Error(`Unable to check calendar entry: ${lookupError.message}`);
+    console.error("[board] Unable to check calendar entry", lookupError.message);
+    throw new Error("The calendar didn't update. Try again.");
   }
 
   const { allDay, endsAtIso, startsAtIso } = buildOrderCalendarTimestamps(
@@ -150,7 +154,8 @@ async function ensureOrderCalendarRow(
       .eq("id", existing.id);
 
     if (updateError) {
-      throw new Error(`Unable to update calendar entry: ${updateError.message}`);
+      console.error("[board] Unable to update calendar entry", updateError.message);
+    throw new Error("The calendar didn't update. Try again.");
     }
   } else {
     const { error: insertError } = await supabase.from("calendar_entries").insert({
@@ -170,7 +175,8 @@ async function ensureOrderCalendarRow(
     });
 
     if (insertError) {
-      throw new Error(`Unable to create calendar entry: ${insertError.message}`);
+      console.error("[board] Unable to create calendar entry", insertError.message);
+    throw new Error("The calendar didn't update. Try again.");
     }
   }
 
@@ -181,7 +187,7 @@ async function ensureOrderCalendarRow(
     }
     return {
       syncedToGoogle: false,
-      warning: `Saved on Studio Calendar, but Google Calendar sync failed: ${pushResult.message}`,
+      warning: "Saved on your calendar, but your phone calendar (Google) didn't update. Try again from the Calendar tab.",
     };
   }
 
@@ -251,7 +257,7 @@ async function autoBridgeInquiryToOrder(params: {
   ]);
 
   if (inqError || !inquiry) {
-    throw new Error("Inquiry could not be loaded for Studio order conversion.");
+    throw new Error("That inquiry couldn't be loaded. Refresh and try again.");
   }
 
   // Never fall back to inquiry.estimated_max / estimated_min — require a real finalized quote or explicit price.
@@ -465,7 +471,7 @@ async function autoBridgeInquiryToOrder(params: {
     .single();
 
   if (orderErr || !newOrder) {
-    throw new Error("Studio order could not be created from inquiry.");
+    throw new Error("That didn't save. Nothing changed. Try again.");
   }
 
   const itemsList = inquiryItems ?? [];
@@ -636,7 +642,7 @@ export async function saveStudioTicketEditsAction(input: {
 
   if (!clientName || !eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
     return {
-      message: "Enter a client name and valid YYYY-MM-DD event date.",
+      message: "Enter a client name and an event date.",
       ok: false,
     };
   }
@@ -942,13 +948,13 @@ export async function saveStudioTicketEditsAction(input: {
       };
     }
 
-    return { message: "Ticket identifier is missing.", ok: false };
+    return { message: "Something went wrong opening this order. Close it and open it again.", ok: false };
   } catch (error) {
     return {
       message:
         error instanceof Error && error.message
           ? error.message
-          : "Unable to save ticket changes.",
+          : "That didn't save. Nothing changed. Try again.",
       ok: false,
     };
   }
@@ -1069,7 +1075,7 @@ export async function quickPriceAndPushSquareAction(input: {
         totalAmount: resolvedTotals.totalAmount,
       });
     } else {
-      return { message: "Ticket identifier is missing.", ok: false };
+      return { message: "Something went wrong opening this order. Close it and open it again.", ok: false };
     }
 
     if (input.pushToSquare && isSquareConfigured()) {
@@ -1265,8 +1271,14 @@ export async function advanceStudioTicketStageAction(input: {
           })
           .eq("id", order.id);
         assertSupabaseOk(quoteOrderErr, "Could not move order to Quoted");
+        // Undoing "Lock Baking" must not leave the order on the family calendar.
+        const gcalDel = await deleteOrderGoogleCalendarEvent(order.id);
         revalidateStudioPaths(order.id, order.inquiry_id);
-        return { message: "Moved to Quoted.", ok: true, orderId: order.id };
+        return {
+          message: gcalDel.warning ? "Moved to Quoted. Check your phone calendar: the baking day may still be there." : "Moved to Quoted.",
+          ok: true,
+          orderId: order.id,
+        };
       }
 
       if (input.targetStage === "baking") {
@@ -1454,7 +1466,7 @@ export async function closeStudioTicketAction(input: {
 
       revalidateStudioPaths(null, input.inquiryId);
       return {
-        message: "Closed & archived off the Board. History stays in Inquiries table.",
+        message: "Closed and taken off the Board. You can still find it under Inquiries.",
         ok: true,
       };
     }
@@ -1582,7 +1594,7 @@ export async function closeStudioTicketAction(input: {
       if (gcalDel.deletedGoogleEvent) {
         notes.push("Removed from Google Calendar & Skylight.");
       } else if (gcalDel.warning) {
-        notes.push(`Calendar cleanup note: ${gcalDel.warning}`);
+        notes.push("Check your phone calendar: the baking day may still be there.");
       }
 
       revalidateStudioPaths(order.id, order.inquiry_id);
@@ -1786,7 +1798,7 @@ export async function createLinkedOrderFromInquiryAction(input: {
         .single();
 
       if (custError || !created) {
-        return { message: "Could not create client record for linked order.", ok: false };
+        return { message: "That didn't save. Nothing changed. Try again.", ok: false };
       }
       customerId = created.id;
 
@@ -1795,7 +1807,8 @@ export async function createLinkedOrderFromInquiryAction(input: {
         .update({ customer_id: customerId })
         .eq("id", inquiry.id);
       if (linkCustErr) {
-        return { message: `Could not link client to inquiry: ${linkCustErr.message}`, ok: false };
+        console.error("[board] link client failed", linkCustErr.message);
+        return { message: "That didn't save. Nothing changed. Try again.", ok: false };
       }
     }
 
@@ -1835,8 +1848,9 @@ export async function createLinkedOrderFromInquiryAction(input: {
       .single();
 
     if (orderErr || !createdOrder) {
+      console.error("[board] create order failed", orderErr?.message ?? "no row");
       return {
-        message: `Could not create ${kindLabel.toLowerCase()} order: ${orderErr?.message ?? "unknown error"}`,
+        message: "That didn't save. Nothing changed. Try again.",
         ok: false,
       };
     }
@@ -1852,7 +1866,7 @@ export async function createLinkedOrderFromInquiryAction(input: {
     });
     if (itemErr) {
       return {
-        message: `Order created, but line item failed: ${itemErr.message}`,
+        message: "The order was created, but its item didn't save. Open the order and add the item.",
         ok: false,
         orderId: createdOrder.id,
       };
@@ -1904,7 +1918,8 @@ export async function applyOrderCreditAction(input: {
     .eq("id", input.sourceOrderId);
 
   if (error) {
-    return { message: `Could not save order credit: ${error.message}`, ok: false };
+    console.error("[board] order credit failed", error.message);
+    return { message: "That didn't save. Nothing changed. Try again.", ok: false };
   }
 
   revalidateStudioPaths(input.sourceOrderId, null);
@@ -2069,7 +2084,7 @@ export async function createOrderFromSquareInvoiceAction(
         .single();
       assertSupabaseOk(custErr, "Could not create customer from Square invoice");
       if (!createdCustomer) {
-        return { message: "Could not create customer from Square invoice.", ok: false };
+        return { message: "That didn't save. Nothing changed. Try again.", ok: false };
       }
       customerId = createdCustomer.id;
     }
@@ -2107,7 +2122,7 @@ export async function createOrderFromSquareInvoiceAction(
 
     assertSupabaseOk(orderErr, "Could not create Studio order from Square invoice");
     if (!createdOrder) {
-      return { message: "Could not create Studio order from Square invoice.", ok: false };
+      return { message: "That didn't save. Nothing changed. Try again.", ok: false };
     }
 
     const { error: itemErr } = await supabase.from("order_items").insert({
@@ -2130,7 +2145,7 @@ export async function createOrderFromSquareInvoiceAction(
 
     revalidateStudioPaths(createdOrder.id, null);
     return {
-      message: `Created Studio order from Square #${invoice.invoiceNumber} (${invoice.customerName}).`,
+      message: `Created an order from Square #${invoice.invoiceNumber} (${invoice.customerName}).`,
       ok: true,
       orderId: createdOrder.id,
     };
@@ -2154,7 +2169,7 @@ export async function linkSquareInvoiceToOrderAction(input: {
   const admin = await requireAdmin();
 
   if ((!input.orderId && !input.inquiryId) || !input.invoice.invoiceId) {
-    return { message: "Select a Studio order or inquiry to link this Square invoice.", ok: false };
+    return { message: "Pick an order or inquiry to link this Square invoice to.", ok: false };
   }
 
   const supabase = createAdminClient();
@@ -2187,7 +2202,7 @@ export async function linkSquareInvoiceToOrderAction(input: {
       .maybeSingle();
     assertSupabaseOk(loadErr, "Could not load selected Studio order");
     if (!order) {
-      return { message: "Selected Studio order could not be found.", ok: false };
+      return { message: "That order couldn't be found. Refresh and try again.", ok: false };
     }
 
     const existingMeta =
@@ -2259,4 +2274,43 @@ export async function linkSquareInvoiceToOrderAction(input: {
       ok: false,
     };
   }
+}
+
+/**
+ * Board one-tap "Paid $X at pickup": records the remaining balance (amount worked out
+ * server-side from the payments on file) and moves the order to Picked Up. If the move
+ * fails, the payment is taken back out so nothing is left half done.
+ */
+export async function payBalanceAndPickUpAction(input: {
+  method: PickupPayMethod;
+  orderId: string;
+}): Promise<StudioActionResponse & { paymentId?: string }> {
+  await requireAdmin();
+
+  if (!input.orderId || !isPickupPayMethod(input.method)) {
+    return { message: "Pick Cash, Venmo or Card first.", ok: false };
+  }
+
+  const paid = await markOrderPaidQuickAction({
+    method: input.method,
+    orderId: input.orderId,
+    paidDate: getBusinessDateKey(),
+  });
+  if (!paid.ok) {
+    return { message: "That payment didn't save. Nothing changed. Try again.", ok: false };
+  }
+  const paymentId = paid.undo?.type === "payment" ? paid.undo.paymentId : undefined;
+
+  const moved = await advanceStudioTicketStageAction({
+    inquiryId: null,
+    kind: "order",
+    orderId: input.orderId,
+    targetStage: "picked-up",
+  });
+  if (!moved.ok) {
+    if (paymentId) await undoMarkOrderPaidQuickAction({ orderId: input.orderId, paymentId });
+    return { message: `${moved.message} The payment was not kept.`, ok: false };
+  }
+
+  return { message: "Paid and picked up.", ok: true, paymentId };
 }

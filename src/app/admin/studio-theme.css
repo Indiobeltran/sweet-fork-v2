@@ -883,3 +883,33 @@ dialog.studio-dialog[open]::backdrop {
     color: var(--brand-gold-deep) !important;
   }
 }
+
+/* ==========================================================================
+   Admin-only readability (ADHD pass). Real specificity on purpose: the shared
+   `components/ui` primitives carry `text-sm` / `text-xs uppercase`, which the
+   zero-specificity :where() rules above cannot beat. Public pages never sit
+   inside .studio-root, so the customer inquiry form is untouched.
+   ========================================================================== */
+@media (pointer: coarse) {
+  .studio-root input:not([type="checkbox"]):not([type="radio"]),
+  .studio-root select,
+  .studio-root textarea {
+    font-size: 1rem; /* 16px stops iOS from zooming in on focus */
+  }
+}
+
+.studio-root label.uppercase {
+  font-size: 0.875rem;
+  letter-spacing: -0.006em;
+  text-transform: none;
+  color: var(--ink-secondary);
+}
+
+/* Horizontally scrolling pill strips (Calendar filters, Website views). */
+.studio-root .no-scrollbar {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.studio-root .no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

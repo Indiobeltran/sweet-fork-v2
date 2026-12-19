@@ -6,12 +6,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { answerDecisionAction, undoDecisionAction } from "@/app/admin/(protected)/decisions/actions";
+import { useSessionDraft } from "@/components/admin/use-session-draft";
 import { cn } from "@/lib/utils";
 
 // Kept in step with UNDO_WINDOW_MS in src/lib/decisions/core.ts (not imported: that file uses node:crypto).
 const UNDO_WINDOW_MS = 8_000;
 
 export type DecisionCardData = {
+  allowNote: boolean;
   answerLabel: string | null;
   answerNote: string | null;
   canChange: boolean;
@@ -66,7 +68,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
     decision.status === "open" ? (initialPick?.toUpperCase() ?? null) : null,
   );
   const [noteOpen, setNoteOpen] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote, clearNote] = useSessionDraft(decision.allowNote ? `decision-note:${decision.id}` : null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const feedbackRef = useRef<HTMLParagraphElement>(null);
@@ -99,6 +101,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
       }
 
       setNoteOpen(false);
+      clearNote();
       setStage({ answerText: result.answerText, kind: "saved", undoable: true });
     });
   }
@@ -148,7 +151,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
       </h3>
       <p className="mt-1 text-base leading-6 text-[var(--ink-primary)]">{decision.question}</p>
       {decision.context ? (
-        <p className="mt-1.5 line-clamp-2 text-sm leading-6 text-[var(--ink-secondary)]">{decision.context}</p>
+        <p className="mt-1.5 text-sm leading-6 text-[var(--ink-secondary)]">{decision.context}</p>
       ) : null}
 
       <div className="mt-4" aria-live="polite">
@@ -217,6 +220,12 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
               })}
             </div>
 
+            {pickedOption && via === "email_link" && picked === initialPick?.toUpperCase() ? (
+              <p className="text-base font-medium text-[var(--ink-primary)]">
+                You picked this in the email. Tap Confirm to save it.
+              </p>
+            ) : null}
+
             {pickedOption ? (
               <button
                 type="button"
@@ -225,11 +234,11 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
                 onClick={() => save(pickedOption.letter, null)}
               >
                 {isPending ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" /> : null}
-                Confirm: {pickedOption.label}
+                Confirm
               </button>
             ) : null}
 
-            {noteOpen ? (
+            {!decision.allowNote ? null : noteOpen ? (
               <form
                 className="space-y-2.5"
                 onSubmit={(event) => {

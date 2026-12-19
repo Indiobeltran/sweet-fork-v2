@@ -17,6 +17,7 @@ import {
   buildDetailWrites,
   buildOrderAssistantUserMessage,
   CONFIRM_MESSAGE,
+  formatDetailValue,
   ORDER_ASSISTANT_REPLY_SCHEMA,
   ORDER_ASSISTANT_SYSTEM_PROMPT,
   parseStoredWrites,
@@ -134,12 +135,20 @@ export async function proposeDetailChangeAction(
     return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the AI key." };
   }
 
+  if (!ai.ok) {
+    return { ok: false, message: "The helper is slow right now. Your words are still here, tap again." };
+  }
+
   if (!proposal) {
     return { ok: false, message: "I couldn't work that out safely. Try saying it another way." };
   }
 
   return {
-    changes: proposal.changes.map(({ after: next, before, label }) => ({ after: next, before, label })),
+    changes: proposal.changes.map(({ after: next, before, fieldId, label }) => {
+      const kind = catalog.find((field) => field.id === fieldId)?.kind ?? "text";
+      const today = getBusinessDateKey();
+      return { after: formatDetailValue(kind, next, today), before: formatDetailValue(kind, before, today), label };
+    }),
     confirmMessage: proposal.confirmReasons.length > 0 ? CONFIRM_MESSAGE : null,
     id,
     kind: hasChanges ? "changes" : "question",

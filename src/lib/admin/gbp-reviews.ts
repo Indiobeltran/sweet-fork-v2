@@ -577,6 +577,12 @@ export function matchReviewToCustomer(
   };
 }
 
+/** The public carousel byline for a published Google review, using its real star rating. */
+export function buildGbpAttributionRole(starRating: number, orderSummary?: string | null) {
+  const label = `${parseStarRating(starRating)}-Star Google Review`;
+  return orderSummary ? `${label} · ${orderSummary.split(" · ")[0]}` : label;
+}
+
 function parseStarRating(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return Math.min(5, Math.max(1, Math.round(raw)));
@@ -1168,9 +1174,7 @@ export async function saveGbpReviewCuratedState({
   let publishedTestimonialId = current.publishedTestimonialId;
 
   if (publishAction === "publish") {
-    const attributionRole = current.orderSummary
-      ? `5-Star Google Review · ${current.orderSummary.split(" · ")[0]}`
-      : "5-Star Google Review";
+    const attributionRole = buildGbpAttributionRole(current.starRating, current.orderSummary);
 
     if (publishedTestimonialId) {
       const { error } = await supabase

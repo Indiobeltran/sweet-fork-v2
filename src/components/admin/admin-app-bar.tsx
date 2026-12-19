@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { Moon, Plus, Sun } from "lucide-react";
+import { ChevronLeft, Moon, Plus, Sun } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -12,6 +12,7 @@ export type StudioThemeMode = "light" | "dark";
 
 type AdminAppBarProps = {
   accountMenu: ReactNode;
+  backHref?: string;
   brandHref?: string;
   onNavigate?: (href: string) => void;
   onToggleTheme?: () => void;
@@ -33,6 +34,7 @@ function isPlainLeftClick(event: MouseEvent<HTMLAnchorElement>) {
 
 export function AdminAppBar({
   accountMenu,
+  backHref,
   brandHref = ADMIN_HOME_HREF,
   onNavigate,
   onToggleTheme,
@@ -114,10 +116,21 @@ export function AdminAppBar({
               </span>
             </Link>
 
-            <span
-              aria-hidden="true"
-              className="hidden h-5 w-px shrink-0 bg-[var(--hairline)] sm:block"
-            />
+            {backHref ? (
+              <Link
+                href={backHref}
+                aria-label="Back"
+                onClick={(event) => handleTransitionLink(event, backHref)}
+                className="btn-soft !h-11 !w-11 !min-h-0 shrink-0 !p-0"
+              >
+                <ChevronLeft aria-hidden="true" className="h-5 w-5" strokeWidth={2} />
+              </Link>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="hidden h-5 w-px shrink-0 bg-[var(--hairline)] sm:block"
+              />
+            )}
 
             <h1
               id="admin-view-heading"
@@ -140,7 +153,7 @@ export function AdminAppBar({
                 aria-pressed={theme === "dark"}
                 title={theme === "dark" ? "Porcelain Light" : "Velvet Espresso"}
                 onClick={onToggleTheme}
-                className="btn-soft !h-9 !w-9 !min-h-0 !p-0"
+                className="btn-soft !h-11 !w-11 !min-h-0 !p-0"
               >
                 {theme === "dark" ? (
                   <Sun aria-hidden="true" className="h-[1.05rem] w-[1.05rem]" strokeWidth={1.75} />
@@ -152,7 +165,7 @@ export function AdminAppBar({
 
             {quickAction !== undefined ? (
               <div className="shrink-0">{quickAction}</div>
-            ) : (
+            ) : pathname === "/admin/orders/new" ? null : (
               <Link
                 href="/admin/orders/new"
                 onClick={(event) => handleTransitionLink(event, "/admin/orders/new")}

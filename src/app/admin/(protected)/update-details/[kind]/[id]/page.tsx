@@ -4,8 +4,10 @@ import { notFound } from "next/navigation";
 
 import { AssistantFlow } from "@/components/admin/assistant/assistant-flow";
 import { UndoButton } from "@/components/admin/assistant/undo-button";
+import { isPreviewServerAction } from "@/lib/assistant/preview";
 import { requireAdmin } from "@/lib/auth";
-import { formatBusinessDate } from "@/lib/business-time";
+import { formatBusinessDate, getBusinessDateKey } from "@/lib/business-time";
+import { formatDetailValue } from "@/lib/order-assistant/core";
 import { loadDetailEntity } from "@/lib/order-assistant/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -42,14 +44,27 @@ export default async function UpdateDetailsPage({ params }: { params: Promise<{ 
     notFound();
   }
 
-  const { data: recent } = await createAdminClient()
+  let recentQuery = createAdminClient()
     .from("order_change_log")
     .select("id, created_at, summary, status, is_test")
     .eq("entity_type", kind)
     .eq("entity_id", id)
-    .in("status", Object.keys(STATUS_LABELS))
-    .order("created_at", { ascending: false })
-    .limit(5);
+    .in("status", Object.keys(STATUS_LABELS));
+  // Preview test rows share the live database; hide them outside previews.
+  if (!(await isPreviewServerAction())) recentQuery = recentQuery.eq("is_test", false);
+  const { data: recent } = await recentQuery.order("created_at", { ascending: false }).limit(5);
+
+  // What she is changing, so she doesn't have to remember it while typing.
+  const today = getBusinessDateKey();
+  const text = (key: string) => (typeof entity.row[key] === "string" ? (entity.row[key] as string) : "");
+  const time = text("fulfillment_window") || text("delivery_window") || text("event_time");
+  const facts = [
+    text("event_date") ? formatDetailValue("date", text("event_date"), today) : null,
+    [formatDetailValue("enum", text("fulfillment_method"), today), time].filter(Boolean).join(" · ") || null,
+    [formatDetailValue("enum", text("status"), today), entity.items.map((item) => item.product_label).join(", ")]
+      .filter(Boolean)
+      .join(" · ") || null,
+  ].filter((fact): fact is string => Boolean(fact));
   const backHref = kind === "order" ? `/admin/orders/${id}` : `/admin/inquiries/${id}`;
 
   return (
@@ -62,11 +77,19 @@ export default async function UpdateDetailsPage({ params }: { params: Promise<{ 
         Back to {entity.customerName}
       </Link>
       <h1 className="studio-h1">Update {entity.customerName}</h1>
+      {facts.length > 0 ? (
+        <ul className="pass-card !rounded-[20px] !p-4 space-y-1 text-base text-[var(--ink-secondary)]">
+          {facts.map((fact) => (
+            <li key={fact}>{fact}</li>
+          ))}
+        </ul>
+      ) : null}
 
       <section className="pass-card !rounded-[20px] !p-5">
         <AssistantFlow
           approve={approveDetailChangeAction}
           discard={discardDetailChangeAction}
+          draftKey={`update-details:${kind}:${id}`}
           examples={
             kind === "order"
               ? ["Confirmed 10 AM pickup", "Moved delivery to 10:30", "Switch the cake to lemon raspberry"]

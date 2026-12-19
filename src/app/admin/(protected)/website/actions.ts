@@ -1,6 +1,9 @@
 "use server";
 
+import { buildFallbackAltText, buildSeoStoragePath } from "@/lib/admin/photo-seo";
+import { toWebPhoto } from "@/lib/admin/web-photo";
 import { requireAdmin } from "@/lib/auth";
+import { getBusinessDateKey } from "@/lib/business-time";
 import {
   getSafeRedirectTarget,
   parseBoolean,
@@ -57,23 +60,6 @@ function redirectWithParams(
 
 function isRecord(value: Json | null | undefined): value is Record<string, Json> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function slugifySegment(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-}
-
-function buildStoragePath(file: File) {
-  const extension = file.name.includes(".")
-    ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
-    : "";
-  const safeName = slugifySegment(file.name.replace(/\.[^.]+$/, "")) || "showcase";
-
-  return `marketing/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}-${safeName}${extension}`;
 }
 
 async function ensureMarketingBucket() {
@@ -248,7 +234,7 @@ export async function assignWebsiteBentoSlot(formData: FormData) {
     });
   } catch (error) {
     console.error("Unable to assign Bento media slot.", error);
-    redirectWithParams(redirectTarget, "slot-error", { page: pageSlug });
+    redirectWithParams(redirectTarget, "save-error", { page: pageSlug });
   }
 
   revalidatePaths([websiteRedirectPath, "/admin/media"]);
@@ -288,16 +274,24 @@ export async function uploadAndAssignWebsiteSlot(formData: FormData) {
 
   const admin = createAdminClient();
   const mediaAssetId = crypto.randomUUID();
-  const storagePath = buildStoragePath(fileValue);
+  const placementLabel = mediaPlacementDefinitions.find((item) => item.key === placementKey)?.label ?? null;
+  const resolvedAltText = altText ?? buildFallbackAltText({ caption, placementLabel });
+  const photo = await toWebPhoto(Buffer.from(await fileValue.arrayBuffer()), fileValue.type);
+  const storagePath = buildSeoStoragePath({
+    dateKey: getBusinessDateKey(),
+    extension: photo.extension,
+    id: mediaAssetId,
+    text: altText ?? caption ?? resolvedAltText,
+  });
 
   try {
     await ensureMarketingBucket();
 
     const { error: uploadError } = await admin.storage
       .from(marketingMediaBucket)
-      .upload(storagePath, Buffer.from(await fileValue.arrayBuffer()), {
+      .upload(storagePath, photo.bytes, {
         cacheControl: "3600",
-        contentType: fileValue.type,
+        contentType: photo.mime,
         upsert: false,
       });
 
@@ -309,14 +303,14 @@ export async function uploadAndAssignWebsiteSlot(formData: FormData) {
       .publicUrl;
 
     const payload: TablesInsert<"media_assets"> = {
-      alt_text: altText ?? caption,
+      alt_text: resolvedAltText,
       asset_kind: "image",
       bucket: marketingMediaBucket,
       caption,
-      file_size_bytes: fileValue.size,
+      file_size_bytes: photo.bytes.length,
       id: mediaAssetId,
       metadata: { isFeatured: pageSlug === "home" },
-      mime_type: fileValue.type,
+      mime_type: photo.mime,
       original_filename: fileValue.name,
       public_url: publicUrl,
       source_kind: "upload",
@@ -463,7 +457,6 @@ export async function saveWebsitePageCopy(formData: FormData) {
 
       if (productId) {
         const productUpdate: TablesUpdate<"products"> = {
-          long_description: intro,
           min_lead_time_days: minLeadTimeDays,
           short_description: intro,
         };
@@ -521,7 +514,7 @@ export async function saveWebsitePageCopy(formData: FormData) {
     }
   } catch (error) {
     console.error("Unable to save website showcase copy.", error);
-    redirectWithParams(redirectTarget, "copy-error", { page: pageSlug });
+    redirectWithParams(redirectTarget, "save-error", { page: pageSlug });
   }
 
   revalidatePaths([
@@ -667,7 +660,7 @@ export async function curateGbpReviewAction(formData: FormData) {
     });
   } catch (error) {
     console.error("Unable to update curated Google review.", error);
-    redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+    redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
   }
 
   revalidatePaths(["/admin", websiteRedirectPath, "/admin/studio", "/admin/testimonials", "/"]);
@@ -691,7 +684,7 @@ export async function saveReviewRequestLinkAction(formData: FormData) {
     await saveGbpReviewRequestUrl(reviewRequestUrl);
   } catch (error) {
     console.error("Unable to save Google review request URL.", error);
-    redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+    redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
   }
 
   revalidatePaths([websiteRedirectPath, "/admin/studio"]);
@@ -736,7 +729,7 @@ export async function saveWebsiteTestimonialAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to update testimonial.", error);
-      redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+      redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
     }
   } else {
     const { error } = await supabase.from("testimonials").insert({
@@ -752,7 +745,7 @@ export async function saveWebsiteTestimonialAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to create testimonial.", error);
-      redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+      redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
     }
   }
 
@@ -790,7 +783,7 @@ export async function saveWebsiteFaqAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to update FAQ item.", error);
-      redirectWithParams(redirectTarget, "faq-error", { view: "faqs" });
+      redirectWithParams(redirectTarget, "save-error", { view: "faqs" });
     }
   } else {
     const { error } = await supabase.from("faq_items").insert({
@@ -803,7 +796,7 @@ export async function saveWebsiteFaqAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to create FAQ item.", error);
-      redirectWithParams(redirectTarget, "faq-error", { view: "faqs" });
+      redirectWithParams(redirectTarget, "save-error", { view: "faqs" });
     }
   }
 

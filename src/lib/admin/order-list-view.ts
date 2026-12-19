@@ -154,8 +154,9 @@ export function isActiveOrder(entry: Pick<OrderListViewEntry, "status">) {
 export function isAwaitingPaymentOrder(
   entry: Pick<OrderListViewEntry, "balanceDue" | "status"> & { paymentState?: string },
 ) {
+  // Finished orders that still owe money stay here so the balance is never hidden.
   return (
-    isActiveOrder(entry) &&
+    (isActiveOrder(entry) || isCompletedOrder(entry)) &&
     entry.balanceDue > 0 &&
     entry.paymentState !== "paid" &&
     entry.paymentState !== "refunded"

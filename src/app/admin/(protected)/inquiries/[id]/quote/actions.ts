@@ -168,6 +168,7 @@ function revalidateQuoteRoutes(inquiryId: string) {
     `/admin/inquiries/${inquiryId}`,
     quoteRedirect(inquiryId),
     "/admin/orders",
+    "/admin",
   ]);
 }
 
@@ -271,6 +272,14 @@ export async function finalizeQuoteDraft(formData: FormData) {
       safeDatabaseLog("finalize-draft", error);
       fail(inquiryId, "quote-finalize-error");
     }
+
+    // A finalized quote means the inquiry is quoted; only moves it forward, never back.
+    const { error: statusError } = await supabase
+      .from("inquiries")
+      .update({ status: "quoted" })
+      .eq("id", inquiryId)
+      .in("status", ["new", "reviewing"]);
+    if (statusError) safeDatabaseLog("finalize-mark-quoted", statusError);
 
     revalidateQuoteRoutes(inquiryId);
     redirectWithNotice(quoteRedirect(inquiryId), "quote-finalized");

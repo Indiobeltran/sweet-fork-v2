@@ -1,5 +1,9 @@
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { getStatusTransitionPatch } from "../admin/order-status.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { getOrderRelativeDateLabel } from "../admin/order-list-view.ts";
+// @ts-expect-error Node's strip-types test runner needs the .ts extension.
+import { formatBusinessDate } from "../business-time.ts";
 
 /**
  * "Update details" assistant: the only inquiry/order columns Claude may change.
@@ -79,6 +83,34 @@ const INQUIRY_MIRROR: Record<string, string> = {
   fulfillment_window: "delivery_window",
   internal_summary: "internal_summary",
 };
+
+// Plain words for stored values, matching the Board's stage names.
+const VALUE_LABELS: Record<string, string> = {
+  approved: "Quoted (approved)",
+  archived: "Archived",
+  cancelled: "Cancelled",
+  completed: "Picked up (done)",
+  confirmed: "Baking (confirmed)",
+  declined: "Declined",
+  delivery: "Delivery",
+  draft: "Quoted (draft)",
+  fulfilled: "Picked up",
+  "in-production": "Baking",
+  new: "New inquiry",
+  pickup: "Pickup",
+  quoted: "Quoted",
+  reviewing: "Inquiry (reviewing)",
+};
+
+/** "Sat, Dec 19 · tomorrow" for dates, plain labels for enum values, text as-is. */
+export function formatDetailValue(kind: FieldKind, value: string, today: string) {
+  if (!value) return value;
+  if (kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const day = formatBusinessDate(value, { day: "numeric", month: "short", weekday: "short" });
+    return `${day} · ${getOrderRelativeDateLabel(value, today)}`;
+  }
+  return kind === "enum" ? (VALUE_LABELS[value] ?? value) : value;
+}
 
 export const CONFIRM_MESSAGE = "Updates admin only, not Square; Forky will check.";
 

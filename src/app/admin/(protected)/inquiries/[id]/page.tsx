@@ -9,11 +9,12 @@ import {
   updateInquiryStatus,
 } from "@/app/admin/(protected)/inquiries/actions";
 import { createOrderFromInquiry } from "@/app/admin/(protected)/orders/actions";
+import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { UpdateDetailsLink } from "@/components/admin/assistant/update-details-link";
 import { CorrectionButton } from "@/components/admin/decisions/correction-button";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -26,12 +27,15 @@ import {
   type InquirySignalUrgency,
 } from "@/lib/admin/inquiries";
 import { getInquiryConversionData } from "@/lib/admin/orders";
+import { formatFriendlyDate } from "@/lib/admin/friendly-date";
 import {
   getOrderStatusClasses,
+  getOrderStatusLabel,
   getPaymentStatusClasses,
+  getPaymentStatusLabel,
 } from "@/lib/admin/order-workflow";
 import { BUSINESS_TIME_ZONE } from "@/lib/business-time";
-import { cn, formatDate, toTitleCase } from "@/lib/utils";
+import { cn, formatCurrency, toTitleCase } from "@/lib/utils";
 import type { Enums } from "@/types/supabase.generated";
 
 export const metadata = {
@@ -131,50 +135,35 @@ function DetailRow({
   );
 }
 
-function NoticeBanner({ notice }: { notice: string | undefined }) {
-  if (!notice) {
-    return null;
-  }
+const SUBMIT_PRIMARY =
+  "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-charcoal px-5 text-sm font-medium tracking-[0.02em] text-ivory shadow-soft transition hover:bg-charcoal/90 disabled:opacity-60";
 
-  const copyByNotice: Record<string, { className: string; text: string }> = {
-    "convert-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The inquiry could not be converted into an order. Please try again.",
-    },
-    "note-added": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Internal note saved.",
-    },
-    "note-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The note could not be saved. Please try again.",
-    },
-    "delete-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The inquiry could not be deleted. Please try again.",
-    },
-    "status-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The status change did not save. Please try again.",
-    },
-    "status-updated": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Inquiry status updated.",
-    },
-  };
-
-  const copy = copyByNotice[notice];
-
-  if (!copy) {
-    return null;
-  }
-
-  return (
-    <div className={`rounded-[1.6rem] border px-4 py-3 text-sm font-medium ${copy.className}`}>
-      {copy.text}
-    </div>
-  );
-}
+const INQUIRY_NOTICES = {
+  "convert-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "The order wasn't created. Nothing changed. Check the total and deposit, then try again.",
+  },
+  "note-added": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Internal note saved.",
+  },
+  "note-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That note didn't save. Nothing changed. Try again.",
+  },
+  "delete-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That didn't delete. Nothing changed. Try again.",
+  },
+  "status-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "The status didn't save. Nothing changed. Try again.",
+  },
+  "status-updated": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Inquiry status updated.",
+  },
+};
 
 /** "pinterest.com/pin/123…" so the reference reads as a real link at a glance. */
 function formatReferenceLinkText(url: string): string {
@@ -274,7 +263,7 @@ export default async function AdminInquiryDetailPage({
         <div className="min-w-0 space-y-3">
           <Link
             href="/admin/inquiries"
-            className="inline-flex items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
+            className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
           >
             ← Back to inquiries
           </Link>
@@ -293,8 +282,8 @@ export default async function AdminInquiryDetailPage({
               {detail.contact.customerName}
             </h1>
             <p className={cn("mt-2 text-sm leading-7 text-charcoal/66", compactTextClass)}>
-              {detail.event.eventType} on {formatDate(detail.event.eventDate)} via{" "}
-              {detail.event.fulfillmentMethod === "delivery" ? "delivery" : "pickup"}
+              {detail.event.eventType} · {formatFriendlyDate(detail.event.eventDate)} ·{" "}
+              {detail.event.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
             </p>
             <p className="mt-1 text-sm font-medium text-charcoal/70">
               {detail.items.length} {detail.items.length === 1 ? "item" : "items"} requested
@@ -310,12 +299,14 @@ export default async function AdminInquiryDetailPage({
             {formatDateTime(detail.submittedAt)}
           </p>
           <p className={cn("mt-2 text-sm text-charcoal/60", compactTextClass)}>
-            Estimate: {detail.estimatedLabel ?? "Still to be set"}
+            {finalizedQuote
+              ? `Quoted ${formatCurrency(finalizedQuote.totalAmount)} · deposit ${formatCurrency(finalizedQuote.depositDueAmount)}`
+              : `Estimate: ${detail.estimatedLabel ?? "Still to be set"}`}
           </p>
         </div>
       </div>
 
-      <NoticeBanner notice={notice} />
+      <AdminNoticeBanner notice={notice} notices={INQUIRY_NOTICES} />
 
       <div className="flex flex-wrap gap-2">
         <UpdateDetailsLink id={detail.id} type="inquiry" />
@@ -332,10 +323,10 @@ export default async function AdminInquiryDetailPage({
                 </p>
                 <div className="mt-4">
                   <DetailRow label="Occasion" value={detail.event.eventType} />
-                  <DetailRow label="Date" value={formatDate(detail.event.eventDate)} />
+                  <DetailRow label="Date" value={formatFriendlyDate(detail.event.eventDate)} />
                   <DetailRow label="Time" value={detail.event.eventTime ?? "Not shared"} />
                   <DetailRow
-                    label="Fulfillment"
+                    label="Pickup or delivery"
                     value={toTitleCase(detail.event.fulfillmentMethod)}
                   />
                   <DetailRow
@@ -495,7 +486,7 @@ export default async function AdminInquiryDetailPage({
                 href={`/admin/inquiries/${detail.id}/quote`}
                 className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full bg-charcoal px-5 py-2 text-center text-sm font-medium text-ivory shadow-soft transition hover:bg-charcoal/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-charcoal"
               >
-                Build quote
+                {finalizedQuote ? "View quote" : "Build quote"}
               </Link>
               <a
                 href="#convert-to-order"
@@ -524,13 +515,9 @@ export default async function AdminInquiryDetailPage({
                 </Select>
               </div>
 
-              <Button
-                type="submit"
-                variant="secondary"
-                className="w-full border-charcoal/15 bg-white text-charcoal hover:bg-charcoal/5 sm:w-auto"
-              >
+              <SubmitButton className="inline-flex h-12 w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 text-sm font-medium text-charcoal transition hover:bg-charcoal/5 disabled:opacity-60 sm:w-auto">
                 Save status
-              </Button>
+              </SubmitButton>
             </form>
           </SectionCard>
 
@@ -560,9 +547,7 @@ export default async function AdminInquiryDetailPage({
                   />
                   Pin this note near the top
                 </label>
-                <Button type="submit" className="w-full sm:w-auto">
-                  Save note
-                </Button>
+                <SubmitButton className={`${SUBMIT_PRIMARY} w-full sm:w-auto`}>Save note</SubmitButton>
               </div>
             </form>
 
@@ -657,12 +642,12 @@ export default async function AdminInquiryDetailPage({
                   <span
                     className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${getOrderStatusClasses(conversion.existingOrder.status)}`}
                   >
-                    {toTitleCase(conversion.existingOrder.status)}
+                    {getOrderStatusLabel(conversion.existingOrder.status)}
                   </span>
                   <span
                     className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${getPaymentStatusClasses(conversion.existingOrder.paymentStatus)}`}
                   >
-                    {toTitleCase(conversion.existingOrder.paymentStatus)}
+                    {getPaymentStatusLabel(conversion.existingOrder.paymentStatus)}
                   </span>
                 </div>
                 <p className={cn("mt-4 text-sm leading-8 text-charcoal/70", userTextClass)}>
@@ -862,13 +847,13 @@ export default async function AdminInquiryDetailPage({
                       </div>
                     </div>
 
-                    <Button
-                      type="submit"
-                      className="max-w-full text-center"
+                    <SubmitButton
+                      className={`${SUBMIT_PRIMARY} max-w-full text-center`}
                       disabled={Boolean(finalizedQuoteIssue)}
+                      pendingLabel="Creating order…"
                     >
                       Create order from inquiry
-                    </Button>
+                    </SubmitButton>
                   </form>
                 </div>
               </details>

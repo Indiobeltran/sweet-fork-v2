@@ -68,7 +68,7 @@ export function AdminAccountMenu({ admin }: Readonly<AdminAccountMenuProps>) {
         aria-haspopup="dialog"
         aria-label={isOpen ? "Close account menu" : "Open account menu"}
         onClick={() => setIsOpen((currentValue) => !currentValue)}
-        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] p-1 text-left transition active:scale-[0.97] sm:pr-2.5"
+        className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] p-1 text-left transition active:scale-[0.97] sm:pr-2.5"
       >
         <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ink-primary)] text-[11px] font-semibold tracking-[0.04em] text-[var(--bg-canvas)]">
           {initials}

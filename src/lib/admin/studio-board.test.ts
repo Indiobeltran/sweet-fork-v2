@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getStageMoveUndoTarget, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getPickupPayOffer, getStageMoveUndoTarget, isPickupPayMethod, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -1115,11 +1115,63 @@ describe("Today / Next up card", () => {
     assert.equal(groups[0].rows.length, 1);
   });
 
+  it("lists past-date Baking orders first as Overdue, with the balance still due", () => {
+    const groups = build([], [
+      makeOrder({ event_date: "2026-12-02", id: "ord-late", status: "confirmed" }),
+      makeOrder({ event_date: "2026-12-04", id: "ord-today", status: "confirmed" }),
+    ]);
+
+    assert.deepEqual(groups.map((group) => group.key), ["overdue", "today"]);
+    assert.equal(groups[0].label, "Overdue");
+    assert.deepEqual(groups[0].rows.map((row) => row.ticketId), ["ord:ord-late"]);
+    assert.match(groups[0].rows[0].summary, /^2d past date · .* · \$\d[\d,.]* due$/);
+    assert.match(groups[1].rows[0].summary, / due$/);
+  });
+
+  it("leaves the balance off when nothing is owed and dates inquiry rows", () => {
+    const groups = build(
+      [makeInquiry({ customer_name: "Ivy Inquiry", event_date: "2026-12-19", id: "inq-new" })],
+      [makeOrder({ balance_due_amount: 0, event_date: "2026-12-04", id: "ord-paid", payment_status: "paid", status: "confirmed", total_amount: 0 })],
+    );
+
+    assert.doesNotMatch(groups[0].rows[0].summary, /due/);
+    assert.match(groups[1].rows[0].summary, /Sat, Dec 19$/);
+  });
+
+  it("shows at most 3 rows per group and counts the rest", () => {
+    const orders = ["a", "b", "c", "d", "e"].map((id) => makeOrder({ event_date: "2026-12-04", id: `ord-${id}`, status: "confirmed" }));
+    const [today] = build([], orders);
+
+    assert.equal(today.rows.length, 3);
+    assert.equal(today.hiddenCount, 2);
+  });
+
   it("returns nothing when no ticket needs her", () => {
     assert.deepEqual(build([], []), []);
     assert.deepEqual(
       build([], [makeOrder({ event_date: "2026-12-20", id: "ord-later", status: "confirmed" })]),
       [],
     );
+  });
+});
+
+describe("pickup pay offer", () => {
+  const baking = { balanceDueAmount: 85, kind: "order" as const, orderId: "o1", stage: "baking" as const };
+
+  it("offers the remaining balance on a Baking order", () => {
+    assert.deepEqual(getPickupPayOffer(baking), { amount: 85, label: "Paid $85 at pickup" });
+    assert.equal(getPickupPayOffer({ ...baking, balanceDueAmount: 42.5 })?.label, "Paid $42.50 at pickup");
+  });
+
+  it("offers nothing when paid, not baking, or not an order", () => {
+    assert.equal(getPickupPayOffer({ ...baking, balanceDueAmount: 0 }), null);
+    assert.equal(getPickupPayOffer({ ...baking, stage: "quoted" }), null);
+    assert.equal(getPickupPayOffer({ ...baking, kind: "inquiry", orderId: null }), null);
+  });
+
+  it("only accepts Cash, Venmo or Card", () => {
+    assert.ok(isPickupPayMethod("venmo"));
+    assert.ok(!isPickupPayMethod("invoice"));
+    assert.ok(!isPickupPayMethod(undefined));
   });
 });

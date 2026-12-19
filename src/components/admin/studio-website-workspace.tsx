@@ -33,6 +33,8 @@ import {
   syncGbpReviewsAction,
   uploadAndAssignWebsiteSlot,
 } from "@/app/admin/(protected)/website/actions";
+import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
+import { SubmitButton } from "@/components/admin/submit-button";
 import type { SyncedGbpReview } from "@/lib/admin/gbp-reviews";
 import type { MediaLibraryAsset } from "@/lib/admin/site-management";
 import { formatDate } from "@/lib/utils";
@@ -126,7 +128,10 @@ type StudioWebsiteWorkspaceProps = {
 };
 
 const NOTICE_MESSAGES: Record<string, { message: string; tone: "ok" | "warn" }> = {
-  "copy-error": { message: "Please enter both a headline and intro before saving.", tone: "warn" },
+  "copy-error": {
+    message: "Add a headline (4+ characters) and an intro (8+ characters), then save again.",
+    tone: "warn",
+  },
   "copy-saved": { message: "Live page copy, lead time, and starting price saved.", tone: "ok" },
   "faq-error": { message: "Please provide both a question and answer.", tone: "warn" },
   "faq-saved": { message: "FAQ updated on the public FAQ page.", tone: "ok" },
@@ -140,7 +145,7 @@ const NOTICE_MESSAGES: Record<string, { message: string; tone: "ok" | "warn" }> 
   },
   "gbp-sync-error": {
     message:
-      "Google Business Profile API credentials are not yet active. Use Paste JSON below while approval is pending.",
+      "Google isn't connected yet. Ask Brandon, or paste the reviews below for now.",
     tone: "warn",
   },
   "gbp-synced": {
@@ -152,16 +157,32 @@ const NOTICE_MESSAGES: Record<string, { message: string; tone: "ok" | "warn" }> 
     message: "Unsupported image format. Please choose a JPG, PNG, or WebP photo.",
     tone: "warn",
   },
-  "media-too-large": { message: "That image exceeds the maximum file size limit.", tone: "warn" },
+  "media-too-large": { message: "That photo is too big. Choose one under 10 MB (max 10 MB).", tone: "warn" },
   "photo-uploaded": { message: "New photo uploaded and placed into the frame.", tone: "ok" },
-  "review-error": { message: "Could not save review update. Ensure the quote is at least 10 characters.", tone: "warn" },
+  "review-error": {
+    message: "Add a name and a quote of at least 8 characters (10 for a new quote), then save again.",
+    tone: "warn",
+  },
   "review-link-saved": { message: "Google review request link updated for CRM text messages.", tone: "ok" },
   "review-published": { message: "Review excerpt published to the homepage carousel.", tone: "ok" },
   "review-saved": { message: "Carousel quote and client link saved.", tone: "ok" },
   "review-unpublished": { message: "Removed review from the live homepage carousel.", tone: "ok" },
+  "save-error": { message: "That didn't save. Nothing changed. Try again.", tone: "warn" },
   "slot-error": { message: "Unable to update that showcase frame.", tone: "warn" },
   "slot-updated": { message: "Showcase frame updated on the live site.", tone: "ok" },
 };
+
+const NOTICE_BANNERS = Object.fromEntries(
+  Object.entries(NOTICE_MESSAGES).map(([key, { message, tone }]) => [
+    key,
+    {
+      className: `border-[color:var(--hairline)] text-[var(--ink-primary)] ${
+        tone === "ok" ? "bg-[var(--brand-sage-soft)]" : "bg-[var(--brand-rose-soft)]"
+      }`,
+      text: message,
+    },
+  ]),
+);
 
 function FiveStarSvgBadge({ rating = 5 }: { rating?: number }) {
   const clamped = Math.min(5, Math.max(1, Math.round(rating)));
@@ -226,13 +247,18 @@ function GbpReviewCard({
             {formatDate(review.createTime)}
             {review.orderSummary ? ` · ${review.orderSummary}` : ""}
           </p>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            {/* Mirrors buildGbpAttributionRole (gbp-reviews.ts is server-only). */}
+            Shows on your site as: {Math.min(5, Math.max(1, Math.round(review.starRating)))}-Star Google Review
+            {review.orderSummary ? ` · ${review.orderSummary.split(" · ")[0]}` : ""}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {selectedCustomerId ? (
             <Link
               href={`/admin/studio?client=${encodeURIComponent(selectedCustomerId)}`}
-              className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+              className="btn-soft !px-3 !py-1 text-xs"
             >
               <UserCheck className="h-3.5 w-3.5 text-[var(--brand-gold-deep)]" strokeWidth={1.75} />
               <span>{selectedCustomer?.fullName ?? review.customerName ?? "Linked Client"}</span>
@@ -314,20 +340,20 @@ function GbpReviewCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <button type="submit" name="intent" value="save" className="btn-soft">
+          <SubmitButton pendingLabel="Saving…" name="intent" value="save" className="btn-soft">
             Save Quote
-          </button>
+          </SubmitButton>
           {isPublished ? (
-            <button type="submit" name="intent" value="unpublish" className="btn-soft">
+            <SubmitButton pendingLabel="Saving…" name="intent" value="unpublish" className="btn-soft">
               Unpublish
-            </button>
+            </SubmitButton>
           ) : (
-            <button type="submit" name="intent" value="publish" className="btn-island">
+            <SubmitButton pendingLabel="Saving…" name="intent" value="publish" className="btn-island">
               <span className="btn-island-circle" aria-hidden="true">
                 <Check className="h-3.5 w-3.5" strokeWidth={2} />
               </span>
               <span>Publish to Carousel</span>
-            </button>
+            </SubmitButton>
           )}
         </div>
       </form>
@@ -357,6 +383,8 @@ export function StudioWebsiteWorkspace({
   const [activeSwapSlot, setActiveSwapSlot] = useState<BentoFrameSlot | null>(null);
   const [swapCategoryFilter, setSwapCategoryFilter] = useState<string>("all");
   const [swapSearch, setSwapSearch] = useState<string>("");
+  // Tapping a thumbnail only selects it; the live site changes on "Use this photo".
+  const [pickedAssetId, setPickedAssetId] = useState<string | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string>("");
 
   const swapDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -380,6 +408,7 @@ export function StudioWebsiteWorkspace({
     setActiveSwapSlot(slot);
     setSwapCategoryFilter(currentPage.categoryId ?? "all");
     setSwapSearch("");
+    setPickedAssetId(null);
     setUploadFileName("");
     const dialog = swapDialogRef.current;
     if (dialog && !dialog.open) {
@@ -432,8 +461,6 @@ export function StudioWebsiteWorkspace({
     [testimonials, publishedTestimonialIdsFromGbp],
   );
 
-  const noticeInfo = notice ? NOTICE_MESSAGES[notice] ?? null : null;
-
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-3 pb-28 pt-2 sm:px-5">
       {/* Studio Header & Segmented View Switcher */}
@@ -448,7 +475,7 @@ export function StudioWebsiteWorkspace({
         <div
           role="tablist"
           aria-label="Website Studio views"
-          className="well-tray inline-flex flex-wrap items-center gap-1 !rounded-full !p-1.5"
+          className="no-scrollbar flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto"
         >
           {(
             [
@@ -465,10 +492,10 @@ export function StudioWebsiteWorkspace({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveView(tab.key)}
-                className={`rounded-full px-3.5 py-2 text-sm font-medium transition ${
+                className={`inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold transition ${
                   selected
-                    ? "bg-[var(--bg-card)] text-[var(--ink-primary)] shadow-sm"
-                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    ? "border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-canvas)]"
+                    : "border-[var(--hairline-strong)] bg-[var(--bg-card)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 {tab.label}
@@ -478,18 +505,7 @@ export function StudioWebsiteWorkspace({
         </div>
       </header>
 
-      {noticeInfo ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
-            noticeInfo.tone === "ok"
-              ? "border-[color:var(--hairline)] bg-[var(--brand-sage-soft)] text-[var(--ink-primary)]"
-              : "border-[color:var(--hairline)] bg-[var(--brand-rose-soft)] text-[var(--ink-primary)]"
-          }`}
-        >
-          <span>{noticeInfo.message}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice ?? undefined} notices={NOTICE_BANNERS} />
 
       {/* =====================================================================
           SEGMENT 1: SHOWCASE & COPY (Asymmetric 12-Col Bento + Inline Copy)
@@ -508,8 +524,8 @@ export function StudioWebsiteWorkspace({
                     onClick={() => setActivePageSlug(page.slug)}
                     className={
                       isCurrent
-                        ? "btn-island !min-h-9 !px-4 !py-1.5 text-sm"
-                        : "btn-soft !min-h-9 !px-3.5 !py-1.5 text-sm"
+                        ? "btn-island !px-4 !py-1.5 text-sm"
+                        : "btn-soft !px-3.5 !py-1.5 text-sm"
                     }
                   >
                     {page.label}
@@ -522,18 +538,18 @@ export function StudioWebsiteWorkspace({
               href={currentPage.livePath}
               target="_blank"
               rel="noreferrer"
-              className="btn-soft !min-h-9 !px-3.5 !py-1.5 text-xs"
+              className="btn-soft !px-3.5 !py-1.5 text-xs"
             >
-              <span>Preview {currentPage.livePath}</span>
+              <span>View live page</span>
               <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" strokeWidth={1.75} />
             </Link>
           </div>
 
-          {/* Asymmetric 12-Column Bento Visual Artboard */}
+          {/* Page photo frames */}
           <div className="well-tray space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1">
               <div>
-                <h2 className="studio-h2">{currentPage.label} Visual Artboard</h2>
+                <h2 className="studio-h2">{currentPage.label} photos</h2>
                 <p className="text-xs text-[var(--ink-secondary)]">
                   Tap any frame to swap from your library or upload straight from your camera roll.
                 </p>
@@ -782,13 +798,16 @@ export function StudioWebsiteWorkspace({
               </div>
             </div>
 
-            <div className="flex items-center justify-end">
-              <button type="submit" className="btn-island">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <p className="text-sm text-[var(--ink-secondary)]">
+                Saving updates your live site right away.
+              </p>
+              <SubmitButton pendingLabel="Saving…" className="btn-island">
                 <span className="btn-island-circle" aria-hidden="true">
                   <Check className="h-3.5 w-3.5" strokeWidth={2} />
                 </span>
                 <span>Save {currentPage.label} Changes</span>
-              </button>
+              </SubmitButton>
             </div>
           </form>
         </section>
@@ -824,12 +843,12 @@ export function StudioWebsiteWorkspace({
 
                 <form action={syncGbpReviewsAction}>
                   <input type="hidden" name="redirectTo" value="/admin/website?view=reviews" />
-                  <button type="submit" className="btn-island">
+                  <SubmitButton pendingLabel="Syncing…" className="btn-island">
                     <span className="btn-island-circle" aria-hidden="true">
                       <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
                     </span>
                     <span>Sync Google Business Profile</span>
-                  </button>
+                  </SubmitButton>
                 </form>
               </div>
 
@@ -849,9 +868,9 @@ export function StudioWebsiteWorkspace({
                       placeholder="https://g.page/r/..."
                       className="field-input"
                     />
-                    <button type="submit" className="btn-soft shrink-0">
+                    <SubmitButton pendingLabel="Saving…" className="btn-soft shrink-0">
                       Save Link
-                    </button>
+                    </SubmitButton>
                   </div>
                 </div>
               </form>
@@ -882,9 +901,9 @@ export function StudioWebsiteWorkspace({
                     required
                   />
                   <div className="flex justify-end">
-                    <button type="submit" className="btn-island">
+                    <SubmitButton pendingLabel="Importing…" className="btn-island">
                       Import & Match Reviews
-                    </button>
+                    </SubmitButton>
                   </div>
                 </form>
               </details>
@@ -907,7 +926,9 @@ export function StudioWebsiteWorkspace({
                 ))}
               </div>
             </div>
-          ) : null}
+          ) : (
+            <p className="pass-card py-6 text-center text-sm text-[var(--ink-secondary)]">No reviews yet.</p>
+          )}
 
           {/* Existing Testimonials Carousel Items */}
           <div className="space-y-3">
@@ -950,7 +971,7 @@ export function StudioWebsiteWorkspace({
                     {item.customerId ? (
                       <Link
                         href={`/admin/studio?client=${encodeURIComponent(item.customerId)}`}
-                        className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                        className="btn-soft !px-3 !py-1 text-xs"
                       >
                         <UserCheck
                           className="h-3.5 w-3.5 text-[var(--brand-gold-deep)]"
@@ -1025,17 +1046,17 @@ export function StudioWebsiteWorkspace({
                   </div>
 
                   <div className="flex flex-wrap justify-end gap-2">
-                    <button type="submit" name="intent" value="save" className="btn-soft">
+                    <SubmitButton pendingLabel="Saving…" name="intent" value="save" className="btn-soft">
                       Save Changes
-                    </button>
+                    </SubmitButton>
                     {item.isPublished ? (
-                      <button type="submit" name="intent" value="unpublish" className="btn-soft">
+                      <SubmitButton pendingLabel="Saving…" name="intent" value="unpublish" className="btn-soft">
                         Unpublish
-                      </button>
+                      </SubmitButton>
                     ) : (
-                      <button type="submit" name="intent" value="publish" className="btn-island">
+                      <SubmitButton pendingLabel="Saving…" name="intent" value="publish" className="btn-island">
                         Publish to Carousel
-                      </button>
+                      </SubmitButton>
                     )}
                   </div>
                 </form>
@@ -1097,9 +1118,9 @@ export function StudioWebsiteWorkspace({
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button type="submit" name="intent" value="publish" className="btn-island">
+                  <SubmitButton pendingLabel="Publishing…" name="intent" value="publish" className="btn-island">
                     Publish Quote
-                  </button>
+                  </SubmitButton>
                 </div>
               </form>
             </details>
@@ -1153,9 +1174,9 @@ export function StudioWebsiteWorkspace({
                 href="/faq"
                 target="_blank"
                 rel="noreferrer"
-                className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                className="btn-soft !px-3 !py-1 text-xs"
               >
-                <span>View /faq</span>
+                <span>View live FAQ page</span>
                 <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" strokeWidth={1.75} />
               </Link>
             </div>
@@ -1216,9 +1237,9 @@ export function StudioWebsiteWorkspace({
                   </div>
 
                   <div className="flex justify-end">
-                    <button type="submit" className="btn-soft">
+                    <SubmitButton pendingLabel="Saving…" className="btn-soft">
                       Save Answer
-                    </button>
+                    </SubmitButton>
                   </div>
                 </form>
               ))}
@@ -1283,9 +1304,9 @@ export function StudioWebsiteWorkspace({
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button type="submit" className="btn-island">
+                  <SubmitButton pendingLabel="Publishing…" className="btn-island">
                     Publish FAQ
-                  </button>
+                  </SubmitButton>
                 </div>
               </form>
             </details>
@@ -1317,7 +1338,7 @@ export function StudioWebsiteWorkspace({
               <button
                 type="button"
                 onClick={closePhotoSwapper}
-                className="btn-soft !h-9 !min-h-9 !w-9 !p-0"
+                className="btn-soft !h-11 !min-h-11 !w-11 !p-0"
                 aria-label="Close photo swapper"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
@@ -1389,12 +1410,12 @@ export function StudioWebsiteWorkspace({
                       </div>
                     </div>
                     <div className="flex justify-end">
-                      <button type="submit" className="btn-island">
+                      <SubmitButton pendingLabel="Uploading…" className="btn-island">
                         <span className="btn-island-circle" aria-hidden="true">
                           <Check className="h-3.5 w-3.5" strokeWidth={2} />
                         </span>
                         <span>Upload & Place in Frame</span>
-                      </button>
+                      </SubmitButton>
                     </div>
                   </div>
                 ) : null}
@@ -1424,8 +1445,8 @@ export function StudioWebsiteWorkspace({
                     onClick={() => setSwapCategoryFilter("all")}
                     className={
                       swapCategoryFilter === "all"
-                        ? "btn-island !min-h-8 !px-3 !py-1 text-xs"
-                        : "btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                        ? "btn-island !px-3 !py-1 text-xs"
+                        : "btn-soft !px-3 !py-1 text-xs"
                     }
                   >
                     All Photos ({websiteAssets.length})
@@ -1439,8 +1460,8 @@ export function StudioWebsiteWorkspace({
                         onClick={() => setSwapCategoryFilter(cat.id)}
                         className={
                           swapCategoryFilter === cat.id
-                            ? "btn-island !min-h-8 !px-3 !py-1 text-xs"
-                            : "btn-soft !min-h-8 !px-3 !py-1 text-xs"
+                            ? "btn-island !px-3 !py-1 text-xs"
+                            : "btn-soft !px-3 !py-1 text-xs"
                         }
                       >
                         {cat.name}
@@ -1452,30 +1473,19 @@ export function StudioWebsiteWorkspace({
                   <div className="grid max-h-[42dvh] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
                     {filteredSwapAssets.map((asset) => {
                       const isCurrentAsset = activeSwapSlot.assetId === asset.id;
+                      const isPicked = pickedAssetId === asset.id;
                       return (
-                        <form key={asset.id} action={assignWebsiteBentoSlot}>
-                          <input
-                            type="hidden"
-                            name="redirectTo"
-                            value={`/admin/website?page=${currentPage.slug}`}
-                          />
-                          <input type="hidden" name="pageSlug" value={currentPage.slug} />
-                          <input
-                            type="hidden"
-                            name="placementKey"
-                            value={activeSwapSlot.placementKey}
-                          />
-                          <input
-                            type="hidden"
-                            name="slotIndex"
-                            value={activeSwapSlot.slotIndex}
-                          />
-                          <input type="hidden" name="mediaAssetId" value={asset.id} />
-
                           <button
-                            type="submit"
+                            key={asset.id}
+                            type="button"
+                            aria-pressed={isPicked}
+                            onClick={() => setPickedAssetId(asset.id)}
                             className={`bento-media relative aspect-square w-full text-left ${
-                              isCurrentAsset ? "ring-2 ring-[var(--brand-gold)]" : ""
+                              isPicked
+                                ? "ring-4 ring-[var(--brand-gold)]"
+                                : isCurrentAsset
+                                  ? "ring-2 ring-[var(--hairline)]"
+                                  : ""
                             }`}
                           >
                             {asset.previewUrl ? (
@@ -1496,19 +1506,44 @@ export function StudioWebsiteWorkspace({
                               className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"
                               aria-hidden="true"
                             />
-                            {isCurrentAsset ? (
+                            {isPicked ? (
                               <span className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-gold)] text-[#1F1914]">
                                 <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
                               </span>
                             ) : null}
                             <span className="absolute bottom-2 left-2 right-2 truncate text-xs font-medium text-white">
+                              {isCurrentAsset ? "Now on site · " : ""}
                               {asset.caption || asset.filename}
                             </span>
                           </button>
-                        </form>
                       );
                     })}
                   </div>
+                ) : null}
+                {filteredSwapAssets.length > 0 ? (
+                  <form
+                    action={assignWebsiteBentoSlot}
+                    className="sticky bottom-0 space-y-2 border-t border-[color:var(--hairline)] bg-[var(--bg-card)] pt-3"
+                  >
+                    <input type="hidden" name="redirectTo" value={`/admin/website?page=${currentPage.slug}`} />
+                    <input type="hidden" name="pageSlug" value={currentPage.slug} />
+                    <input type="hidden" name="placementKey" value={activeSwapSlot.placementKey} />
+                    <input type="hidden" name="slotIndex" value={activeSwapSlot.slotIndex} />
+                    <input type="hidden" name="mediaAssetId" value={pickedAssetId ?? ""} />
+                    <p className="text-sm text-[var(--ink-secondary)]">
+                      Nothing changes until you tap Use this photo.
+                    </p>
+                    <SubmitButton
+                      pendingLabel="Saving…"
+                      disabled={!pickedAssetId || pickedAssetId === activeSwapSlot.assetId}
+                      className="btn-island w-full justify-center"
+                    >
+                      <span className="btn-island-circle" aria-hidden="true">
+                        <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                      </span>
+                      <span>Use this photo</span>
+                    </SubmitButton>
+                  </form>
                 ) : (
                   <p className="rounded-2xl border border-[color:var(--hairline)] bg-[var(--bg-inset)] py-8 text-center text-sm text-[var(--ink-muted)]">
                     No photos match that filter. Try “All Photos” or upload a new image above.

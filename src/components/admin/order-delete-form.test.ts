@@ -15,7 +15,7 @@ describe("order delete form source", () => {
   it("identifies the record with its full UUID and safe order label", () => {
     assert.match(source, /orderId/);
     assert.match(source, /safeOrderLabel/);
-    assert.match(source, /Full UUID/);
+    assert.match(source, /Order ID/);
   });
 
   it("keeps ineligible or duplicate submissions blocked", () => {

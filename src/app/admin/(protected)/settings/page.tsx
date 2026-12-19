@@ -2,14 +2,13 @@ import { saveAdminSetting } from "@/app/admin/(protected)/settings/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
-import { Button } from "@/components/ui/button";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   getSettingsAdminData,
-  launchReadinessSections,
   type ManagedAdminSetting,
 } from "@/lib/admin/settings";
 
@@ -136,7 +135,7 @@ function SettingCard({ setting }: Readonly<{ setting: ManagedAdminSetting }>) {
           </div>
         ) : null}
 
-        <Button type="submit">Save {setting.definition.label.toLowerCase()}</Button>
+        <SubmitButton className="btn-island">Save {setting.definition.label.toLowerCase()}</SubmitButton>
       </form>
     </article>
   );
@@ -192,34 +191,6 @@ export default async function AdminSettingsPage({ searchParams }: AdminSettingsP
         </AdminSectionCard>
       ))}
 
-      <AdminSectionCard
-        title="Launch readiness"
-        description="Operational notes for launch and handoff."
-        collapsible
-        defaultOpen={false}
-      >
-        <div className="grid gap-5 xl:grid-cols-3">
-          {launchReadinessSections.map((section) => (
-            <article
-              key={section.title}
-              className="rounded-[1.7rem] border border-charcoal/10 bg-paper p-5"
-            >
-              <h3 className="font-serif text-2xl tracking-[-0.03em] text-charcoal">{section.title}</h3>
-              <ul className="mt-4 space-y-3 text-sm leading-7 text-charcoal/64">
-                {section.items.map((item) => (
-                  <li key={item} className="rounded-2xl border border-charcoal/8 bg-white/80 px-4 py-3">
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </article>
-          ))}
-        </div>
-
-        <div className="mt-5 rounded-[1.6rem] border border-charcoal/10 bg-white/80 px-5 py-4 text-sm leading-7 text-charcoal/64">
-          A matching repo note lives in <code>docs/phase-8-launch-readiness.md</code> for a fuller handoff outside the admin UI.
-        </div>
-      </AdminSectionCard>
     </div>
   );
 }

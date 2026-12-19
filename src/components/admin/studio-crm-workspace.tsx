@@ -28,6 +28,7 @@ import {
   saveStudioClientProfile,
   toggleStudioClientReviewedAction,
 } from "@/app/admin/(protected)/studio/actions";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { formatDate, toTitleCase } from "@/lib/utils";
 import type { Enums } from "@/types/supabase.generated";
 
@@ -124,7 +125,7 @@ type StudioCrmWorkspaceProps = {
 
 const STUDIO_NOTICES: Record<string, { message: string; tone: "ok" | "warn" }> = {
   "client-created": {
-    message: "Client added to your Boutique Client Book.",
+    message: "Client added.",
     tone: "ok",
   },
   "client-error": {
@@ -266,6 +267,19 @@ export function StudioCrmWorkspace({
   }, [clients, activeFilter, searchQuery]);
 
   const noticeInfo = notice ? STUDIO_NOTICES[notice] ?? null : null;
+  const [noticeVisible, setNoticeVisible] = useState(true);
+
+  useEffect(() => {
+    if (!notice) return;
+    // Same as AdminNoticeBanner: a refresh or bookmark must not replay the message.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("notice")) {
+      url.searchParams.delete("notice");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+    const timer = window.setTimeout(() => setNoticeVisible(false), noticeInfo?.tone === "warn" ? 10000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice, noticeInfo?.tone]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-3 pb-28 pt-2 sm:px-5">
@@ -281,18 +295,17 @@ export function StudioCrmWorkspace({
         </span>
       </header>
 
-      {noticeInfo ? (
-        <div
-          role="status"
-          className={`rounded-2xl border border-[color:var(--hairline)] px-4 py-3 text-sm ${
-            noticeInfo.tone === "ok"
-              ? "bg-[var(--brand-sage-soft)] text-[var(--ink-primary)]"
-              : "bg-[var(--brand-rose-soft)] text-[var(--ink-primary)]"
-          }`}
-        >
-          {noticeInfo.message}
-        </div>
-      ) : null}
+      {/* Save feedback: a short toast above the dock so it is seen wherever she scrolled. */}
+      <div aria-live="polite" className="board-move-toast" role="status">
+        {noticeInfo && noticeVisible ? (
+          <div
+            className="flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium"
+            style={{ background: "var(--ink-primary)", boxShadow: "var(--shadow-dock)", color: "var(--bg-canvas)" }}
+          >
+            {noticeInfo.message}
+          </div>
+        ) : null}
+      </div>
 
       {/* =====================================================================
           1. REVENUE PULSE STRIP (3-Tile .well-tray)
@@ -316,7 +329,7 @@ export function StudioCrmWorkspace({
       {/* =====================================================================
           2. BOUTIQUE CLIENT BOOK (Full Bakery CRM)
           ===================================================================== */}
-      <section className="space-y-4" aria-label="Boutique Client Book">
+      <section className="space-y-4" aria-label="Client book">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1 lg:max-w-md">
             <Search
@@ -361,8 +374,8 @@ export function StudioCrmWorkspace({
                   onClick={() => setActiveFilter(pill.key)}
                   className={
                     active
-                      ? "btn-island !min-h-9 !px-3.5 !py-1.5 text-xs"
-                      : "btn-soft !min-h-9 !px-3.5 !py-1.5 text-xs"
+                      ? "btn-island !px-3.5 !py-1.5 text-xs"
+                      : "btn-soft !px-3.5 !py-1.5 text-xs"
                   }
                 >
                   {pill.label}
@@ -451,12 +464,12 @@ export function StudioCrmWorkspace({
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="submit" className="btn-island">
+              <SubmitButton pendingLabel="Saving…" className="btn-island">
                 <span className="btn-island-circle" aria-hidden="true">
                   <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                 </span>
                 <span>Save to Client Book</span>
-              </button>
+              </SubmitButton>
             </div>
           </form>
         </details>
@@ -539,7 +552,17 @@ export function StudioCrmWorkspace({
         ) : (
           <div className="pass-card py-12 text-center">
             <p className="text-sm text-[var(--ink-secondary)]">
-              No clients match your search or filter.
+              No matches.{" "}
+              <button
+                type="button"
+                className="min-h-11 font-semibold text-[var(--ink-primary)] underline underline-offset-4"
+                onClick={() => {
+                  setSearchQuery("");
+                  setActiveFilter("all");
+                }}
+              >
+                Clear search
+              </button>
             </p>
           </div>
         )}
@@ -553,10 +576,10 @@ export function StudioCrmWorkspace({
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] [&::-webkit-details-marker]:hidden">
             <span className="inline-flex items-center gap-2">
               <Settings className="h-4 w-4 text-[var(--ink-muted)]" strokeWidth={1.75} />
-              <span>System & Access</span>
+              <span>Team & sign-in</span>
             </span>
             <span className="inline-flex items-center gap-1 text-xs text-[var(--ink-muted)]">
-              <span>Roles, Webhooks & Engine Calibration</span>
+              <span>Team, messages, pricing, totals</span>
               <ChevronDown
                 className="h-4 w-4 transition-transform group-open:rotate-180"
                 strokeWidth={1.75}
@@ -567,22 +590,22 @@ export function StudioCrmWorkspace({
           <div className="mt-2.5 flex flex-wrap gap-2 border-t border-[color:var(--hairline)] px-2 pb-1 pt-3">
             <Link href="/admin/users" className="btn-soft text-xs">
               <ShieldCheck className="h-4 w-4 text-[var(--ink-secondary)]" strokeWidth={1.75} />
-              <span>Admin Roles</span>
+              <span>Who can sign in</span>
             </Link>
             <Link href="/admin/notifications" className="btn-soft text-xs">
               <Bell className="h-4 w-4 text-[var(--ink-secondary)]" strokeWidth={1.75} />
-              <span>Delivery & Webhook Logs</span>
+              <span>Message history</span>
             </Link>
             <Link href="/admin/settings" className="btn-soft text-xs">
               <SlidersHorizontal
                 className="h-4 w-4 text-[var(--ink-secondary)]"
                 strokeWidth={1.75}
               />
-              <span>Quote Engine & Calibration</span>
+              <span>Pricing settings</span>
             </Link>
             <Link href="/admin/reports" className="btn-soft text-xs">
               <BarChart3 className="h-4 w-4 text-[var(--ink-secondary)]" strokeWidth={1.75} />
-              <span>Monthly Revenue Reports</span>
+              <span>Monthly totals</span>
             </Link>
           </div>
         </details>
@@ -626,7 +649,7 @@ export function StudioCrmWorkspace({
               <button
                 type="button"
                 onClick={closeClientSheet}
-                className="btn-soft !h-9 !min-h-9 !w-9 !p-0"
+                className="btn-soft !h-11 !min-h-11 !w-11 !p-0"
                 aria-label="Close client sheet"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
@@ -690,12 +713,12 @@ export function StudioCrmWorkspace({
                         <input type="hidden" name="redirectTo" value="/admin/studio" />
                         <input type="hidden" name="customerId" value={selectedClient.id} />
                         <input type="hidden" name="reviewed" value="false" />
-                        <button
-                          type="submit"
-                          className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                        <SubmitButton
+                          pendingLabel="Saving…"
+                          className="btn-soft !px-2.5 !py-1 text-xs"
                         >
                           Undo review mark
-                        </button>
+                        </SubmitButton>
                       </form>
                     ) : (
                       <Link
@@ -734,10 +757,10 @@ export function StudioCrmWorkspace({
                       <input type="hidden" name="redirectTo" value="/admin/studio" />
                       <input type="hidden" name="customerId" value={selectedClient.id} />
                       <input type="hidden" name="reviewed" value="true" />
-                      <button type="submit" className="btn-soft !px-3 !py-1.5 text-xs">
+                      <SubmitButton pendingLabel="Saving…" className="btn-soft !px-3 !py-1.5 text-xs">
                         <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                         <span>Mark Reviewed</span>
-                      </button>
+                      </SubmitButton>
                     </form>
                     {selectedClient.phone ? (
                       <a
@@ -839,7 +862,7 @@ export function StudioCrmWorkspace({
                     </div>
                     <div className="mt-2 space-y-1 sm:mt-0">
                       <label htmlFor="sheet-fulfillment" className="field-label">
-                        Usual Fulfillment
+                        Usually picks up or delivered
                       </label>
                       <select
                         id="sheet-fulfillment"
@@ -883,12 +906,12 @@ export function StudioCrmWorkspace({
                 </div>
 
                 <div className="flex justify-end">
-                  <button type="submit" className="btn-island">
+                  <SubmitButton pendingLabel="Saving…" className="btn-island">
                     <span className="btn-island-circle" aria-hidden="true">
                       <Check className="h-3.5 w-3.5" strokeWidth={2} />
                     </span>
                     <span>Save Client Notes</span>
-                  </button>
+                  </SubmitButton>
                 </div>
               </form>
 
@@ -934,7 +957,7 @@ export function StudioCrmWorkspace({
                               href={inv.invoiceUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                              className="btn-soft !px-2.5 !py-1 text-xs"
                             >
                               <span>Open</span>
                               <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
@@ -942,7 +965,7 @@ export function StudioCrmWorkspace({
                           ) : (
                             <Link
                               href={`/admin/orders/${inv.orderId}`}
-                              className="btn-soft !min-h-8 !px-2.5 !py-1 text-xs"
+                              className="btn-soft !px-2.5 !py-1 text-xs"
                             >
                               <span>Order</span>
                               <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />

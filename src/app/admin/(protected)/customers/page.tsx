@@ -367,11 +367,19 @@ export default async function AdminCustomersPage({ searchParams }: AdminCustomer
         {visibleEntries.length > 0 ? (
           visibleEntries.map((entry) => <CustomerCard key={entry.id} entry={entry} />)
         ) : (
-          <CompactEmptyState
-            title="No customers match this view"
-            description="Try a broader search or clear the customer filters to bring more records back into the CRM list."
-            action={<LinkButton href="/admin/customers" label="Show all customers" variant="secondary" />}
-          />
+          filters.search ? (
+            <CompactEmptyState
+              title="No matches."
+              description={`Nothing found for "${filters.search}".`}
+              action={<LinkButton href={buildCustomersHref(filters, segment, { search: "" })} label="Clear search" variant="secondary" />}
+            />
+          ) : (
+            <CompactEmptyState
+              title="No customers match these filters"
+              description="Clear the filters to see everyone."
+              action={<LinkButton href="/admin/customers" label="Show all customers" variant="secondary" />}
+            />
+          )
         )}
       </section>
     </div>

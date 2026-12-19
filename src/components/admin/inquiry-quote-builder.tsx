@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useState } from "react";
+import { useFormStatus } from "react-dom";
 
 import {
   createQuoteRevision,
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { formatWeekdayDate } from "@/lib/admin/friendly-date";
 import type { QuoteBuilderData } from "@/lib/admin/quotes";
 import { calculateQuote } from "@/lib/quotes/pricing-engine";
 import {
@@ -22,9 +24,22 @@ import {
   type QuoteLineInput,
   type QuoteStageKey,
 } from "@/lib/quotes/types";
-import { formatDate, toTitleCase } from "@/lib/utils";
+import { toTitleCase } from "@/lib/utils";
 
 const complexityOptions = ["simple", "standard", "intricate"] as const;
+
+// Server-validated snapshots come back with keys in schema order; compare regardless of key order.
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, nested: unknown) =>
+    nested && typeof nested === "object" && !Array.isArray(nested)
+      ? Object.fromEntries(Object.entries(nested as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : nested,
+  );
+}
+
+function smsHref(phone: string, body: string) {
+  return `sms:${phone.replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(body)}`;
+}
 const productionStageLabels: Array<[QuoteStageKey, string]> = [
   ["planning", "Planning hours"],
   ["shoppingPrep", "Shopping / prep hours"],
@@ -40,6 +55,18 @@ const allStageLabels: Record<QuoteStageKey, string> = {
   planning: "Planning",
   shoppingPrep: "Shopping / prep",
 };
+
+const pricingSourceLabels = { manual: "Your price", missing: "Needs a price", preset: "Preset" } as const;
+
+/** The shared Button, but shows a pending label and blocks double taps while its server-action form sends. */
+function FormButton({ children, disabled, pendingLabel = "Saving…", ...props }: ComponentProps<typeof Button> & { pendingLabel?: string }) {
+  const { pending } = useFormStatus();
+  return (
+    <Button {...props} type="submit" disabled={disabled || pending} aria-busy={pending || undefined}>
+      {pending ? pendingLabel : children}
+    </Button>
+  );
+}
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -80,6 +107,37 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
     initialInput ? clone(initialInput) : null,
   );
   const [profile, setProfile] = useState<PricingProfile>(() => clone(data.pricingProfile));
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  // Same "sf-draft:" prefix as useSessionDraft; JSON input, so it can't reuse that string hook.
+  const draftStorageKey = `sf-draft:quote:${data.inquiry.id}`;
+
+  // After a reload, bring back edits that were never saved. A save remounts the builder with
+  // a snapshot equal to the stored edits, which then clears them.
+  useEffect(() => {
+    try {
+      const stored = window.sessionStorage.getItem(draftStorageKey);
+      if (!stored) return;
+      if (lockedQuote || !initialInput || stored === stableJson(initialInput)) {
+        window.sessionStorage.removeItem(draftStorageKey);
+        return;
+      }
+      setInput(JSON.parse(stored) as QuoteInput);
+      setRestoredDraft(true);
+    } catch {
+      // Storage blocked or bad JSON: start from the saved draft.
+    }
+  }, [draftStorageKey, initialInput, lockedQuote]);
+
+  useEffect(() => {
+    if (lockedQuote || !input || !initialInput) return;
+    try {
+      const current = stableJson(input);
+      if (current === stableJson(initialInput)) window.sessionStorage.removeItem(draftStorageKey);
+      else window.sessionStorage.setItem(draftStorageKey, current);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [draftStorageKey, initialInput, input, lockedQuote]);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   const calculationState = useMemo(() => {
@@ -96,14 +154,14 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
   }, [input, profile]);
 
   const calculation = calculationState.calculation;
-  const isProfileDirty = JSON.stringify(profile) !== JSON.stringify(data.pricingProfile);
+  const isProfileDirty = stableJson(profile) !== stableJson(data.pricingProfile);
   const profileDiffersFromSavedDraft = Boolean(
-    savedSnapshot && JSON.stringify(profile) !== JSON.stringify(savedSnapshot.profile),
+    savedSnapshot && stableJson(profile) !== stableJson(savedSnapshot.profile),
   );
   const hasUnsavedChanges =
     !savedSnapshot ||
     !input ||
-    JSON.stringify(input) !== JSON.stringify(savedSnapshot.input) ||
+    stableJson(input) !== stableJson(savedSnapshot.input) ||
     isProfileDirty ||
     profileDiffersFromSavedDraft;
 
@@ -271,6 +329,21 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
                 Copy customer message
               </Button>
             </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {data.inquiry.contact.phone ? (
+                <a href={smsHref(data.inquiry.contact.phone, customerMessage)} className="inline-flex min-h-11 items-center rounded-full border border-charcoal/12 bg-white px-4 text-sm font-semibold text-charcoal">
+                  Text it
+                </a>
+              ) : null}
+              {data.inquiry.contact.email ? (
+                <a
+                  href={`mailto:${data.inquiry.contact.email}?subject=${encodeURIComponent("Your Sweet Fork quote")}&body=${encodeURIComponent(customerMessage)}`}
+                  className="inline-flex min-h-11 items-center rounded-full border border-charcoal/12 bg-white px-4 text-sm font-semibold text-charcoal"
+                >
+                  Email it
+                </a>
+              ) : null}
+            </div>
             <pre className="mt-4 whitespace-pre-wrap break-words font-sans text-sm leading-7 text-charcoal/75">
               {customerMessage}
             </pre>
@@ -285,7 +358,7 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
 
           <form action={createQuoteRevision} className="mt-5">
             <input type="hidden" name="inquiryId" value={data.inquiry.id} />
-            <Button type="submit">Create revision</Button>
+            <FormButton pendingLabel="Creating…">Create revision</FormButton>
           </form>
         </AdminSectionCard>
 
@@ -320,6 +393,21 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
 
   return (
     <div className="space-y-4">
+      {restoredDraft ? (
+        <p role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold/30 bg-gold/10 px-4 py-3 text-base text-charcoal">
+          Restored your unsaved changes.
+          <button
+            type="button"
+            className="min-h-11 rounded-full border border-charcoal/15 bg-white px-4 text-sm font-semibold"
+            onClick={() => {
+              setInput(initialInput ? clone(initialInput) : null);
+              setRestoredDraft(false);
+            }}
+          >
+            Discard
+          </button>
+        </p>
+      ) : null}
       <AdminSectionCard
         title={savedDraft ? `Draft quote · Version ${savedDraft.version}` : "Build quote"}
         description="Adjust the internal assumptions below, review the live totals, then save the draft before finalizing it."
@@ -344,7 +432,7 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
                 </legend>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-sm text-charcoal/60">
-                    Pricing source: <span className="font-medium text-charcoal">{calculatedLine?.pricingSource ?? "pending"}</span>
+                    Pricing source: <span className="font-medium text-charcoal">{calculatedLine ? pricingSourceLabels[calculatedLine.pricingSource] : "Not worked out yet"}</span>
                   </p>
                   <Button
                     type="button"
@@ -358,6 +446,9 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
                     Use preset
                   </Button>
                 </div>
+                {line.pricing?.source === "manual" ? (
+                  <p className="mt-2 text-sm text-charcoal/62">Changing Complexity or tapping Use preset resets the hours below.</p>
+                ) : null}
 
                 <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   <Field label="Complexity" htmlFor={`line-${line.id}-complexity`}>
@@ -493,6 +584,21 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
           <NumberField id="validity-days" label="Validity days" step="1" value={input.validityDays ?? profile.defaultQuoteValidityDays} onChange={(value) => setInput((current) => current ? { ...current, validityDays: Math.round(value) } : current)} />
           <NumberField id="final-price" label="Final pre-tax price" prefix="$" value={calculation?.pricing.finalPrice ?? input.finalPrice ?? 0} onChange={(value) => setInput((current) => current ? { ...current, finalPrice: value } : current)} />
         </div>
+        {input.finalPrice !== undefined && calculation ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-4"
+            onClick={() => setInput((current) => {
+              if (!current) return current;
+              const next = { ...current };
+              delete next.finalPrice;
+              return next;
+            })}
+          >
+            Use recommended ({money(calculation.pricing.recommendedPrice)})
+          </Button>
+        ) : null}
       </AdminSectionCard>
 
       <AdminSectionCard title="Internal quote review" description="Private working figures. Only the copy-ready message in a finalized quote is customer-facing.">
@@ -535,7 +641,7 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
               <Metric label="Tax applied" value={money(calculation.adjustments.tax)} />
               <Metric
                 label="Valid through"
-                value={calculation.metadata.validThrough ? formatDate(calculation.metadata.validThrough) : "Not set"}
+                value={calculation.metadata.validThrough ? formatWeekdayDate(calculation.metadata.validThrough) : "Not set"}
               />
               {calculation.delivery ? (
                 <>
@@ -589,7 +695,7 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
           <form action={saveQuoteDraft} className="flex flex-col gap-3 sm:flex-row">
             <input type="hidden" name="inquiryId" value={data.inquiry.id} />
             <input type="hidden" name="quoteInputJson" value={JSON.stringify(input)} />
-            <Button type="submit" disabled={!calculation || isProfileDirty}>Save draft</Button>
+            <FormButton disabled={!calculation || isProfileDirty}>Save draft</FormButton>
             {isProfileDirty ? (
               <p className="max-w-sm text-sm leading-6 text-gold-dark" role="status">
                 Save pricing calibration first so the saved draft matches this preview.
@@ -600,9 +706,9 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
           {savedDraft ? (
             <form action={finalizeQuoteDraft} className="space-y-2">
               <input type="hidden" name="inquiryId" value={data.inquiry.id} />
-              <Button type="submit" disabled={hasUnsavedChanges || !calculation}>
+              <FormButton disabled={hasUnsavedChanges || !calculation} pendingLabel="Finalizing…">
                 Finalize saved quote
-              </Button>
+              </FormButton>
               <p className="max-w-md text-sm leading-6 text-charcoal/62" aria-live="polite">
                 {hasUnsavedChanges
                   ? "Save these edits first. Finalize unlocks when the screen matches the saved draft."
@@ -662,13 +768,15 @@ function NumberField({
         <Input
           id={id}
           type="number"
+          inputMode="decimal"
           min={min}
           step={step}
           value={isEditing ? draftValue : formattedValue}
           className={`${inputClassName()} ${prefix ? "pl-8" : ""} ${suffix ? "pr-10" : ""}`}
-          onFocus={() => {
+          onFocus={(event) => {
             setDraftValue(formattedValue);
             setIsEditing(true);
+            event.currentTarget.select();
           }}
           onChange={(event) => {
             setDraftValue(event.target.value);
@@ -701,7 +809,7 @@ function QuoteHistory({ data }: Readonly<{ data: QuoteBuilderData }>) {
             <article key={quote.id} className="flex flex-col gap-3 rounded-[1.4rem] border border-charcoal/8 bg-ivory/55 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="font-medium text-charcoal">Version {quote.version} · {toTitleCase(quote.status)}</p>
-                <p className="mt-1 text-sm text-charcoal/58">{quote.is_current ? "Current version" : "Previous version"} · Updated {formatDate(quote.updated_at)}</p>
+                <p className="mt-1 text-sm text-charcoal/58">{quote.is_current ? "Current version" : "Previous version"} · Updated {formatWeekdayDate(quote.updated_at)}</p>
               </div>
               <div className="text-left sm:text-right">
                 <p className="font-serif text-xl text-charcoal">{money(quote.snapshot?.calculation.pricing.customerTotal ?? quote.final_price)}</p>
@@ -807,7 +915,7 @@ function PricingCalibration({ data, onNumberChange, onPresetChange, onProfileCha
         <form action={savePricingProfile}>
           <input type="hidden" name="inquiryId" value={data.inquiry.id} />
           <input type="hidden" name="pricingProfileJson" value={JSON.stringify(profile)} />
-          <Button type="submit">Save pricing profile</Button>
+          <FormButton>Save pricing profile</FormButton>
         </form>
       </div>
     </details>

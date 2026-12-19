@@ -1,7 +1,8 @@
 import { createFaqItem, deleteFaqItem, updateFaqItem } from "@/app/admin/(protected)/faqs/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
-import { Button } from "@/components/ui/button";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -109,7 +110,7 @@ export default async function AdminFaqPage({ searchParams }: AdminFaqPageProps) 
             <ToggleField defaultChecked label="Publish this answer on the live FAQ page" name="isPublished" />
           </div>
 
-          <Button type="submit">Create FAQ item</Button>
+          <SubmitButton className="btn-island">Create FAQ item</SubmitButton>
         </form>
       </AdminSectionCard>
 
@@ -170,16 +171,21 @@ export default async function AdminFaqPage({ searchParams }: AdminFaqPageProps) 
                 </div>
 
                 <div className="flex flex-wrap gap-3">
-                  <Button type="submit">Save FAQ item</Button>
+                  <SubmitButton className="btn-island">Save FAQ item</SubmitButton>
                 </div>
               </form>
 
               <form action={deleteFaqItem} className="mt-3">
                 <input type="hidden" name="faqId" value={faq.id} />
                 <input type="hidden" name="redirectTo" value="/admin/faqs" />
-                <Button type="submit" variant="secondary">
+                <ConfirmSubmitButton
+                  type="submit"
+                  variant="secondary"
+                  confirmMessage="Delete this FAQ? It comes off your live FAQ page and can't be brought back."
+                  pendingLabel="Deleting…"
+                >
                   Delete FAQ item
-                </Button>
+                </ConfirmSubmitButton>
               </form>
             </article>
           ))}

@@ -1,5 +1,4 @@
 export type AdminPrimaryNavKey = "board" | "calendar" | "website" | "studio";
-export type AdminMoreNavGroup = "Catalog" | "Site" | "Operations" | "System";
 export type AdminPageKey =
   | AdminPrimaryNavKey
   | "decisions"
@@ -26,17 +25,12 @@ export type AdminPrimaryNavItem = {
   label: string;
 };
 
-export type AdminMoreNavItem = {
-  group: AdminMoreNavGroup;
-  href: string;
-  key: Exclude<AdminPageKey, AdminPrimaryNavKey>;
-  label: string;
-};
-
 export type AdminPageMeta = {
   activePrimaryKey: AdminPrimaryNavKey;
   key: AdminPageKey;
   title: string;
+  /** Where the top bar's Back link goes on detail pages. */
+  backHref?: string;
 };
 
 export const ADMIN_HOME_HREF = "/admin";
@@ -45,35 +39,14 @@ export const ADMIN_PRIMARY_NAV_ITEMS: AdminPrimaryNavItem[] = [
   { href: "/admin", key: "board", label: "Board" },
   { href: "/admin/calendar", key: "calendar", label: "Calendar" },
   { href: "/admin/website", key: "website", label: "Website" },
-  { href: "/admin/studio", key: "studio", label: "Studio" },
-];
-
-export const ADMIN_MORE_NAV_ITEMS: AdminMoreNavItem[] = [
-  { group: "Catalog", href: "/admin/products", key: "products", label: "Products" },
-  { group: "Catalog", href: "/admin/pricing", key: "pricing", label: "Pricing" },
-  { group: "Site", href: "/admin/content", key: "content", label: "Content" },
-  { group: "Site", href: "/admin/media", key: "media", label: "Media" },
-  { group: "Site", href: "/admin/faqs", key: "faqs", label: "FAQs" },
-  { group: "Site", href: "/admin/testimonials", key: "testimonials", label: "Testimonials" },
-  { group: "Site", href: "/", key: "public-site", label: "View public site" },
-  { group: "Operations", href: "/admin/customers", key: "customers", label: "Customers" },
-  { group: "Operations", href: "/admin/reports", key: "reports", label: "Reports" },
-  {
-    group: "Operations",
-    href: "/admin/notifications",
-    key: "notifications",
-    label: "Notifications",
-  },
-  { group: "System", href: "/admin/users", key: "users", label: "Users" },
-  { group: "System", href: "/admin/settings", key: "settings", label: "Settings" },
-  { group: "System", href: "/admin/feedback", key: "feedback", label: "Feedback" },
+  { href: "/admin/studio", key: "studio", label: "Clients" },
 ];
 
 const PRIMARY_TITLE_BY_KEY: Record<AdminPrimaryNavKey, string> = {
   board: "Board",
   calendar: "Calendar",
   website: "Website",
-  studio: "Studio",
+  studio: "Clients",
 };
 
 export const ADMIN_DECISIONS_HREF = "/admin/decisions";
@@ -87,39 +60,52 @@ const EXACT_ROUTE_META: Record<string, AdminPageMeta> = {
   "/admin/orders/new": {
     activePrimaryKey: "board",
     key: "orders",
-    title: "Add manual order",
+    title: "Add order",
+    backHref: "/admin/orders",
   },
 };
 
 const DETAIL_ROUTE_META: Array<{
   activePrimaryKey: AdminPrimaryNavKey;
+  backHref: string;
   href: string;
   key: AdminPageKey;
   title: string;
 }> = [
   {
     activePrimaryKey: "board",
+    backHref: ADMIN_DECISIONS_HREF,
     href: ADMIN_DECISIONS_HREF,
     key: "decisions",
-    title: "Decision",
+    title: "Decisions",
   },
   {
     activePrimaryKey: "board",
+    backHref: ADMIN_HOME_HREF,
+    href: "/admin/update-details",
+    key: "orders",
+    title: "Update details",
+  },
+  {
+    activePrimaryKey: "board",
+    backHref: ADMIN_HOME_HREF,
     href: "/admin/inquiries",
     key: "inquiries",
-    title: "Inquiry detail",
+    title: "Inquiry",
   },
   {
     activePrimaryKey: "board",
+    backHref: "/admin/orders",
     href: "/admin/orders",
     key: "orders",
-    title: "Order detail",
+    title: "Order",
   },
   {
     activePrimaryKey: "studio",
+    backHref: "/admin/studio",
     href: "/admin/customers",
     key: "customers",
-    title: "Customer detail",
+    title: "Client",
   },
 ];
 
@@ -179,26 +165,6 @@ export function isAdminHrefActive(pathname: string, href: string) {
   return normalized === href || normalized.startsWith(`${href}/`);
 }
 
-export function getAdminMoreGroups() {
-  return ADMIN_MORE_NAV_ITEMS.reduce<Array<{ group: AdminMoreNavGroup; items: AdminMoreNavItem[] }>>(
-    (groups, item) => {
-      const currentGroup = groups.find((group) => group.group === item.group);
-
-      if (currentGroup) {
-        currentGroup.items.push(item);
-        return groups;
-      }
-
-      groups.push({
-        group: item.group,
-        items: [item],
-      });
-      return groups;
-    },
-    [],
-  );
-}
-
 export function getAdminPageMeta(pathname: string): AdminPageMeta {
   const normalizedPathname = normalizeAdminPathname(pathname);
   const exactRoute = EXACT_ROUTE_META[normalizedPathname];
@@ -207,11 +173,13 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
     return exactRoute;
   }
 
-  if (/^\/admin\/inquiries\/[^/]+\/quote$/.test(normalizedPathname)) {
+  const quoteMatch = /^(\/admin\/inquiries\/[^/]+)\/quote$/.exec(normalizedPathname);
+  if (quoteMatch) {
     return {
       activePrimaryKey: "board",
+      backHref: quoteMatch[1],
       key: "inquiries",
-      title: "Build quote",
+      title: "Quote",
     };
   }
 
@@ -223,6 +191,7 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
   if (detailRoute) {
     return {
       activePrimaryKey: detailRoute.activePrimaryKey,
+      backHref: detailRoute.backHref,
       key: detailRoute.key,
       title: detailRoute.title,
     };

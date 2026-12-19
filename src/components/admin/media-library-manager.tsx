@@ -327,7 +327,7 @@ export function MediaLibraryManager({
                           type="submit"
                           variant="secondary"
                           size="sm"
-                          className="h-8 shrink-0 border border-amber-300 bg-white text-amber-900 shadow-sm hover:bg-amber-50"
+                          className="min-h-11 shrink-0 border border-amber-300 bg-white text-amber-900 shadow-sm hover:bg-amber-50"
                         >
                           Acknowledge
                         </Button>
@@ -882,12 +882,6 @@ export function MediaLibraryManager({
                         <span className="font-semibold text-charcoal">Filename:</span> {selectedAsset.filename}
                       </p>
                       <p>
-                        <span className="font-semibold text-charcoal">Storage Path:</span> {selectedAsset.bucket}/{selectedAsset.id}
-                      </p>
-                      <p>
-                        <span className="font-semibold text-charcoal">Library Classification:</span> Website Photo
-                      </p>
-                      <p>
                         <span className="font-semibold text-charcoal">Added Date:</span> {formatDate(selectedAsset.createdAt)}
                       </p>
                       <p>
@@ -900,7 +894,7 @@ export function MediaLibraryManager({
                       <div>
                         <h4 className="font-semibold text-rose-800">Danger Zone</h4>
                         <p className="text-[11px] text-rose-700/80 leading-normal">
-                          Removing this photo deletes it from the Supabase bucket and strips all category and section assignments permanently.
+                          Deleting removes this photo from your library and from every page it is on. This cannot be undone.
                         </p>
                       </div>
                       <ConfirmSubmitButton
@@ -909,7 +903,7 @@ export function MediaLibraryManager({
                         variant="secondary"
                         size="sm"
                         className="min-h-11 rounded-full border-rose/30 bg-white px-4 text-rose-700 hover:border-rose/45 hover:bg-rose/10 disabled:cursor-not-allowed disabled:opacity-45"
-                        confirmMessage="Delete this photo permanently from the database and storage? This cannot be undone."
+                        confirmMessage="Delete this photo for good? It comes off every page it is on. This cannot be undone."
                         disabled={isSavingOrDeleting}
                       >
                         Delete Photo
@@ -942,7 +936,7 @@ export function MediaLibraryManager({
                   className="h-11 px-6 rounded-full bg-charcoal hover:bg-charcoal/90 text-white font-medium disabled:cursor-not-allowed disabled:opacity-45"
                   disabled={!hasChanges || isSavingOrDeleting}
                 >
-                  {isSavingOrDeleting ? "Saving..." : "Save Changes"}
+                  {isSavingOrDeleting ? "Saving…" : "Save Changes"}
                 </Button>
               </div>
             </div>

@@ -8,6 +8,7 @@ import {
   toForkyEventName,
   type DecisionPayloadSource,
 } from "@/lib/decisions/core";
+import { isPreviewServerAction } from "@/lib/assistant/preview";
 import { isSupabaseConfigured } from "@/lib/env";
 import { postForkyEvent } from "@/lib/forky/webhook";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -33,6 +34,11 @@ export function parseDecisionMutationResult(data: Json | null): DecisionMutation
 
 const HISTORY_DAYS = 14;
 
+// Preview test rows share the live database; keep them off Melissa's screens outside previews.
+async function shouldHideTestRows() {
+  return !(await isPreviewServerAction());
+}
+
 export async function expireStaleDecisions() {
   const admin = createAdminClient();
   const { error } = await admin.rpc("expire_stale_decisions");
@@ -49,11 +55,13 @@ export async function getOpenDecisionCount() {
 
   // Counts without writing; expiry is applied on the Decisions screens themselves.
   const admin = createAdminClient();
-  const { count, error } = await admin
+  let query = admin
     .from("decisions")
     .select("id", { count: "exact", head: true })
     .eq("status", "open")
     .gt("expires_at", new Date().toISOString());
+  if (await shouldHideTestRows()) query = query.eq("is_test", false);
+  const { count, error } = await query;
 
   return error ? 0 : (count ?? 0);
 }
@@ -66,7 +74,9 @@ export async function getOpenDecisions(limit?: number) {
   await expireStaleDecisions();
 
   const admin = createAdminClient();
-  const { data, error } = await admin.from("decisions").select("*").eq("status", "open").limit(200);
+  let query = admin.from("decisions").select("*").eq("status", "open");
+  if (await shouldHideTestRows()) query = query.eq("is_test", false);
+  const { data, error } = await query.limit(200);
 
   if (error) {
     console.error("[decisions] open list failed", error.message);
@@ -84,13 +94,9 @@ export async function getRecentDecisionHistory() {
 
   const since = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("decisions")
-    .select("*")
-    .eq("status", "answered")
-    .gte("answered_at", since)
-    .order("answered_at", { ascending: false })
-    .limit(60);
+  let query = admin.from("decisions").select("*").eq("status", "answered").gte("answered_at", since);
+  if (await shouldHideTestRows()) query = query.eq("is_test", false);
+  const { data, error } = await query.order("answered_at", { ascending: false }).limit(60);
 
   if (error) {
     console.error("[decisions] history failed", error.message);
@@ -163,6 +169,7 @@ export async function notifyForky(result: DecisionMutationResult) {
 
 export function toDecisionCardData(row: DecisionRow) {
   return {
+    allowNote: row.allow_note,
     answerLabel: row.answer_label,
     answerNote: row.answer_note,
     canChange: new Date(row.expires_at).getTime() > Date.now(),

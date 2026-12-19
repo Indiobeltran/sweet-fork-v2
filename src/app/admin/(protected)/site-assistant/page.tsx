@@ -1,6 +1,7 @@
 import { AssistantFlow } from "@/components/admin/assistant/assistant-flow";
 import { PhotoFlow } from "@/components/admin/assistant/photo-flow";
 import { UndoButton } from "@/components/admin/assistant/undo-button";
+import { isPreviewServerAction } from "@/lib/assistant/preview";
 import { formatBusinessDate } from "@/lib/business-time";
 import { parsePhotoAttachment } from "@/lib/photo-assistant/core";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -33,12 +34,13 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 async function getRecentChanges() {
-  const { data } = await createAdminClient()
+  let query = createAdminClient()
     .from("site_change_log")
     .select("id, created_at, summary, status, is_test, attachments")
-    .in("status", Object.keys(STATUS_LABELS))
-    .order("created_at", { ascending: false })
-    .limit(10);
+    .in("status", Object.keys(STATUS_LABELS));
+  // Preview test rows share the live database; hide them outside previews.
+  if (!(await isPreviewServerAction())) query = query.eq("is_test", false);
+  const { data } = await query.order("created_at", { ascending: false }).limit(10);
   return data ?? [];
 }
 
@@ -62,6 +64,7 @@ export default async function SiteAssistantPage() {
         <AssistantFlow
           approve={approveSiteChangeAction}
           discard={discardSiteChangeAction}
+          draftKey="assistant:site"
           examples={["Turn on the booking banner: fully booked until March", "Change the home page headline to Custom cakes, baked from scratch"]}
           handoffMessage="Sent to Brandon to publish."
           label="What should change on your website?"

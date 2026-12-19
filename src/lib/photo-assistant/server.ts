@@ -2,9 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
+import { buildSeoPhotoSlug, buildSeoStoragePath } from "@/lib/admin/photo-seo";
+import { toWebPhoto } from "@/lib/admin/web-photo";
+import { getBusinessDateKey } from "@/lib/business-time";
 import {
   buildPhotoTargets,
-  PHOTO_EXTENSIONS,
   type GalleryCategory,
   type PhotoAttachment,
   type PhotoTarget,
@@ -76,11 +78,18 @@ export async function applyPhoto(input: {
   }
 
   const assetId = randomUUID();
-  const storagePath = `marketing/${new Date().toISOString().slice(0, 10)}/${randomUUID()}-assistant${PHOTO_EXTENSIONS[attachment.mime]}`;
+  const photo = await toWebPhoto(input.bytes, attachment.mime);
+  const seoText = attachment.plan.altText || attachment.plan.caption;
+  const storagePath = buildSeoStoragePath({
+    dateKey: getBusinessDateKey(),
+    extension: photo.extension,
+    id: randomUUID(),
+    text: seoText,
+  });
   const storage = db.storage.from(marketingMediaBucket);
-  const { error: uploadError } = await storage.upload(storagePath, input.bytes, {
+  const { error: uploadError } = await storage.upload(storagePath, photo.bytes, {
     cacheControl: "3600",
-    contentType: attachment.mime,
+    contentType: photo.mime,
     upsert: false,
   });
   if (uploadError) throw new Error("upload failed");
@@ -96,12 +105,13 @@ export async function applyPhoto(input: {
       asset_kind: "image",
       bucket: marketingMediaBucket,
       caption: attachment.plan.caption || null,
+      // sha256 of the photo she approved (before WebP conversion).
       checksum: attachment.sha256,
-      file_size_bytes: attachment.bytes,
+      file_size_bytes: photo.bytes.length,
       id: assetId,
       metadata: { addedBy: "site-assistant", isFeatured: false },
-      mime_type: attachment.mime,
-      original_filename: `assistant${PHOTO_EXTENSIONS[attachment.mime]}`,
+      mime_type: photo.mime,
+      original_filename: `${buildSeoPhotoSlug(seoText)}${photo.extension}`,
       public_url: storage.getPublicUrl(storagePath).data.publicUrl,
       source_kind: "upload",
       storage_path: storagePath,
