@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
+import { SubmitButton } from "@/components/admin/submit-button";
 import {
   createBlackoutDate,
   createCalendarEntry,
@@ -30,7 +31,15 @@ import {
   updateWeeklyCapacityCeiling,
   updateProductCapacitySettings,
 } from "@/app/admin/(protected)/calendar/actions";
-import { cn, toTitleCase } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+
+/** "in-production" → "Baking", "order-deadline" → "Order deadline". */
+function plainLabel(value: string) {
+  if (value === "in-production") return "Baking";
+  if (value === "default") return "Note";
+  const words = value.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 import type { CalendarDay, CalendarDayItem } from "@/lib/admin/calendar";
 import {
   getCapacityEstimateSentence,
@@ -162,7 +171,7 @@ function WeekCapacityBar({
       )}
     >
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/52">
+        <span className="text-xs font-semibold text-charcoal/52">
           Week load
         </span>
         <span className="text-xs font-medium text-charcoal">
@@ -241,7 +250,9 @@ function BlackoutForm({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit">Save blackout</Button>
+        <SubmitButton className="btn-island" pendingLabel="Blocking…">
+          Block these dates
+        </SubmitButton>
       </div>
     </form>
   );
@@ -270,7 +281,7 @@ function CalendarEntryForm({
         <Select id="drawer-calendar-entry-type" name="entryType" defaultValue="task">
           {calendarEntryTypeOptions.map((option) => (
             <option key={option} value={option}>
-              {toTitleCase(option === "default" ? "note" : option)}
+              {plainLabel(option)}
             </option>
           ))}
         </Select>
@@ -301,7 +312,9 @@ function CalendarEntryForm({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit">Save note</Button>
+        <SubmitButton className="btn-island" pendingLabel="Saving note…">
+          Save note
+        </SubmitButton>
       </div>
     </form>
   );
@@ -370,7 +383,7 @@ function ProductCapacityRow({
 
       {/* Capacity Points */}
       <div className="flex flex-col gap-1 sm:col-span-1">
-        <Label htmlFor={`pts-${product.id}`} className="text-[10px] text-charcoal/52 sm:hidden">
+        <Label htmlFor={`pts-${product.id}`} className="text-xs text-charcoal/52 sm:hidden">
           Capacity Points
         </Label>
         <Input
@@ -383,7 +396,7 @@ function ProductCapacityRow({
           defaultValue={product.capacity_points ?? 2}
           required
           aria-describedby={`pts-desc-${product.id}`}
-          className="h-8 w-full sm:w-20 text-xs"
+          className="h-11 w-full sm:w-20"
         />
         <span id={`pts-desc-${product.id}`} className="sr-only">
           Production effort points for {product.name}
@@ -392,7 +405,7 @@ function ProductCapacityRow({
 
       {/* Prep Days */}
       <div className="flex flex-col gap-1 sm:col-span-1">
-        <Label htmlFor={`prep-${product.id}`} className="text-[10px] text-charcoal/52 sm:hidden">
+        <Label htmlFor={`prep-${product.id}`} className="text-xs text-charcoal/52 sm:hidden">
           Prep Days
         </Label>
         <Input
@@ -405,7 +418,7 @@ function ProductCapacityRow({
           defaultValue={product.prep_days}
           required
           aria-describedby={`prep-desc-${product.id}`}
-          className="h-8 w-full sm:w-20 text-xs"
+          className="h-11 w-full sm:w-20"
         />
         <span id={`prep-desc-${product.id}`} className="sr-only">
           Prep shadow days before due date for {product.name}
@@ -414,7 +427,7 @@ function ProductCapacityRow({
 
       {/* Minimum Lead Time */}
       <div className="flex flex-col gap-1 sm:col-span-1">
-        <Label htmlFor={`lead-${product.id}`} className="text-[10px] text-charcoal/52 sm:hidden">
+        <Label htmlFor={`lead-${product.id}`} className="text-xs text-charcoal/52 sm:hidden">
           Min Lead Time (days)
         </Label>
         <Input
@@ -427,7 +440,7 @@ function ProductCapacityRow({
           defaultValue={product.min_lead_time_days}
           required
           aria-describedby={`lead-desc-${product.id}`}
-          className="h-8 w-full sm:w-20 text-xs"
+          className="h-11 w-full sm:w-20"
         />
         <span id={`lead-desc-${product.id}`} className="sr-only">
           Minimum advance notice days for {product.name}
@@ -441,11 +454,11 @@ function ProductCapacityRow({
           variant="secondary"
           size="sm"
           disabled={isPending}
-          className="h-8 px-3 text-[11px] font-semibold w-full sm:w-auto"
+          className="min-h-11 px-4 text-sm font-semibold w-full sm:w-auto"
         >
-          {isPending ? "Saving..." : "Save changes"}
+          {isPending ? "Saving…" : "Save changes"}
         </Button>
-        <div aria-live="polite" className="text-[10px] h-3 text-center sm:text-right">
+        <div aria-live="polite" className="text-xs h-3 text-center sm:text-right">
           {status === "success" && (
             <span className="text-emerald-700 font-medium">✓ Saved</span>
           )}
@@ -715,22 +728,22 @@ export function InteractiveCalendar({
         onToggle={(e) => setSettingsExpanded(e.currentTarget.open)}
         className="group rounded-[1.25rem] border border-charcoal/8 bg-white/60 p-3 transition-all [&_summary::-webkit-details-marker]:hidden"
       >
-        <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/60 outline-none select-none">
-          <span>Configure Workload Capacity</span>
-          <span className="text-[10px] lowercase text-charcoal/40 group-open:hidden">(click to expand)</span>
-          <span className="hidden text-[10px] lowercase text-charcoal/40 group-open:inline">(click to collapse)</span>
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-charcoal/70 outline-none select-none">
+          <span>Weekly limit &amp; item workload</span>
+          <span className="text-xs lowercase text-charcoal/40 group-open:hidden">(tap to open)</span>
+          <span className="hidden text-xs lowercase text-charcoal/40 group-open:inline">(tap to close)</span>
         </summary>
         <div className="mt-3 border-t border-charcoal/6 pt-3 space-y-6">
           {/* Weekly ceiling editor */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-charcoal/50">Weekly Ceiling Limit</h3>
+            <h3 className="text-xs font-bold text-charcoal/50">Weekly limit</h3>
             <form onSubmit={handleCeilingSave} className="flex flex-col gap-3 rounded-[1rem] border border-charcoal/8 bg-white/70 p-3 sm:flex-row sm:items-end">
               <input type="hidden" name="redirectTo" value={redirectTo} />
               <div className="min-w-0 flex-1">
                 <Label htmlFor="panel-weekly-capacity-ceiling" className="text-xs font-semibold text-charcoal">
                   Weekly Capacity Ceiling
                 </Label>
-                <p className="text-[11px] text-charcoal/52 leading-relaxed mt-0.5">
+                <p className="text-xs text-charcoal/52 leading-relaxed mt-0.5">
                   Set the point limit at which a week is considered fully booked. Load bars and colors update relative to this value.
                 </p>
               </div>
@@ -744,7 +757,7 @@ export function InteractiveCalendar({
                   max="100"
                   defaultValue={weeklyCapacityCeiling}
                   required
-                  className="h-9 text-xs"
+                  className="h-11"
                 />
               </div>
               <div className="flex flex-col gap-1 sm:items-end">
@@ -753,11 +766,11 @@ export function InteractiveCalendar({
                   variant="secondary"
                   size="sm"
                   disabled={ceilingPending}
-                  className="h-9 px-4 text-xs font-semibold w-full sm:w-auto"
+                  className="min-h-11 px-4 text-sm font-semibold w-full sm:w-auto"
                 >
-                  {ceilingPending ? "Saving..." : "Save ceiling"}
+                  {ceilingPending ? "Saving…" : "Save weekly limit"}
                 </Button>
-                <div aria-live="polite" className="text-[10px] h-3 text-center sm:text-right">
+                <div aria-live="polite" className="text-xs h-3 text-center sm:text-right">
                   {ceilingStatus === "success" && (
                     <span className="text-emerald-700 font-medium">✓ Saved successfully</span>
                   )}
@@ -771,10 +784,10 @@ export function InteractiveCalendar({
 
           {/* Product capacity section */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-charcoal/50">Product Capacity Weights</h3>
+            <h3 className="text-xs font-bold text-charcoal/50">How much work each item takes</h3>
             
             {/* Table Header (Desktop only) */}
-            <div className="hidden sm:grid grid-cols-5 gap-3 border-b border-charcoal/10 pb-2 mb-1 text-[10px] font-semibold uppercase tracking-wider text-charcoal/40">
+            <div className="hidden sm:grid grid-cols-5 gap-3 border-b border-charcoal/10 pb-2 mb-1 text-xs font-semibold text-charcoal/40">
               <div>Product</div>
               <div>Capacity Points (effort)</div>
               <div>Prep Days</div>
@@ -784,7 +797,7 @@ export function InteractiveCalendar({
 
             {/* Active Products */}
             <div className="space-y-1">
-              <h4 className="text-[10px] font-bold text-emerald-800 uppercase tracking-widest bg-emerald-50 px-2 py-0.5 rounded w-max mb-2">
+              <h4 className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded w-max mb-2">
                 Active Products
               </h4>
               {products.filter((p) => p.is_active).map((product) => (
@@ -800,7 +813,7 @@ export function InteractiveCalendar({
             {/* Inactive Products */}
             {products.some((p) => !p.is_active) && (
               <div className="space-y-1 pt-4 border-t border-dashed border-charcoal/8">
-                <h4 className="text-[10px] font-bold text-charcoal/52 uppercase tracking-widest bg-charcoal/5 px-2 py-0.5 rounded w-max mb-2">
+                <h4 className="text-xs font-bold text-charcoal/52 bg-charcoal/5 px-2 py-0.5 rounded w-max mb-2">
                   Inactive Products
                 </h4>
                 {products.filter((p) => !p.is_active).map((product) => (
@@ -820,10 +833,10 @@ export function InteractiveCalendar({
             <div className="font-semibold text-charcoal/82">
               {getCapacityEstimateSentence(weeklyCapacityCeiling, products)}
             </div>
-            <p className="text-[10px] text-charcoal/48 italic leading-relaxed">
+            <p className="text-xs text-charcoal/48 italic leading-relaxed">
               Disclaimer: This is a rough planning estimate based on saved settings. Point totals alone do not guarantee availability.
             </p>
-            <p className="text-[11px] text-charcoal/54 leading-relaxed pt-1.5 border-t border-charcoal/6">
+            <p className="text-xs text-charcoal/54 leading-relaxed pt-1.5 border-t border-charcoal/6">
               <strong>Notice:</strong> Capacity points estimate the workload/effort of confirmed orders. Prep days shadow the workload onto preceding days. Minimum lead time flags active inquiries requiring faster notice than normal.
             </p>
           </div>
@@ -835,7 +848,7 @@ export function InteractiveCalendar({
         {weekdayLabels.map((label) => (
           <div
             key={`weekday-${label}`}
-            className="text-center text-[10px] font-semibold uppercase tracking-[0.18em] text-charcoal/42 sm:rounded-[1rem] sm:border sm:border-charcoal/8 sm:bg-white/72 sm:px-3 sm:py-2 sm:text-xs"
+            className="text-center text-xs font-semibold text-charcoal/42 sm:rounded-[1rem] sm:border sm:border-charcoal/8 sm:bg-white/72 sm:px-3 sm:py-2 sm:text-xs"
           >
             {label}
           </div>
@@ -874,11 +887,11 @@ export function InteractiveCalendar({
                       <div className="flex items-start justify-between gap-1 w-full">
                         <span className="text-sm font-semibold text-current">{day.dayOfMonth}</span>
                         {day.capacity.orderPoints > 0 ? (
-                          <span className="text-[10px] font-semibold text-current/70">
+                          <span className="text-xs font-semibold text-current/70">
                             {day.capacity.orderPoints}
                           </span>
                         ) : day.items.length > 0 ? (
-                          <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-current/58">
+                          <span className="text-xs font-medium text-current/58">
                             {day.items.length}
                           </span>
                         ) : null}
@@ -892,7 +905,7 @@ export function InteractiveCalendar({
                           />
                         ))}
                         {day.items.length > 3 ? (
-                          <span className="text-[10px] text-charcoal/52">+{day.items.length - 3}</span>
+                          <span className="text-xs text-charcoal/52">+{day.items.length - 3}</span>
                         ) : null}
                       </div>
 
@@ -941,7 +954,7 @@ export function InteractiveCalendar({
                         >
                           <div className="flex items-center justify-between w-full">
                             <span className="text-sm font-semibold text-charcoal/74">{day.dayOfMonth}</span>
-                            <span className="text-[11px] uppercase tracking-[0.16em] text-charcoal/42">
+                            <span className="text-xs text-charcoal/42">
                               {day.capacity.orderPoints > 0
                                 ? `${day.capacity.orderPoints} pts`
                                 : `${day.items.length} item${day.items.length === 1 ? "" : "s"}`}
@@ -966,7 +979,7 @@ export function InteractiveCalendar({
                                 className={`rounded-2xl border px-3 py-2 text-xs leading-5 w-full block ${getItemClasses(item)}`}
                               >
                                 <div className="font-medium truncate">{item.title}</div>
-                                <div className="text-[11px] text-current/80 truncate">
+                                <div className="text-xs text-current/80 truncate">
                                   {item.timeLabel ? `${item.timeLabel} • ` : ""}
                                   {item.subtitle}
                                 </div>
@@ -1029,13 +1042,13 @@ export function InteractiveCalendar({
                   {/* Prev/Next arrows & Title */}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+                      <p className="text-xs font-semibold text-charcoal/45">
                         {activeDayOfWeek} details
                       </p>
                       {activeDay && (
                         <span
                           className={cn(
-                            "rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
+                            "rounded-full border px-2 py-0.5 text-xs font-semibold",
                             activeDay.capacity.loadState === "overbooked"
                               ? "border-rose/30 bg-rose/10 text-rose-800"
                               : activeDay.capacity.loadState === "full"
@@ -1063,7 +1076,7 @@ export function InteractiveCalendar({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-8 w-8 rounded-full border border-charcoal/8 bg-white/80 text-charcoal/70 p-0 flex items-center justify-center"
+                          className="h-11 w-11 rounded-full border border-charcoal/8 bg-white/80 text-charcoal/70 p-0 flex items-center justify-center"
                           onClick={handlePrevDay}
                           disabled={days.findIndex((d) => d.dateKey === activeDateKey) === 0}
                         >
@@ -1073,7 +1086,7 @@ export function InteractiveCalendar({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-8 w-8 rounded-full border border-charcoal/8 bg-white/80 text-charcoal/70 p-0 flex items-center justify-center"
+                          className="h-11 w-11 rounded-full border border-charcoal/8 bg-white/80 text-charcoal/70 p-0 flex items-center justify-center"
                           onClick={handleNextDay}
                           disabled={
                             days.findIndex((d) => d.dateKey === activeDateKey) === days.length - 1
@@ -1089,7 +1102,7 @@ export function InteractiveCalendar({
                   <button
                     type="button"
                     aria-label="Close panel"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-charcoal/10 bg-white/82 text-charcoal transition hover:border-charcoal/20 hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-charcoal/10 bg-white/82 text-charcoal transition hover:border-charcoal/20 hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
                     onClick={() => setIsOpen(false)}
                   >
                     <X aria-hidden="true" className="h-4 w-4" />
@@ -1104,7 +1117,7 @@ export function InteractiveCalendar({
                     {/* Capacity Summary Card */}
                     <div className="rounded-[1.4rem] border border-charcoal/8 bg-white/70 p-4 shadow-soft">
                       <div className="flex items-center justify-between border-b border-charcoal/6 pb-3">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoal/50 flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-charcoal/50 flex items-center gap-1.5">
                           <Layers className="h-3.5 w-3.5" /> Workload capacity
                         </span>
                         <span className="text-xs font-semibold text-charcoal">
@@ -1175,7 +1188,7 @@ export function InteractiveCalendar({
                       <>
                         {/* Orders Section */}
                         <section className="space-y-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/50 flex items-center gap-1.5">
+                          <h3 className="text-xs font-semibold text-charcoal/50 flex items-center gap-1.5">
                             <Calendar className="h-3.5 w-3.5" /> Orders
                           </h3>
 
@@ -1212,7 +1225,7 @@ export function InteractiveCalendar({
                                       <div className="text-right">
                                         <span
                                           className={cn(
-                                            "rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider block text-center mb-1.5",
+                                            "rounded-full border px-2 py-0.5 text-xs font-semibold block text-center mb-1.5",
                                             order.status === "confirmed" ||
                                               order.status === "completed"
                                               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -1223,9 +1236,9 @@ export function InteractiveCalendar({
                                                   : "border-charcoal/10 bg-white/60 text-charcoal/60",
                                           )}
                                         >
-                                          {order.status}
+                                          {plainLabel(order.status)}
                                         </span>
-                                        <span className="text-[11px] font-semibold text-charcoal/70 bg-charcoal/5 rounded px-1.5 py-0.5">
+                                        <span className="text-xs font-semibold text-charcoal/70 bg-charcoal/5 rounded px-1.5 py-0.5">
                                           {pts} pts due
                                         </span>
                                       </div>
@@ -1237,7 +1250,7 @@ export function InteractiveCalendar({
                               {/* In Prep */}
                               {ordersPrep.length > 0 && (
                                 <div className="space-y-2 pt-2 border-t border-charcoal/6">
-                                  <h4 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-charcoal/40">
+                                  <h4 className="text-xs font-semibold text-charcoal/40">
                                     In Prep (Due Later)
                                   </h4>
                                   {ordersPrep.map((order) => {
@@ -1253,13 +1266,13 @@ export function InteractiveCalendar({
                                             <p className="font-semibold text-charcoal text-xs leading-snug">
                                               {order.customerName} {order.eventType}
                                             </p>
-                                            <p className="text-[11px] text-charcoal/50 mt-1">
+                                            <p className="text-xs text-charcoal/50 mt-1">
                                               Due {formatShortDateLabel(order.eventDate)} •{" "}
                                               {order.reference}
                                             </p>
                                           </div>
                                           <div className="text-right shrink-0">
-                                            <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-100 rounded px-1.5 py-0.5">
+                                            <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-100 rounded px-1.5 py-0.5">
                                               +{pts} pt prep {dayWord}
                                             </span>
                                           </div>
@@ -1275,7 +1288,7 @@ export function InteractiveCalendar({
 
                         {/* Inquiries Section */}
                         <section className="space-y-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/50 flex items-center gap-1.5">
+                          <h3 className="text-xs font-semibold text-charcoal/50 flex items-center gap-1.5">
                             <Inbox className="h-3.5 w-3.5" /> Inquiries
                           </h3>
 
@@ -1307,7 +1320,7 @@ export function InteractiveCalendar({
                                       </p>
 
                                       {inq.isShortLead && (
-                                        <span className="inline-block mt-2 rounded-full border border-rose/30 bg-rose/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-rose-800">
+                                        <span className="inline-block mt-2 rounded-full border border-rose/30 bg-rose/10 px-2 py-0.5 text-xs font-semibold text-rose-800">
                                           Short lead
                                         </span>
                                       )}
@@ -1315,7 +1328,7 @@ export function InteractiveCalendar({
 
                                     <span
                                       className={cn(
-                                        "rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider shrink-0 text-center",
+                                        "rounded-full border px-2 py-0.5 text-xs font-semibold shrink-0 text-center",
                                         inq.status === "approved"
                                           ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                                           : inq.status === "new"
@@ -1325,7 +1338,7 @@ export function InteractiveCalendar({
                                               : "border-charcoal/10 bg-white/60 text-charcoal/60",
                                       )}
                                     >
-                                      {inq.status}
+                                      {plainLabel(inq.status)}
                                     </span>
                                   </div>
                                 </Link>
@@ -1336,7 +1349,7 @@ export function InteractiveCalendar({
 
                         {/* Blackouts and Notes Section */}
                         <section className="space-y-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-charcoal/50 flex items-center gap-1.5">
+                          <h3 className="text-xs font-semibold text-charcoal/50 flex items-center gap-1.5">
                             <Ban className="h-3.5 w-3.5" /> Availability &amp; Notes
                           </h3>
 
@@ -1367,13 +1380,13 @@ export function InteractiveCalendar({
                                     </div>
                                     <span
                                       className={cn(
-                                        "rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider shrink-0 text-center",
+                                        "rounded-full border px-1.5 py-0.5 text-xs font-semibold shrink-0 text-center",
                                         blackout.is_active
                                           ? "border-rose-300 bg-rose-100 text-rose-800"
                                           : "border-charcoal/10 bg-white/60 text-charcoal/60",
                                       )}
                                     >
-                                      {blackout.is_active ? "Active Hold" : "Paused"}
+                                      {blackout.is_active ? "Blocked" : "Paused"}
                                     </span>
                                   </div>
                                 </div>
@@ -1390,16 +1403,16 @@ export function InteractiveCalendar({
                                         {note.title}
                                       </p>
                                       <div className="flex flex-wrap gap-1.5 mt-1">
-                                        <span className="text-[10px] font-semibold uppercase bg-charcoal/5 px-1.5 py-0.5 text-charcoal/60 rounded">
-                                          {note.entry_type === "default" ? "note" : note.entry_type}
+                                        <span className="text-xs font-semibold bg-charcoal/5 px-1.5 py-0.5 text-charcoal/60 rounded">
+                                          {plainLabel(note.entry_type)}
                                         </span>
                                         {note.location_text && (
-                                          <span className="text-[10px] text-charcoal/50 flex items-center gap-1">
+                                          <span className="text-xs text-charcoal/50 flex items-center gap-1">
                                             <MapPin className="h-3 w-3" /> {note.location_text}
                                           </span>
                                         )}
                                         {note.is_private && (
-                                          <span className="text-[10px] text-rose-700/80 flex items-center gap-1">
+                                          <span className="text-xs text-rose-700/80 flex items-center gap-1">
                                             <Lock className="h-3 w-3" /> private
                                           </span>
                                         )}
@@ -1430,12 +1443,12 @@ export function InteractiveCalendar({
                         variant="ghost"
                         size="sm"
                         onClick={() => setDrawerView("detail")}
-                        className="text-xs gap-1 font-semibold uppercase tracking-wider text-charcoal/60"
+                        className="min-h-11 text-sm gap-1 font-semibold text-charcoal/70"
                       >
                         ← Detail
                       </Button>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-charcoal/40">
-                        Add Blackout Hold
+                      <span className="text-xs font-semibold text-charcoal/40">
+                        Block dates
                       </span>
                     </div>
                     <BlackoutForm
@@ -1455,12 +1468,12 @@ export function InteractiveCalendar({
                         variant="ghost"
                         size="sm"
                         onClick={() => setDrawerView("detail")}
-                        className="text-xs gap-1 font-semibold uppercase tracking-wider text-charcoal/60"
+                        className="min-h-11 text-sm gap-1 font-semibold text-charcoal/70"
                       >
                         ← Detail
                       </Button>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-charcoal/40">
-                        Add Calendar Note
+                      <span className="text-xs font-semibold text-charcoal/40">
+                        Add a note
                       </span>
                     </div>
                     <CalendarEntryForm
@@ -1480,7 +1493,7 @@ export function InteractiveCalendar({
                       type="button"
                       variant="secondary"
                       size="sm"
-                      className="h-10 gap-1.5 rounded-full px-4 text-xs font-semibold uppercase tracking-wider flex-1"
+                      className="h-11 gap-1.5 rounded-full px-4 text-sm font-semibold flex-1"
                       onClick={() => setDrawerView("add-note")}
                       disabled={loading}
                     >
@@ -1491,11 +1504,11 @@ export function InteractiveCalendar({
                       type="button"
                       variant="secondary"
                       size="sm"
-                      className="h-10 gap-1.5 rounded-full px-4 text-xs font-semibold uppercase tracking-wider flex-1"
+                      className="h-11 gap-1.5 rounded-full px-4 text-sm font-semibold flex-1"
                       onClick={() => setDrawerView("add-blackout")}
                       disabled={loading}
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add blackout
+                      <Plus className="h-3.5 w-3.5" /> Block dates
                     </Button>
 
                     {/* Remove Blackout Form */}
@@ -1512,7 +1525,7 @@ export function InteractiveCalendar({
                           type="submit"
                           variant="ghost"
                           size="sm"
-                          className="h-11 w-full rounded-full border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-semibold uppercase tracking-wider"
+                          className="h-11 w-full rounded-full border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-semibold"
                         >
                           Remove blackout
                         </ConfirmSubmitButton>

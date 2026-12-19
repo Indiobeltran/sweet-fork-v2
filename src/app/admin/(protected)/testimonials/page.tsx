@@ -4,9 +4,9 @@ import {
   updateTestimonial,
 } from "@/app/admin/(protected)/testimonials/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -125,7 +125,7 @@ export default async function AdminTestimonialsPage({
             <ToggleField defaultChecked label="Publish on the public site" name="isPublished" />
           </div>
 
-          <Button type="submit">Create testimonial</Button>
+          <SubmitButton className="btn-island">Create testimonial</SubmitButton>
         </form>
       </AdminSectionCard>
 
@@ -208,7 +208,7 @@ export default async function AdminTestimonialsPage({
                   />
                 </div>
 
-                <Button type="submit">Save testimonial</Button>
+                <SubmitButton className="btn-island">Save testimonial</SubmitButton>
               </form>
 
               <form action={deleteTestimonial} className="mt-3">

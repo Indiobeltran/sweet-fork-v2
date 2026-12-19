@@ -169,7 +169,7 @@ function EventCard({
               {event.eventKey}
             </h3>
             <p className="mt-1 text-sm leading-7 text-charcoal/62">
-              {event.description ?? "No event description has been saved yet."}
+              {event.description ?? "No description yet."}
             </p>
           </div>
 
@@ -188,20 +188,15 @@ function EventCard({
                 No default channels
               </span>
             )}
-            {event.templateKey ? (
-              <span className="rounded-full border border-charcoal/8 bg-white/80 px-3 py-1 text-xs text-charcoal/72">
-                Template: {event.templateKey}
-              </span>
-            ) : null}
           </div>
         </div>
 
         <div className="space-y-3">
           <div className="rounded-[1.4rem] border border-charcoal/8 bg-white/80 px-4 py-3 text-sm text-charcoal/66">
-            <p>{event.recentLogCount} recent log rows</p>
-            <p className="mt-1">{event.recentFailureCount} failures</p>
+            <p>{event.recentLogCount} sent recently</p>
+            <p className="mt-1">{event.recentFailureCount} didn&apos;t send</p>
             <p className="mt-1">
-              Last activity: {event.lastLoggedAt ? formatDateTime(event.lastLoggedAt) : "No logs yet"}
+              Last activity: {event.lastLoggedAt ? formatDateTime(event.lastLoggedAt) : "Nothing sent yet"}
             </p>
           </div>
 
@@ -274,13 +269,13 @@ function LogCard({ log }: Readonly<{ log: NotificationLogEntry }>) {
       {payload || responseJson ? (
         <details className="mt-4 rounded-[1.4rem] border border-charcoal/8 bg-paper/70 px-4 py-3">
           <summary className="cursor-pointer text-sm font-medium text-charcoal">
-            Payload and delivery details
+            Technical details (for Brandon)
           </summary>
           <div className="mt-4 space-y-4">
             {payload ? (
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
-                  Payload
+                  What was sent
                 </p>
                 <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl border border-charcoal/8 bg-white/80 p-4 text-xs leading-6 text-charcoal/72">
                   {payload}
@@ -291,7 +286,7 @@ function LogCard({ log }: Readonly<{ log: NotificationLogEntry }>) {
             {responseJson ? (
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
-                  Response
+                  What came back
                 </p>
                 <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl border border-charcoal/8 bg-white/80 p-4 text-xs leading-6 text-charcoal/72">
                   {responseJson}
@@ -343,8 +338,8 @@ export default async function AdminNotificationsPage({
         }
         actions={
           <FilterSheet
-            title="Delivery history filters"
-            description="Search, status, and channel filters stay here so recent notification activity remains visible first."
+            title="Search past messages"
+            description="Narrow the list by name, status, or how it was sent."
           >
             <form method="get" className="grid gap-4 lg:grid-cols-2">
               <div>
@@ -380,7 +375,7 @@ export default async function AdminNotificationsPage({
 
               <div className="flex flex-col justify-end gap-3 rounded-[1.35rem] border border-charcoal/8 bg-white/85 p-4 sm:flex-row sm:items-end sm:justify-between lg:col-span-2">
                 <p className="text-sm text-charcoal/62">
-                  {data.totalLogCount} recent log row{data.totalLogCount === 1 ? "" : "s"} loaded
+                  {data.totalLogCount} recent message{data.totalLogCount === 1 ? "" : "s"}
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <Link
@@ -413,8 +408,8 @@ export default async function AdminNotificationsPage({
       </AdminPageHeader>
 
       <AdminSectionCard
-        title="Notification events"
-        description="What the app knows about notification events and whether they are currently active."
+        title="Automatic messages"
+        description="Messages the site sends on its own, and whether each one is on."
       >
         <div className="space-y-4">
           {data.events.length > 0 ? (
@@ -424,16 +419,16 @@ export default async function AdminNotificationsPage({
           ) : (
             <CompactEmptyState
               align="left"
-              title="No notification events recorded yet"
-              description="The event catalog will show up here once notification rows exist in the system."
+              title="No automatic messages yet."
+              description="They show up here after the first one sends."
             />
           )}
         </div>
       </AdminSectionCard>
 
       <AdminSectionCard
-        title="Delivery history"
-        description="Recent notification logs loaded from the existing tables for practical review."
+        title="Sent messages"
+        description="The most recent messages the site sent."
       >
         <div className="space-y-4">
           {data.logs.length > 0 ? (
@@ -441,8 +436,8 @@ export default async function AdminNotificationsPage({
           ) : (
             <CompactEmptyState
               align="left"
-              title="No log rows match this view"
-              description={`The page currently loads up to the ${data.totalLogCount} most recent log row${data.totalLogCount === 1 ? "" : "s"} for practical review.`}
+              title="No matches."
+              description="Clear the search or filters to see everything."
             />
           )}
         </div>

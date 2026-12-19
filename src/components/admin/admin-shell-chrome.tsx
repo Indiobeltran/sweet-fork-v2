@@ -151,6 +151,7 @@ export function AdminShellChrome({
 
       <AdminAppBar
         accountMenu={accountMenu}
+        backHref={pageMeta.backHref}
         onNavigate={handleNavigationIntent}
         onToggleTheme={handleToggleTheme}
         quickAction={quickAction}

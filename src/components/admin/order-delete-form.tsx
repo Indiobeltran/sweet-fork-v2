@@ -154,7 +154,7 @@ export function OrderDeleteForm({
                   <dd className="mt-1 break-words font-medium text-charcoal">{orderReference}</dd>
                 </div>
                 <div>
-                  <dt className="font-semibold text-charcoal/55">Full UUID</dt>
+                  <dt className="font-semibold text-charcoal/55">Order ID</dt>
                   <dd className="mt-1 break-all font-mono text-xs font-semibold text-charcoal">
                     {orderId}
                   </dd>

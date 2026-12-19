@@ -5,6 +5,7 @@ import {
   ActiveFilterPills,
   type ActiveFilterPill,
 } from "@/components/admin/active-filter-pills";
+import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { CompactEmptyState } from "@/components/admin/compact-empty-state";
 import { FilterSheet } from "@/components/admin/filter-sheet";
@@ -29,11 +30,11 @@ import {
   buildOrderQueueCounts,
   filterOrdersBySearch,
   filterOrdersByQueue,
-  getOrderRelativeDateLabel,
   groupOrdersByDueDate,
   type OrderListQueue,
 } from "@/lib/admin/order-list-view";
 import { getBusinessDateKey } from "@/lib/business-time";
+import { formatFriendlyDate } from "@/lib/admin/friendly-date";
 import { formatDate, toTitleCase } from "@/lib/utils";
 import { AdminSearchInput } from "@/components/admin/admin-search-input";
 import { OrderQuickActions } from "./order-quick-actions";
@@ -112,33 +113,16 @@ function FilterCard({
   );
 }
 
-function NoticeBanner({ notice }: { notice: string | undefined }) {
-  if (!notice) {
-    return null;
-  }
-
-  const copyByNotice: Record<string, { className: string; text: string }> = {
-    "order-deleted": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Order deleted.",
-    },
-    "order-delete-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The order could not be deleted. Please try again.",
-    },
-  };
-  const copy = copyByNotice[notice];
-
-  if (!copy) {
-    return null;
-  }
-
-  return (
-    <div className={`rounded-[1.6rem] border px-4 py-3 text-sm font-medium ${copy.className}`}>
-      {copy.text}
-    </div>
-  );
-}
+const ORDER_LIST_NOTICES = {
+  "order-deleted": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Order deleted.",
+  },
+  "order-delete-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That didn't delete. Nothing changed. Try again.",
+  },
+};
 
 function LinkButton({
   href,
@@ -240,7 +224,7 @@ function getActiveFilterPills(
         status: DEFAULT_ORDER_FILTERS.status,
       }),
       label: "Status",
-      value: toTitleCase(filters.status),
+      value: getOrderStatusLabel(filters.status),
     });
   }
 
@@ -261,7 +245,7 @@ function getActiveFilterPills(
       clearHref: buildOrdersHref(filters, queue, {
         fulfillmentMethod: DEFAULT_ORDER_FILTERS.fulfillmentMethod,
       }),
-      label: "Fulfillment",
+      label: "Pickup or delivery",
       value:
         fulfillmentLabels[filters.fulfillmentMethod] ??
         toTitleCase(filters.fulfillmentMethod),
@@ -344,7 +328,7 @@ function OrderCard({ entry }: Readonly<{ entry: OrderListEntry }>) {
             <div className="mt-2 flex items-center gap-2 text-sm font-semibold text-charcoal">
               <CalendarDays aria-hidden="true" className="h-4 w-4 text-gold" />
               <span>
-                {formatDate(entry.eventDate)} · {getOrderRelativeDateLabel(entry.eventDate, getBusinessDateKey(), entry.status)}
+                {formatFriendlyDate(entry.eventDate, getBusinessDateKey(), entry.status)}
               </span>
             </div>
           </div>
@@ -453,7 +437,7 @@ export default async function AdminOrdersPage({
 
   return (
     <div className="space-y-4 pb-24 sm:pb-8">
-      <NoticeBanner notice={notice} />
+      <AdminNoticeBanner notice={notice} notices={ORDER_LIST_NOTICES} />
 
       <AdminPageHeader
         className="!rounded-[1.65rem] !p-4 sm:!p-5"
@@ -472,7 +456,7 @@ export default async function AdminOrdersPage({
             <NewOrderLink />
             <FilterSheet
               title="Order filters"
-              description="Payment, fulfillment, and date filters live here so the working list stays visible."
+              description="Payment, pickup or delivery, and date filters live here so the working list stays visible."
             >
               <form method="get" className="grid gap-4 lg:grid-cols-2">
                 {queue !== DEFAULT_QUEUE ? (
@@ -506,7 +490,7 @@ export default async function AdminOrdersPage({
                   </Select>
                 </FilterCard>
 
-                <FilterCard label="Fulfillment">
+                <FilterCard label="Pickup or delivery">
                   <Select
                     name="fulfillmentMethod"
                     defaultValue={filters.fulfillmentMethod}
@@ -628,17 +612,23 @@ export default async function AdminOrdersPage({
             ))
           )
         ) : (
-          <CompactEmptyState
-            title="No orders match this view"
-            description="Try widening the payment, date, or search filters to bring more orders back into the working queue."
-            action={
-              <LinkButton
-                href="/admin/orders"
-                label="Reset filters"
-                variant="secondary"
-              />
-            }
-          />
+          filters.search ? (
+            <CompactEmptyState
+              title="No matches."
+              description={`Nothing found for "${filters.search}".`}
+              action={<LinkButton href={buildOrdersHref(filters, queue, { search: "" })} label="Clear search" variant="secondary" />}
+            />
+          ) : queue === "awaiting-payment" && activeFilterPills.length === 0 ? (
+            <CompactEmptyState title="All paid up." description="Nobody owes you money right now." />
+          ) : activeFilterPills.length === 0 ? (
+            <CompactEmptyState title="You're all caught up." description="No orders here right now." />
+          ) : (
+            <CompactEmptyState
+              title="No orders match these filters"
+              description="Clear the filters to see more orders."
+              action={<LinkButton href="/admin/orders" label="Clear filters" variant="secondary" />}
+            />
+          )
         )}
       </section>
     </div>

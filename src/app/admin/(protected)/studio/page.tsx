@@ -246,7 +246,7 @@ export default async function AdminStudioCrmPage({
               openInquiryCount === 1 ? "inquiry" : "inquiries"
             } (est. range)`,
       key: "open-quotes",
-      label: financeSummary.quotedOrderCount > 0 ? "Open Quotes" : "Open Pipeline Est.",
+      label: financeSummary.quotedOrderCount > 0 ? "Open Quotes" : "Possible orders",
       valueLabel:
         financeSummary.quotedOrderCount > 0
           ? financeSummary.quotedValueLabel

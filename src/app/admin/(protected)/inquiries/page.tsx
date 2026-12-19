@@ -23,6 +23,7 @@ import {
   type InquirySignalPriority,
   type InquirySignalUrgency,
 } from "@/lib/admin/inquiries";
+import { formatFriendlyDate } from "@/lib/admin/friendly-date";
 import { parsePageParam } from "@/lib/admin/pagination";
 import { budgetRangeOptions } from "@/lib/inquiries/config";
 import { formatDate, toTitleCase } from "@/lib/utils";
@@ -249,7 +250,7 @@ function getActiveFilterPills(filters: InquiryListFilters): ActiveFilterPill[] {
       clearHref: buildInquiriesHref(filters, {
         fulfillmentMethod: DEFAULT_FILTERS.fulfillmentMethod,
       }),
-      label: "Fulfillment",
+      label: "Pickup or delivery",
       value:
         fulfillmentLabels[filters.fulfillmentMethod] ??
         toTitleCase(filters.fulfillmentMethod),
@@ -318,7 +319,7 @@ function InquiryCard({ entry }: Readonly<{ entry: InquiryListEntry }>) {
             <span
               className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-[0.12em] ${getStatusClasses(entry.status)}`}
             >
-              {toTitleCase(entry.status)}
+              {statusLabels[entry.status] ?? toTitleCase(entry.status)}
             </span>
             <span className="text-xs font-mono text-charcoal/50">
               {entry.referenceCode}
@@ -328,8 +329,8 @@ function InquiryCard({ entry }: Readonly<{ entry: InquiryListEntry }>) {
             {entry.customerName}
           </h2>
           <p className="text-[13px] text-charcoal/70">
-            {entry.eventType} on {formatDate(entry.eventDate)} via{" "}
-            {entry.fulfillmentMethod === "delivery" ? "delivery" : "pickup"}
+            {entry.eventType} · {formatFriendlyDate(entry.eventDate)} ·{" "}
+            {entry.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
           </p>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             {entry.customerEmail && (
@@ -457,7 +458,7 @@ export default async function AdminInquiriesPage({
         notices={{
           "delete-error": {
             className: "border-rose/24 bg-rose/10 text-charcoal",
-            text: "The inquiry could not be deleted. Please try again.",
+            text: "That didn't delete. Nothing changed. Try again.",
           },
           deleted: {
             className: "border-emerald-200 bg-emerald-50 text-emerald-900",
@@ -513,7 +514,7 @@ export default async function AdminInquiriesPage({
                 </Select>
               </FilterCard>
 
-              <FilterCard label="Fulfillment">
+              <FilterCard label="Pickup or delivery">
                 <Select
                   name="fulfillmentMethod"
                   defaultValue={filters.fulfillmentMethod}
@@ -646,17 +647,21 @@ export default async function AdminInquiriesPage({
             <InquiryCard key={entry.id} entry={entry} />
           ))
         ) : (
-          <CompactEmptyState
-            title="No inquiries match this view"
-            description="Try widening the date, product, or budget filters to bring more inquiries back into the queue."
-            action={
-              <LinkButton
-                href="/admin/inquiries"
-                label="Reset filters"
-                variant="secondary"
-              />
-            }
-          />
+          filters.search ? (
+            <CompactEmptyState
+              title="No matches."
+              description={`Nothing found for "${filters.search}".`}
+              action={<LinkButton href={buildInquiriesHref({ ...filters, search: "" })} label="Clear search" variant="secondary" />}
+            />
+          ) : activeFilterPills.length === 0 ? (
+            <CompactEmptyState title="You're all caught up." description="No inquiries here right now." />
+          ) : (
+            <CompactEmptyState
+              title="No inquiries match these filters"
+              description="Clear the filters to see more inquiries."
+              action={<LinkButton href="/admin/inquiries" label="Clear filters" variant="secondary" />}
+            />
+          )
         )}
       </section>
 

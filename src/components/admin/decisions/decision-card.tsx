@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { answerDecisionAction, undoDecisionAction } from "@/app/admin/(protected)/decisions/actions";
+import { useSessionDraft } from "@/components/admin/use-session-draft";
 import { cn } from "@/lib/utils";
 
 // Kept in step with UNDO_WINDOW_MS in src/lib/decisions/core.ts (not imported: that file uses node:crypto).
@@ -67,7 +68,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
     decision.status === "open" ? (initialPick?.toUpperCase() ?? null) : null,
   );
   const [noteOpen, setNoteOpen] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote, clearNote] = useSessionDraft(decision.allowNote ? `decision-note:${decision.id}` : null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const feedbackRef = useRef<HTMLParagraphElement>(null);
@@ -100,6 +101,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
       }
 
       setNoteOpen(false);
+      clearNote();
       setStage({ answerText: result.answerText, kind: "saved", undoable: true });
     });
   }

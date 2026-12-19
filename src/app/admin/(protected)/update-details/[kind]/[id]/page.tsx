@@ -89,6 +89,7 @@ export default async function UpdateDetailsPage({ params }: { params: Promise<{ 
         <AssistantFlow
           approve={approveDetailChangeAction}
           discard={discardDetailChangeAction}
+          draftKey={`update-details:${kind}:${id}`}
           examples={
             kind === "order"
               ? ["Confirmed 10 AM pickup", "Moved delivery to 10:30", "Switch the cake to lemon raspberry"]

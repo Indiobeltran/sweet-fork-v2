@@ -34,6 +34,13 @@ function toAllDayIso(dateInput: string) {
   return new Date(`${dateInput}T12:00:00.000Z`).toISOString();
 }
 
+/** Redirect with a notice plus a fresh stamp, so two saves in a row each show their toast. */
+function finish(target: string, notice: string): never {
+  const url = new URL(target, "http://localhost");
+  url.searchParams.set("t", String(Date.now()));
+  redirectWithNotice(`${url.pathname}${url.search}`, notice);
+}
+
 export async function createBlackoutDate(formData: FormData) {
   await requireAdmin();
 
@@ -55,7 +62,7 @@ export async function createBlackoutDate(formData: FormData) {
     startsOn > endsOn ||
     !Constants.public.Enums.blackout_scope.includes(scope as Enums<"blackout_scope">)
   ) {
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-block-invalid");
   }
 
   const payload: TablesInsert<"blackout_dates"> = {
@@ -71,11 +78,11 @@ export async function createBlackoutDate(formData: FormData) {
 
   if (error) {
     console.error("Unable to create blackout date.", error);
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-save-error");
   }
 
   revalidatePaths(["/admin/calendar"]);
-  redirectWithNotice(redirectTarget, "calendar-updated");
+  finish(redirectTarget, "calendar-blocked");
 }
 
 export async function createCalendarEntry(formData: FormData) {
@@ -101,7 +108,7 @@ export async function createCalendarEntry(formData: FormData) {
     startsOn > endsOn ||
     !Constants.public.Enums.calendar_entry_type.includes(entryType as Enums<"calendar_entry_type">)
   ) {
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-note-invalid");
   }
 
   const payload: TablesInsert<"calendar_entries"> = {
@@ -119,11 +126,11 @@ export async function createCalendarEntry(formData: FormData) {
 
   if (error) {
     console.error("Unable to create calendar entry.", error);
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-save-error");
   }
 
   revalidatePaths(["/admin/calendar"]);
-  redirectWithNotice(redirectTarget, "calendar-updated");
+  finish(redirectTarget, "calendar-note-saved");
 }
 
 export async function updateWeeklyCapacityCeiling(formData: FormData) {
@@ -171,7 +178,7 @@ export async function deleteBlackoutDate(formData: FormData) {
   const blackoutId = parseRequiredString(formData.get("blackoutId"));
 
   if (!blackoutId) {
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-save-error");
   }
 
   const { error } = await createAdminClient()
@@ -181,11 +188,11 @@ export async function deleteBlackoutDate(formData: FormData) {
 
   if (error) {
     console.error("Unable to delete blackout date.", error);
-    redirectWithNotice(redirectTarget, "calendar-error");
+    finish(redirectTarget, "calendar-save-error");
   }
 
   revalidatePaths(["/admin/calendar"]);
-  redirectWithNotice(redirectTarget, "calendar-updated");
+  finish(redirectTarget, "calendar-block-removed");
 }
 
 export async function getCalendarDayDetails(dateKey: string, contributingOrderIds: string[]) {

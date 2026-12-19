@@ -386,6 +386,7 @@ export default async function AdminCalendarPage({ searchParams }: AdminCalendarP
       defaultDate={defaultDate}
       redirectTo={redirectTo}
       initialNotice={notice}
+      noticeStamp={getSearchValue(rawSearchParams.t)}
       defaultExpandGrid={rawView === "month"}
       gcalConfigured={gcalConfigured}
       lastReconciledAt={scheduleExtras.lastReconciledAt}

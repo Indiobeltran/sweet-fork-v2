@@ -75,11 +75,6 @@ export type SettingsAdminData = {
   }>;
 };
 
-export type LaunchReadinessSection = {
-  items: string[];
-  title: string;
-};
-
 const sectionDefinitions: Array<Pick<SettingsAdminSection, "description" | "key" | "title">> = [
   {
     key: "business",
@@ -208,34 +203,6 @@ const adminSettingDefinitions: AdminSettingDefinition[] = [
   },
 ];
 
-export const launchReadinessSections: LaunchReadinessSection[] = [
-  {
-    title: "Migration helper notes",
-    items: [
-      "Link the workspace to the live Supabase project before launch, then run the existing `npm run db:push` and `npm run db:typegen` commands.",
-      "This Phase 8 pass stays inside existing tables, so no schema redesign is required for the new admin pages to work.",
-      "After migrations, verify seeded reference data and confirm the admin owner account still has matching `profiles` and `user_roles` records.",
-    ],
-  },
-  {
-    title: "Launch checklist",
-    items: [
-      "Confirm inspiration links remain enabled and verify one URL-only reference appears in the authenticated inquiry detail view.",
-      "Confirm business info, Instagram, and SEO defaults are correct before pointing the final domain to the site.",
-      "Check `/admin/calendar` for upcoming orders and add blackout dates for vacations, sold-out weekends, or major family events.",
-      "Check `/admin/notifications` after a test inquiry so the internal notification event and log history look healthy.",
-      "Confirm at least one owner account is active and that manager access is limited to the people who should actually run the bakery desk.",
-    ],
-  },
-  {
-    title: "Practical operating routine",
-    items: [
-      "Start each day in inquiries and orders, then use calendar for date pressure and blocked-date awareness.",
-      "Use notifications as a visibility screen, not as a promise of automation. It shows what the app recorded, attempted, or skipped.",
-      "Keep settings changes small and intentional. This app is designed to stay manual-first and understandable for a non-technical owner.",
-    ],
-  },
-];
 
 function isRecord(value: Json | null): value is Record<string, Json> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);

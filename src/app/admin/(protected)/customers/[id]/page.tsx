@@ -2,19 +2,24 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { updateCustomerDetails } from "@/app/admin/(protected)/customers/actions";
+import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { getCustomerDetail } from "@/lib/admin/customers";
+import { formatFriendlyDate } from "@/lib/admin/friendly-date";
 import {
   formatOptionalDateTime,
   getOrderStatusClasses,
+  getOrderStatusLabel,
   getPaymentStatusClasses,
+  getPaymentStatusLabel,
 } from "@/lib/admin/order-workflow";
-import { formatDate, toTitleCase } from "@/lib/utils";
+import { getBusinessDateKey } from "@/lib/business-time";
+import { toTitleCase } from "@/lib/utils";
 
 export const metadata = {
   title: "Customer Detail",
@@ -44,34 +49,16 @@ function SectionCard({
   );
 }
 
-function NoticeBanner({ notice }: { notice: string | undefined }) {
-  if (!notice) {
-    return null;
-  }
-
-  const copyByNotice: Record<string, { className: string; text: string }> = {
-    "customer-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The customer record could not be updated. Please try again.",
-    },
-    "customer-updated": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Customer details updated.",
-    },
-  };
-
-  const copy = copyByNotice[notice];
-
-  if (!copy) {
-    return null;
-  }
-
-  return (
-    <div className={`rounded-[1.6rem] border px-4 py-3 text-sm font-medium ${copy.className}`}>
-      {copy.text}
-    </div>
-  );
-}
+const CUSTOMER_NOTICES = {
+  "customer-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That didn't save. Nothing changed. Check the email and phone, then try again.",
+  },
+  "customer-updated": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Customer details updated.",
+  },
+};
 
 export default async function AdminCustomerDetailPage({
   params,
@@ -94,7 +81,7 @@ export default async function AdminCustomerDetailPage({
         <div className="space-y-3">
           <Link
             href="/admin/customers"
-            className="inline-flex items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
+            className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
           >
             ← Back to customers
           </Link>
@@ -129,7 +116,7 @@ export default async function AdminCustomerDetailPage({
         </div>
       </div>
 
-      <NoticeBanner notice={notice} />
+      <AdminNoticeBanner notice={notice} notices={CUSTOMER_NOTICES} />
 
       <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
         <div className="space-y-4">
@@ -177,7 +164,7 @@ export default async function AdminCustomerDetailPage({
                 </div>
 
                 <div>
-                  <Label htmlFor="defaultFulfillmentMethod">Default fulfillment</Label>
+                  <Label htmlFor="defaultFulfillmentMethod">Usually pickup or delivery</Label>
                   <Select
                     id="defaultFulfillmentMethod"
                     name="defaultFulfillmentMethod"
@@ -210,9 +197,9 @@ export default async function AdminCustomerDetailPage({
                 />
               </div>
 
-              <Button type="submit">
+              <SubmitButton className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-charcoal px-5 text-sm font-medium tracking-[0.02em] text-ivory shadow-soft transition hover:bg-charcoal/90 disabled:opacity-60">
                 Save customer details
-              </Button>
+              </SubmitButton>
             </form>
           </SectionCard>
 
@@ -230,20 +217,20 @@ export default async function AdminCustomerDetailPage({
                           <span
                             className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${getOrderStatusClasses(order.status)}`}
                           >
-                            {toTitleCase(order.status)}
+                            {getOrderStatusLabel(order.status)}
                           </span>
                           <span
                             className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${getPaymentStatusClasses(order.paymentStatus)}`}
                           >
-                            {toTitleCase(order.paymentStatus)}
+                            {getPaymentStatusLabel(order.paymentStatus)}
                           </span>
                         </div>
                         <h3 className="mt-3 text-lg font-semibold text-charcoal">
                           {order.eventType}
                         </h3>
                         <p className="mt-1 text-sm leading-7 text-charcoal/66">
-                          {formatDate(order.eventDate)} via{" "}
-                          {order.fulfillmentMethod === "delivery" ? "delivery" : "pickup"}
+                          {formatFriendlyDate(order.eventDate, getBusinessDateKey(), order.status)} ·{" "}
+                          {order.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
                         </p>
                       </div>
 
@@ -299,7 +286,7 @@ export default async function AdminCustomerDetailPage({
                       </span>
                     </div>
                     <p className="mt-3 text-sm leading-7 text-charcoal/68">
-                      {inquiry.eventType} on {formatDate(inquiry.eventDate)}
+                      {inquiry.eventType} · {formatFriendlyDate(inquiry.eventDate)}
                     </p>
                     <Link
                       href={`/admin/inquiries/${inquiry.id}`}

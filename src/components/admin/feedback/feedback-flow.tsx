@@ -4,6 +4,7 @@ import { Check, Send, Sparkles } from "lucide-react";
 import { useId, useState, useTransition } from "react";
 
 import { appendSpoken, MicButton } from "@/components/admin/assistant/mic-button";
+import { useSessionDraft } from "@/components/admin/use-session-draft";
 import {
   FEEDBACK_CATEGORIES,
   FEEDBACK_CATEGORY_LABELS,
@@ -44,7 +45,7 @@ export function FeedbackFlow({ shape, sourcePath, submit }: Readonly<FeedbackFlo
   const titleId = useId();
   const summaryId = useId();
   const [step, setStep] = useState<Step>("dump");
-  const [raw, setRaw] = useState("");
+  const [raw, setRaw, clearRaw] = useSessionDraft("feedback");
   const [draft, setDraft] = useState<FeedbackDraft | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +104,7 @@ export function FeedbackFlow({ shape, sourcePath, submit }: Readonly<FeedbackFlo
         setError(result.message);
         return;
       }
+      clearRaw();
       setStep("sent");
     });
 
@@ -271,7 +273,7 @@ export function FeedbackFlow({ shape, sourcePath, submit }: Readonly<FeedbackFlo
         value={raw}
         onChange={(event) => setRaw(event.target.value)}
       />
-      <MicButton onText={(heard) => setRaw((current) => appendSpoken(current, heard).slice(0, MAX_RAW_INPUT))} />
+      <MicButton onText={(heard) => setRaw(appendSpoken(raw, heard).slice(0, MAX_RAW_INPUT))} />
       {fromLine}
       {errorLine}
       <button type="submit" className="btn-island min-h-14 w-full justify-center gap-2 text-base" disabled={isPending || tooShort}>

@@ -5,6 +5,7 @@ import { useId, useState, useTransition } from "react";
 
 import { ChangePreview } from "@/components/admin/assistant/change-preview";
 import { appendSpoken, MicButton } from "@/components/admin/assistant/mic-button";
+import { useSessionDraft } from "@/components/admin/use-session-draft";
 import type { ApplyResult, AssistantInput, ProposeResult } from "@/lib/assistant/types";
 
 type Proposal = Extract<ProposeResult, { ok: true }>;
@@ -12,6 +13,8 @@ type Proposal = Extract<ProposeResult, { ok: true }>;
 type AssistantFlowProps = {
   approve: (input: { confirm?: boolean; id: string }) => Promise<ApplyResult>;
   discard: (input: { id: string }) => Promise<void>;
+  /** sessionStorage key so typed words survive a reload; cleared once a change is approved. */
+  draftKey?: string;
   examples?: string[];
   handoffMessage: string;
   label: string;
@@ -31,7 +34,7 @@ type Step =
  */
 export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
   const fieldId = useId();
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useSessionDraft(props.draftKey ?? null);
   const [step, setStep] = useState<Step>({ kind: "ask" });
   const [confirmed, setConfirmed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -153,6 +156,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
                   setError(result.message);
                   return;
                 }
+                clearText();
                 setStep({ dryRun: result.dryRun, id: proposal.id, kind: "done", message: result.message });
               })
             }
@@ -208,7 +212,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <MicButton onText={(heard) => setText((current) => appendSpoken(current, heard).slice(0, 1000))} />
+      <MicButton onText={(heard) => setText(appendSpoken(text, heard).slice(0, 1000))} />
       {props.examples?.length && !text ? (
         <div className="flex flex-wrap gap-2">
           {props.examples.map((example) => (

@@ -64,6 +64,7 @@ export default async function SiteAssistantPage() {
         <AssistantFlow
           approve={approveSiteChangeAction}
           discard={discardSiteChangeAction}
+          draftKey="assistant:site"
           examples={["Turn on the booking banner: fully booked until March", "Change the home page headline to Custom cakes, baked from scratch"]}
           handoffMessage="Sent to Brandon to publish."
           label="What should change on your website?"

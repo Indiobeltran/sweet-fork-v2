@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { ADMIN_PRIMARY_NAV_ITEMS, getAdminMoreGroups, getAdminPageMeta, getFeedbackHref } from "./navigation.ts";
+import { ADMIN_PRIMARY_NAV_ITEMS, getAdminPageMeta, getFeedbackHref } from "./navigation.ts";
 
 describe("studio 4-tab primary navigation", () => {
   it("exposes exactly the 4 Spatial Atelier studio tabs in order", () => {
@@ -10,7 +10,7 @@ describe("studio 4-tab primary navigation", () => {
       { href: "/admin", key: "board", label: "Board" },
       { href: "/admin/calendar", key: "calendar", label: "Calendar" },
       { href: "/admin/website", key: "website", label: "Website" },
-      { href: "/admin/studio", key: "studio", label: "Studio" },
+      { href: "/admin/studio", key: "studio", label: "Clients" },
     ]);
   });
 
@@ -33,7 +33,7 @@ describe("studio 4-tab primary navigation", () => {
     assert.deepEqual(getAdminPageMeta("/admin/studio"), {
       activePrimaryKey: "studio",
       key: "studio",
-      title: "Studio",
+      title: "Clients",
     });
   });
 
@@ -49,15 +49,17 @@ describe("studio 4-tab primary navigation", () => {
     });
     assert.deepEqual(getAdminPageMeta("/admin/inquiries/00000000-0000-0000-0000-000000000000"), {
       activePrimaryKey: "board",
+      backHref: "/admin",
       key: "inquiries",
-      title: "Inquiry detail",
+      title: "Inquiry",
     });
     assert.deepEqual(
       getAdminPageMeta("/admin/inquiries/00000000-0000-0000-0000-000000000000/quote"),
       {
         activePrimaryKey: "board",
+        backHref: "/admin/inquiries/00000000-0000-0000-0000-000000000000",
         key: "inquiries",
-        title: "Build quote",
+        title: "Quote",
       },
     );
     assert.deepEqual(getAdminPageMeta("/admin/orders"), {
@@ -67,13 +69,15 @@ describe("studio 4-tab primary navigation", () => {
     });
     assert.deepEqual(getAdminPageMeta("/admin/orders/new"), {
       activePrimaryKey: "board",
+      backHref: "/admin/orders",
       key: "orders",
-      title: "Add manual order",
+      title: "Add order",
     });
     assert.deepEqual(getAdminPageMeta("/admin/orders/00000000-0000-0000-0000-000000000000"), {
       activePrimaryKey: "board",
+      backHref: "/admin/orders",
       key: "orders",
-      title: "Order detail",
+      title: "Order",
     });
   });
 
@@ -94,7 +98,7 @@ describe("studio 4-tab primary navigation", () => {
     }
   });
 
-  it("maps legacy CRM, finance, and system routes to the Studio tab", () => {
+  it("maps legacy CRM, finance, and system routes to the Clients tab", () => {
     assert.deepEqual(getAdminPageMeta("/admin/customers"), {
       activePrimaryKey: "studio",
       key: "customers",
@@ -102,8 +106,9 @@ describe("studio 4-tab primary navigation", () => {
     });
     assert.deepEqual(getAdminPageMeta("/admin/customers/00000000-0000-0000-0000-000000000000"), {
       activePrimaryKey: "studio",
+      backHref: "/admin/studio",
       key: "customers",
-      title: "Customer detail",
+      title: "Client",
     });
     for (const [pathname, key, title] of [
       ["/admin/reports", "reports", "Reports"],
@@ -118,11 +123,6 @@ describe("studio 4-tab primary navigation", () => {
       });
     }
   });
-
-  it("preserves backward-compatible getAdminMoreGroups export", () => {
-    const groups = getAdminMoreGroups();
-    assert.equal(groups.length, 4);
-  });
 });
 
 describe("decisions navigation", () => {
@@ -134,16 +134,15 @@ describe("decisions navigation", () => {
     });
     assert.deepEqual(getAdminPageMeta("/admin/decisions/22222222-2222-4222-8222-222222222222"), {
       activePrimaryKey: "board",
+      backHref: "/admin/decisions",
       key: "decisions",
-      title: "Decision",
+      title: "Decisions",
     });
   });
 });
 
 describe("feedback navigation", () => {
-  it("lists Feedback under System and resolves its page meta", () => {
-    const system = getAdminMoreGroups().find((group) => group.group === "System");
-    assert.ok(system?.items.some((item) => item.href === "/admin/feedback" && item.label === "Feedback"));
+  it("resolves the Feedback page meta", () => {
     assert.deepEqual(getAdminPageMeta("/admin/feedback"), { activePrimaryKey: "studio", key: "feedback", title: "Feedback" });
   });
 

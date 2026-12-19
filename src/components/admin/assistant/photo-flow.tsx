@@ -4,6 +4,7 @@ import { Check, ImagePlus, Undo2 } from "lucide-react";
 import { useEffect, useId, useState, useTransition } from "react";
 
 import { appendSpoken, MicButton } from "@/components/admin/assistant/mic-button";
+import { useSessionDraft } from "@/components/admin/use-session-draft";
 import type { ApplyResult } from "@/lib/assistant/types";
 import type { PhotoProposeResult } from "@/app/admin/(protected)/site-assistant/photo-actions";
 
@@ -61,7 +62,7 @@ export function PhotoFlow(props: Readonly<PhotoFlowProps>) {
   const noteId = useId();
   const [photo, setPhoto] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useSessionDraft("assistant:photo");
   const [step, setStep] = useState<Step>({ kind: "ask" });
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,6 +191,7 @@ export function PhotoFlow(props: Readonly<PhotoFlowProps>) {
                   setError(result.message);
                   return;
                 }
+                clearText();
                 setStep({ dryRun: result.dryRun, id: proposal.id, kind: "done", message: result.message });
               })
             }
@@ -280,7 +282,7 @@ export function PhotoFlow(props: Readonly<PhotoFlowProps>) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <MicButton onText={(heard) => setText((current) => appendSpoken(current, heard).slice(0, 1000))} />
+      <MicButton onText={(heard) => setText(appendSpoken(text, heard).slice(0, 1000))} />
       {notice ? (
         <p role="status" className="rounded-[14px] bg-[var(--bg-inset)] p-4 text-base text-[var(--ink-primary)]">
           {notice}

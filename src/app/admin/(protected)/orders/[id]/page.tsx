@@ -2,10 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { addOrderNote, addOrderPayment, deleteOrder, updateOrderDetails, updateOrderPayment } from "@/app/admin/(protected)/orders/actions";
+import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { CorrectionButton } from "@/components/admin/decisions/correction-button";
 import { OrderDeleteForm } from "@/components/admin/order-delete-form";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -25,6 +26,7 @@ import {
   getPaymentStatusLabel,
   formatOrderMoneySummary,
 } from "@/lib/admin/order-workflow";
+import { formatFriendlyDate } from "@/lib/admin/friendly-date";
 import { formatBusinessDate, getBusinessDateKey } from "@/lib/business-time";
 import { formatDate, toTitleCase } from "@/lib/utils";
 
@@ -90,11 +92,11 @@ function getOrderAttentionText(detail: OrderDetail) {
   }
 
   if (detail.paymentStatus !== "paid" && detail.balanceDueAmount > 0) {
-    return `Collect or confirm ${formatOrderMoneySummary(detail.balanceDueAmount)} before fulfillment is complete.`;
+    return `Collect or confirm ${formatOrderMoneySummary(detail.balanceDueAmount)} before pickup or delivery.`;
   }
 
   if (detail.notes.some((note) => note.isPinned)) {
-    return "Pinned notes are present. Review them before changing production or fulfillment details.";
+    return "Pinned notes are present. Review them before changing baking or pickup details.";
   }
 
   if (!detail.fulfillmentWindow) {
@@ -102,10 +104,10 @@ function getOrderAttentionText(detail: OrderDetail) {
   }
 
   if (detail.status === "draft" || detail.status === "quoted") {
-    return "Confirm order status, payment plan, and fulfillment timing when the customer is ready.";
+    return "Confirm order status, payment plan, and pickup time when the customer is ready.";
   }
 
-  return "No urgent payment issue is showing. Review notes and fulfillment details for the next owner action.";
+  return "No urgent payment issue is showing. Check the notes and pickup details.";
 }
 
 function TriageStat({
@@ -312,74 +314,61 @@ function formatPaymentDate(value: string | null) {
   return value ? formatBusinessDate(value) : "Not set";
 }
 
-function NoticeBanner({ notice }: { notice: string | undefined }) {
-  if (!notice) {
-    return null;
-  }
+const SUBMIT_PRIMARY =
+  "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-charcoal px-5 text-sm font-medium tracking-[0.02em] text-ivory shadow-soft transition hover:bg-charcoal/90 disabled:opacity-60";
+const SUBMIT_SECONDARY =
+  "inline-flex h-12 items-center justify-center gap-2 rounded-full border border-charcoal/15 bg-ivory/80 px-5 text-sm font-medium tracking-[0.02em] text-charcoal transition hover:border-charcoal/40 hover:bg-white disabled:opacity-60";
 
-  const copyByNotice: Record<string, { className: string; text: string }> = {
-    "note-added": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Order note saved.",
-    },
-    "note-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The note could not be saved. Please try again.",
-    },
-    "order-created": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Order created from the inquiry.",
-    },
-    "order-created-linked": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Order created and linked to an existing customer match.",
-    },
-    "manual-order-created": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Manual order created.",
-    },
-    "order-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The order update did not save. Please try again.",
-    },
-    "order-exists": {
-      className: "border-gold/25 bg-gold/12 text-charcoal",
-      text: "This inquiry already has an order. Open the existing order below.",
-    },
-    "order-updated": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Order details updated.",
-    },
-    "order-delete-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The order could not be deleted. Please try again.",
-    },
-    "payment-added": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Payment record added.",
-    },
-    "payment-error": {
-      className: "border-rose/24 bg-rose/10 text-charcoal",
-      text: "The payment record could not be saved. Please try again.",
-    },
-    "payment-updated": {
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      text: "Payment record updated.",
-    },
-  };
-
-  const copy = copyByNotice[notice];
-
-  if (!copy) {
-    return null;
-  }
-
-  return (
-    <div className={`rounded-[1.6rem] border px-4 py-3 text-sm font-medium ${copy.className}`}>
-      {copy.text}
-    </div>
-  );
-}
+const ORDER_NOTICES = {
+  "note-added": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Order note saved.",
+  },
+  "note-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That note didn't save. Nothing changed. Try again.",
+  },
+  "order-created": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Order created from the inquiry.",
+  },
+  "order-created-linked": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Order created and linked to an existing customer match.",
+  },
+  "manual-order-created": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Manual order created.",
+  },
+  "order-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That didn't save. Nothing changed. Check the event date and occasion, then try again.",
+  },
+  "order-exists": {
+    className: "border-gold/25 bg-gold/12 text-charcoal",
+    text: "This inquiry already has an order. Open the existing order below.",
+  },
+  "order-updated": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Order details updated.",
+  },
+  "order-delete-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That didn't delete. Nothing changed. Try again.",
+  },
+  "payment-added": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Payment record added.",
+  },
+  "payment-error": {
+    className: "border-rose/24 bg-rose/10 text-charcoal",
+    text: "That payment didn't save. Nothing changed. Check the amount and date, then try again.",
+  },
+  "payment-updated": {
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    text: "Payment record updated.",
+  },
+};
 
 export default async function AdminOrderDetailPage({
   params,
@@ -421,17 +410,17 @@ export default async function AdminOrderDetailPage({
     <div className="space-y-4">
       <Link
         href="/admin/orders"
-        className="inline-flex items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
+        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-charcoal/70 transition hover:text-charcoal"
       >
         ← Back to orders
       </Link>
 
-      <NoticeBanner notice={notice} />
+      <AdminNoticeBanner notice={notice} notices={ORDER_NOTICES} />
 
       {detail.migrationPending ? (
         <div className="rounded-[1.6rem] border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
-          Database migration pending: apply the latest Supabase migrations before editing rental
-          tracking or new payment fields.
+          Rental tracking and some payment fields aren&apos;t set up yet, so they can&apos;t be
+          edited here. Ask Brandon to finish the setup.
         </div>
       ) : null}
 
@@ -462,8 +451,8 @@ export default async function AdminOrderDetailPage({
                 {detail.customer?.fullName ?? "Unknown customer"}
               </h1>
               <p className="mt-2 text-sm leading-7 text-charcoal/66">
-                {detail.eventType} on {formatDate(detail.eventDate)} via{" "}
-                {detail.fulfillmentMethod === "delivery" ? "delivery" : "pickup"}
+                {detail.eventType} · {formatFriendlyDate(detail.eventDate, getBusinessDateKey(), detail.status)} ·{" "}
+                {detail.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
               </p>
             </div>
           </div>
@@ -491,9 +480,9 @@ export default async function AdminOrderDetailPage({
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <TriageStat label="Event date" value={formatDate(detail.eventDate)} />
+          <TriageStat label="Event date" value={formatFriendlyDate(detail.eventDate, getBusinessDateKey(), detail.status)} />
           <TriageStat
-            label="Fulfillment"
+            label="Pickup or delivery"
             value={
               <span className="capitalize">
                 {detail.fulfillmentMethod === "delivery" ? "Delivery" : "Pickup"}
@@ -642,7 +631,7 @@ export default async function AdminOrderDetailPage({
                 </div>
               </details>
 
-              <Button type="submit" className="min-h-11 w-full sm:w-auto">Record payment</Button>
+              <SubmitButton className={`${SUBMIT_PRIMARY} w-full sm:w-auto`} pendingLabel="Recording…">Record payment</SubmitButton>
             </form>
           </div>
 
@@ -790,9 +779,7 @@ export default async function AdminOrderDetailPage({
                       <Textarea name="notes" defaultValue={payment.notes ?? ""} />
                     </div>
 
-                    <Button type="submit" variant="secondary">
-                      Update payment
-                    </Button>
+                    <SubmitButton className={SUBMIT_SECONDARY}>Update payment</SubmitButton>
                   </form>
                 </article>
               ))
@@ -829,9 +816,7 @@ export default async function AdminOrderDetailPage({
               Pin this note near the top
             </label>
 
-            <Button type="submit">
-              Save note
-            </Button>
+            <SubmitButton className={SUBMIT_PRIMARY}>Save note</SubmitButton>
           </form>
 
           <div className="mt-5 space-y-3">
@@ -1031,7 +1016,7 @@ export default async function AdminOrderDetailPage({
                   </div>
 
                   <div>
-                    <Label htmlFor="fulfillmentMethod">Fulfillment</Label>
+                    <Label htmlFor="fulfillmentMethod">Pickup or delivery</Label>
                     <Select
                       id="fulfillmentMethod"
                       name="fulfillmentMethod"
@@ -1343,7 +1328,7 @@ export default async function AdminOrderDetailPage({
 
               {/* Sits above the floating dock (shown at every width; same offset as the Board toast). */}
               <div className="sticky bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)] z-40 -mx-4 mt-2 flex flex-wrap items-center justify-end gap-3 border-t border-charcoal/10 bg-white/95 px-4 pb-3 pt-3 backdrop-blur sm:-mx-5 sm:px-5">
-                <Button type="submit" className="min-h-11">Save order details</Button>
+                <SubmitButton className={SUBMIT_PRIMARY}>Save order details</SubmitButton>
               </div>
           </form>
         </SectionCard>

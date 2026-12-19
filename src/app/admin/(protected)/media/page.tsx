@@ -7,10 +7,10 @@ import {
   uploadMediaAsset,
 } from "@/app/admin/(protected)/media/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
+import { SubmitButton } from "@/components/admin/submit-button";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
 import { CompactEmptyState } from "@/components/admin/compact-empty-state";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -313,7 +313,7 @@ export default async function AdminMediaPage({ searchParams }: AdminMediaPagePro
             />
           </div>
 
-          <Button type="submit">Upload Photo</Button>
+          <SubmitButton className="btn-island" pendingLabel="Uploading…">Upload Photo</SubmitButton>
         </form>
       </AdminSectionCard>
 
@@ -374,7 +374,7 @@ export default async function AdminMediaPage({ searchParams }: AdminMediaPagePro
                   name="isActive"
                 />
 
-                <Button type="submit">Save category</Button>
+                <SubmitButton className="btn-island">Save category</SubmitButton>
               </form>
             </article>
           ))}
@@ -412,12 +412,6 @@ export default async function AdminMediaPage({ searchParams }: AdminMediaPagePro
 
                   <div className="rounded-[1.55rem] border border-charcoal/10 bg-white/84 p-4 text-sm leading-6 text-charcoal/66">
                     <p>
-                      <span className="font-medium text-charcoal">Storage bucket:</span> {asset.bucket}
-                    </p>
-                    <p className="mt-2">
-                      <span className="font-medium text-charcoal">Source type:</span> {asset.sourceKind}
-                    </p>
-                    <p className="mt-2">
                       <span className="font-medium text-charcoal">Live site use:</span> kept separate from
                       website gallery placements
                     </p>

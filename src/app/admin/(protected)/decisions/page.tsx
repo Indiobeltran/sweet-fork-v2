@@ -16,7 +16,7 @@ function formatAnsweredAt(value: string | null) {
 export default async function AdminDecisionsPage() {
   const [open, history] = await Promise.all([getOpenDecisions(), getRecentDecisionHistory()]);
   const heading =
-    open.length === 0 ? "All caught up" : `${open.length} ${open.length === 1 ? "question" : "questions"} for you`;
+    open.length === 0 ? "You're all caught up." : `${open.length} ${open.length === 1 ? "question" : "questions"} for you`;
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-28">
