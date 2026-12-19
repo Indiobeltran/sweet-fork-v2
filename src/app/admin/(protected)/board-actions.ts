@@ -1265,8 +1265,14 @@ export async function advanceStudioTicketStageAction(input: {
           })
           .eq("id", order.id);
         assertSupabaseOk(quoteOrderErr, "Could not move order to Quoted");
+        // Undoing "Lock Baking" must not leave the order on the family calendar.
+        const gcalDel = await deleteOrderGoogleCalendarEvent(order.id);
         revalidateStudioPaths(order.id, order.inquiry_id);
-        return { message: "Moved to Quoted.", ok: true, orderId: order.id };
+        return {
+          message: gcalDel.warning ? `Moved to Quoted. Calendar cleanup note: ${gcalDel.warning}` : "Moved to Quoted.",
+          ok: true,
+          orderId: order.id,
+        };
       }
 
       if (input.targetStage === "baking") {

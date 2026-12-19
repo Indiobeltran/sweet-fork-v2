@@ -25,7 +25,7 @@ import {
   getPaymentStatusLabel,
   formatOrderMoneySummary,
 } from "@/lib/admin/order-workflow";
-import { formatBusinessDate } from "@/lib/business-time";
+import { formatBusinessDate, getBusinessDateKey } from "@/lib/business-time";
 import { formatDate, toTitleCase } from "@/lib/utils";
 
 export const metadata = {
@@ -536,7 +536,19 @@ export default async function AdminOrderDetailPage({
               <div className="grid gap-4 sm:grid-cols-3">
                 <div>
                   <Label htmlFor="amount">Amount</Label>
-                  <Input id="amount" name="amount" inputMode="decimal" placeholder="0" required />
+                  <Input
+                    id="amount"
+                    name="amount"
+                    inputMode="decimal"
+                    placeholder="0"
+                    defaultValue={detail.balanceDueAmount > 0 ? String(detail.balanceDueAmount) : undefined}
+                    required
+                  />
+                  {detail.balanceDueAmount > 0 ? (
+                    <p className="mt-1.5 text-sm text-charcoal/65">
+                      Balance due {formatOrderMoneySummary(detail.balanceDueAmount)}
+                    </p>
+                  ) : null}
                 </div>
 
                 <div>
@@ -558,7 +570,7 @@ export default async function AdminOrderDetailPage({
                     id="paidAt"
                     name="paidAt"
                     type="date"
-                    defaultValue={new Date().toISOString().slice(0, 10)}
+                    defaultValue={getBusinessDateKey()}
                   />
                 </div>
               </div>
@@ -573,7 +585,13 @@ export default async function AdminOrderDetailPage({
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <div>
                     <Label htmlFor="paymentUiType">Type</Label>
-                    <Select id="paymentUiType" name="paymentUiType" defaultValue="deposit">
+                    <Select
+                      id="paymentUiType"
+                      name="paymentUiType"
+                      defaultValue={
+                        detail.paymentSummary.depositPaid > 0 || detail.depositDueAmount <= 0 ? "final" : "deposit"
+                      }
+                    >
                       <option value="deposit">Deposit</option>
                       <option value="final">Final</option>
                       <option value="tip">Tip</option>
@@ -1323,10 +1341,8 @@ export default async function AdminOrderDetailPage({
                 </div>
               </details>
 
-              <div className="sticky bottom-0 -mx-4 mt-2 flex flex-wrap items-center justify-end gap-3 border-t border-charcoal/10 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:-mx-5 sm:px-5">
-                <Button type="reset" variant="secondary" className="min-h-11">
-                  Reset changes
-                </Button>
+              {/* Sits above the floating dock (shown at every width; same offset as the Board toast). */}
+              <div className="sticky bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)] z-40 -mx-4 mt-2 flex flex-wrap items-center justify-end gap-3 border-t border-charcoal/10 bg-white/95 px-4 pb-3 pt-3 backdrop-blur sm:-mx-5 sm:px-5">
                 <Button type="submit" className="min-h-11">Save order details</Button>
               </div>
           </form>

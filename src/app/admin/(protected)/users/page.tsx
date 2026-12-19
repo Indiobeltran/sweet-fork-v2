@@ -119,7 +119,11 @@ export default async function AdminUsersPage({ searchParams }: AdminUsersPagePro
                   </div>
                 </div>
 
-                {canManageRoles ? (
+                {canManageRoles && user.userId === admin.id ? (
+                  <div className="rounded-[1.4rem] border border-charcoal/8 bg-paper/70 px-4 py-3 text-sm leading-7 text-charcoal/62 lg:max-w-xs">
+                    This is you. Another owner can change your role.
+                  </div>
+                ) : canManageRoles ? (
                   <form action={updateAdminUserRole} className="w-full max-w-xs space-y-3">
                     <input type="hidden" name="userId" value={user.userId} />
                     <input type="hidden" name="redirectTo" value="/admin/users" />

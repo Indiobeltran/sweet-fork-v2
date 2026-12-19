@@ -1,7 +1,5 @@
-import { SITE_BOOKING_BANNER_SETTING_KEY } from "@/lib/admin/site-settings-keys";
 import {
   StudioCalendarWorkspace,
-  type StudioBookingBannerState,
   type StudioCalendarOnlyHint,
   type StudioManualNoteItem,
   type StudioScheduleOrderItem,
@@ -46,37 +44,6 @@ function formatDateTileParts(dateKey: string) {
     monthAbbrev,
     dayPadded,
     weekdayShort,
-  };
-}
-
-function parseBookingBannerSetting(valueJson: Json | null | undefined): StudioBookingBannerState {
-  const fallback: StudioBookingBannerState = {
-    enabled: false,
-    title: "Booking 2–3 weeks ahead",
-    message:
-      "Most custom celebration cakes book 2–3 weeks out, with wedding weekends reserving earlier.",
-    tone: "limited",
-  };
-
-  if (!isJsonRecord(valueJson)) {
-    return fallback;
-  }
-
-  const rawTone = valueJson.tone;
-  const tone: StudioBookingBannerState["tone"] =
-    rawTone === "info" || rawTone === "closed" ? rawTone : "limited";
-
-  return {
-    enabled: valueJson.enabled === true,
-    title:
-      typeof valueJson.title === "string" && valueJson.title.trim()
-        ? valueJson.title.trim()
-        : fallback.title,
-    message:
-      typeof valueJson.message === "string" && valueJson.message.trim()
-        ? valueJson.message.trim()
-        : fallback.message,
-    tone,
   };
 }
 
@@ -158,7 +125,6 @@ async function loadStudioScheduleExtras(monthKey: string) {
 
   if (!supabase) {
     return {
-      bookingBanner: parseBookingBannerSetting(null),
       scheduleOrders: [] as StudioScheduleOrderItem[],
       manualNotes: [] as StudioManualNoteItem[],
       calendarOnlyEvents: [] as StudioCalendarOnlyHint[],
@@ -215,7 +181,6 @@ async function loadStudioScheduleExtras(monthKey: string) {
       .from("site_settings")
       .select("setting_key, value_json")
       .in("setting_key", [
-        SITE_BOOKING_BANNER_SETTING_KEY,
         CALENDAR_RECONCILIATION_SETTING_KEY,
       ]),
   ]);
@@ -228,9 +193,6 @@ async function loadStudioScheduleExtras(monthKey: string) {
     settingsMap.set(row.setting_key, row.value_json);
   }
 
-  const bookingBanner = parseBookingBannerSetting(
-    settingsMap.get(SITE_BOOKING_BANNER_SETTING_KEY),
-  );
   const reconciliation = parseReconciliationSnapshot(
     settingsMap.get(CALENDAR_RECONCILIATION_SETTING_KEY),
   );
@@ -393,7 +355,6 @@ async function loadStudioScheduleExtras(monthKey: string) {
   });
 
   return {
-    bookingBanner,
     scheduleOrders,
     manualNotes: manualNotes.slice(0, 25),
     calendarOnlyEvents: reconciliation.calendarOnly,
@@ -428,7 +389,6 @@ export default async function AdminCalendarPage({ searchParams }: AdminCalendarP
       defaultExpandGrid={rawView === "month"}
       gcalConfigured={gcalConfigured}
       lastReconciledAt={scheduleExtras.lastReconciledAt}
-      bookingBanner={scheduleExtras.bookingBanner}
       scheduleOrders={scheduleExtras.scheduleOrders}
       manualNotes={scheduleExtras.manualNotes}
       blackoutWindows={calendarData.blackoutWindows}

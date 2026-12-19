@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { DecisionCard } from "@/components/admin/decisions/decision-card";
 import { formatBusinessDate } from "@/lib/business-time";
 import { getOpenDecisions, getRecentDecisionHistory, toDecisionCardData } from "@/lib/decisions/server";
@@ -39,7 +41,8 @@ export default async function AdminDecisionsPage() {
           </summary>
           <ul className="mt-2 divide-y divide-[var(--hairline)]">
             {history.map((row) => (
-              <li key={row.id} className="py-3">
+              <li key={row.id}>
+                <Link href={`/admin/decisions/${row.id}`} className="block py-3">
                 <p className="text-sm text-[var(--ink-muted)]">
                   {formatAnsweredAt(row.answered_at)}
                   {row.is_test ? " · TEST" : ""}
@@ -50,6 +53,7 @@ export default async function AdminDecisionsPage() {
                     ? `You reported: ${row.question === row.answer_note ? row.question : `${row.question}. ${row.answer_note ?? ""}`}`
                     : `Answer: ${row.answer_label ?? row.answer_note}`}
                 </p>
+                </Link>
               </li>
             ))}
           </ul>

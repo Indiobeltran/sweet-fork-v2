@@ -151,6 +151,14 @@ function createMockSupabase(initialState?: {
 }
 
 describe("gbp-reviews helpers", () => {
+  it("labels a published review with its real star rating", () => {
+    assert.equal(gbp.buildGbpAttributionRole(4, null), "4-Star Google Review");
+    assert.equal(
+      gbp.buildGbpAttributionRole(5, "Custom cake · 2 tiers"),
+      "5-Star Google Review · Custom cake",
+    );
+  });
+
   it("checks all 5 GBP OAuth and location env vars in isGbpConfigured", () => {
     assert.equal(gbp.isGbpConfigured({}), false);
     assert.equal(

@@ -126,7 +126,10 @@ type StudioWebsiteWorkspaceProps = {
 };
 
 const NOTICE_MESSAGES: Record<string, { message: string; tone: "ok" | "warn" }> = {
-  "copy-error": { message: "Please enter both a headline and intro before saving.", tone: "warn" },
+  "copy-error": {
+    message: "Add a headline (4+ characters) and an intro (8+ characters), then save again.",
+    tone: "warn",
+  },
   "copy-saved": { message: "Live page copy, lead time, and starting price saved.", tone: "ok" },
   "faq-error": { message: "Please provide both a question and answer.", tone: "warn" },
   "faq-saved": { message: "FAQ updated on the public FAQ page.", tone: "ok" },
@@ -152,13 +155,17 @@ const NOTICE_MESSAGES: Record<string, { message: string; tone: "ok" | "warn" }> 
     message: "Unsupported image format. Please choose a JPG, PNG, or WebP photo.",
     tone: "warn",
   },
-  "media-too-large": { message: "That image exceeds the maximum file size limit.", tone: "warn" },
+  "media-too-large": { message: "That photo is too big. Choose one under 10 MB (max 10 MB).", tone: "warn" },
   "photo-uploaded": { message: "New photo uploaded and placed into the frame.", tone: "ok" },
-  "review-error": { message: "Could not save review update. Ensure the quote is at least 10 characters.", tone: "warn" },
+  "review-error": {
+    message: "Add a name and a quote of at least 8 characters (10 for a new quote), then save again.",
+    tone: "warn",
+  },
   "review-link-saved": { message: "Google review request link updated for CRM text messages.", tone: "ok" },
   "review-published": { message: "Review excerpt published to the homepage carousel.", tone: "ok" },
   "review-saved": { message: "Carousel quote and client link saved.", tone: "ok" },
   "review-unpublished": { message: "Removed review from the live homepage carousel.", tone: "ok" },
+  "save-error": { message: "That didn't save. Nothing changed. Try again.", tone: "warn" },
   "slot-error": { message: "Unable to update that showcase frame.", tone: "warn" },
   "slot-updated": { message: "Showcase frame updated on the live site.", tone: "ok" },
 };
@@ -225,6 +232,11 @@ function GbpReviewCard({
           <p className="text-xs text-[var(--ink-muted)]">
             {formatDate(review.createTime)}
             {review.orderSummary ? ` · ${review.orderSummary}` : ""}
+          </p>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            {/* Mirrors buildGbpAttributionRole (gbp-reviews.ts is server-only). */}
+            Shows on your site as: {Math.min(5, Math.max(1, Math.round(review.starRating)))}-Star Google Review
+            {review.orderSummary ? ` · ${review.orderSummary.split(" · ")[0]}` : ""}
           </p>
         </div>
 
@@ -357,6 +369,8 @@ export function StudioWebsiteWorkspace({
   const [activeSwapSlot, setActiveSwapSlot] = useState<BentoFrameSlot | null>(null);
   const [swapCategoryFilter, setSwapCategoryFilter] = useState<string>("all");
   const [swapSearch, setSwapSearch] = useState<string>("");
+  // Tapping a thumbnail only selects it; the live site changes on "Use this photo".
+  const [pickedAssetId, setPickedAssetId] = useState<string | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string>("");
 
   const swapDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -380,6 +394,7 @@ export function StudioWebsiteWorkspace({
     setActiveSwapSlot(slot);
     setSwapCategoryFilter(currentPage.categoryId ?? "all");
     setSwapSearch("");
+    setPickedAssetId(null);
     setUploadFileName("");
     const dialog = swapDialogRef.current;
     if (dialog && !dialog.open) {
@@ -524,7 +539,7 @@ export function StudioWebsiteWorkspace({
               rel="noreferrer"
               className="btn-soft !min-h-9 !px-3.5 !py-1.5 text-xs"
             >
-              <span>Preview {currentPage.livePath}</span>
+              <span>View live page</span>
               <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" strokeWidth={1.75} />
             </Link>
           </div>
@@ -782,7 +797,10 @@ export function StudioWebsiteWorkspace({
               </div>
             </div>
 
-            <div className="flex items-center justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <p className="text-sm text-[var(--ink-secondary)]">
+                Saving updates your live site right away.
+              </p>
               <button type="submit" className="btn-island">
                 <span className="btn-island-circle" aria-hidden="true">
                   <Check className="h-3.5 w-3.5" strokeWidth={2} />
@@ -1155,7 +1173,7 @@ export function StudioWebsiteWorkspace({
                 rel="noreferrer"
                 className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
               >
-                <span>View /faq</span>
+                <span>View live FAQ page</span>
                 <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" strokeWidth={1.75} />
               </Link>
             </div>
@@ -1452,30 +1470,19 @@ export function StudioWebsiteWorkspace({
                   <div className="grid max-h-[42dvh] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
                     {filteredSwapAssets.map((asset) => {
                       const isCurrentAsset = activeSwapSlot.assetId === asset.id;
+                      const isPicked = pickedAssetId === asset.id;
                       return (
-                        <form key={asset.id} action={assignWebsiteBentoSlot}>
-                          <input
-                            type="hidden"
-                            name="redirectTo"
-                            value={`/admin/website?page=${currentPage.slug}`}
-                          />
-                          <input type="hidden" name="pageSlug" value={currentPage.slug} />
-                          <input
-                            type="hidden"
-                            name="placementKey"
-                            value={activeSwapSlot.placementKey}
-                          />
-                          <input
-                            type="hidden"
-                            name="slotIndex"
-                            value={activeSwapSlot.slotIndex}
-                          />
-                          <input type="hidden" name="mediaAssetId" value={asset.id} />
-
                           <button
-                            type="submit"
+                            key={asset.id}
+                            type="button"
+                            aria-pressed={isPicked}
+                            onClick={() => setPickedAssetId(asset.id)}
                             className={`bento-media relative aspect-square w-full text-left ${
-                              isCurrentAsset ? "ring-2 ring-[var(--brand-gold)]" : ""
+                              isPicked
+                                ? "ring-4 ring-[var(--brand-gold)]"
+                                : isCurrentAsset
+                                  ? "ring-2 ring-[var(--hairline)]"
+                                  : ""
                             }`}
                           >
                             {asset.previewUrl ? (
@@ -1496,19 +1503,44 @@ export function StudioWebsiteWorkspace({
                               className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"
                               aria-hidden="true"
                             />
-                            {isCurrentAsset ? (
+                            {isPicked ? (
                               <span className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-gold)] text-[#1F1914]">
                                 <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
                               </span>
                             ) : null}
                             <span className="absolute bottom-2 left-2 right-2 truncate text-xs font-medium text-white">
+                              {isCurrentAsset ? "Now on site · " : ""}
                               {asset.caption || asset.filename}
                             </span>
                           </button>
-                        </form>
                       );
                     })}
                   </div>
+                ) : null}
+                {filteredSwapAssets.length > 0 ? (
+                  <form
+                    action={assignWebsiteBentoSlot}
+                    className="sticky bottom-0 space-y-2 border-t border-[color:var(--hairline)] bg-[var(--bg-card)] pt-3"
+                  >
+                    <input type="hidden" name="redirectTo" value={`/admin/website?page=${currentPage.slug}`} />
+                    <input type="hidden" name="pageSlug" value={currentPage.slug} />
+                    <input type="hidden" name="placementKey" value={activeSwapSlot.placementKey} />
+                    <input type="hidden" name="slotIndex" value={activeSwapSlot.slotIndex} />
+                    <input type="hidden" name="mediaAssetId" value={pickedAssetId ?? ""} />
+                    <p className="text-sm text-[var(--ink-secondary)]">
+                      Nothing changes until you tap Use this photo.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={!pickedAssetId || pickedAssetId === activeSwapSlot.assetId}
+                      className="btn-island w-full justify-center"
+                    >
+                      <span className="btn-island-circle" aria-hidden="true">
+                        <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                      </span>
+                      <span>Use this photo</span>
+                    </button>
+                  </form>
                 ) : (
                   <p className="rounded-2xl border border-[color:var(--hairline)] bg-[var(--bg-inset)] py-8 text-center text-sm text-[var(--ink-muted)]">
                     No photos match that filter. Try “All Photos” or upload a new image above.

@@ -9,7 +9,12 @@ import {
   undoMarkOrderCompletedQuickAction,
   undoMarkOrderPaidQuickAction,
 } from "@/app/admin/(protected)/orders/actions";
+import { getBusinessDateKey } from "@/lib/business-time";
 import type { Enums } from "@/types/supabase.generated";
+
+// Exact cents: this label states the amount that will be recorded.
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat("en-US", { currency: "USD", maximumFractionDigits: 2, style: "currency" }).format(value);
 
 type UndoPayload =
   | {
@@ -42,7 +47,7 @@ export function OrderQuickActions({
 }: Readonly<OrderQuickActionsProps>) {
   const [showPaidPicker, setShowPaidPicker] = useState(false);
   const [paidMethod, setPaidMethod] = useState<Enums<"payment_method">>("card");
-  const [paidDate, setPaidDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paidDate, setPaidDate] = useState(() => getBusinessDateKey());
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [isPending, startTransition] = useTransition();
   const canMarkCompleted = status !== "completed" && status !== "cancelled";
@@ -68,7 +73,11 @@ export function OrderQuickActions({
             })
           : await markOrderCompletedQuickAction({ orderId });
 
-      setNotice(result.ok ? { message: result.message, undo: result.undo } : { message: result.message });
+      const message =
+        result.ok && action === "completed" && balanceDue > 0
+          ? `${result.message} Still ${formatCurrency(balanceDue)} due.`
+          : result.message;
+      setNotice(result.ok ? { message, undo: result.undo } : { message });
       setShowPaidPicker(false);
     });
   }
@@ -160,6 +169,7 @@ export function OrderQuickActions({
                 className="w-full rounded-xl border border-charcoal/15 bg-white px-2.5 py-2.5 text-base text-charcoal"
               />
             </div>
+            <p className="text-sm text-charcoal/70">Records the full balance.</p>
             <div className="flex items-center justify-end gap-1.5 pt-1">
               <button
                 type="button"
@@ -174,7 +184,7 @@ export function OrderQuickActions({
                 onClick={() => runAction("paid")}
                 className="min-h-11 rounded-full bg-charcoal px-4 text-sm font-semibold text-ivory disabled:opacity-50"
               >
-                {isPending ? "Saving…" : "Confirm paid"}
+                {isPending ? "Saving…" : `Confirm ${formatCurrency(balanceDue)} paid`}
               </button>
             </div>
           </div>

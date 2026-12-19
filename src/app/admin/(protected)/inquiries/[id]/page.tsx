@@ -31,7 +31,7 @@ import {
   getPaymentStatusClasses,
 } from "@/lib/admin/order-workflow";
 import { BUSINESS_TIME_ZONE } from "@/lib/business-time";
-import { cn, formatDate, toTitleCase } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, toTitleCase } from "@/lib/utils";
 import type { Enums } from "@/types/supabase.generated";
 
 export const metadata = {
@@ -310,7 +310,9 @@ export default async function AdminInquiryDetailPage({
             {formatDateTime(detail.submittedAt)}
           </p>
           <p className={cn("mt-2 text-sm text-charcoal/60", compactTextClass)}>
-            Estimate: {detail.estimatedLabel ?? "Still to be set"}
+            {finalizedQuote
+              ? `Quoted ${formatCurrency(finalizedQuote.totalAmount)} · deposit ${formatCurrency(finalizedQuote.depositDueAmount)}`
+              : `Estimate: ${detail.estimatedLabel ?? "Still to be set"}`}
           </p>
         </div>
       </div>
@@ -495,7 +497,7 @@ export default async function AdminInquiryDetailPage({
                 href={`/admin/inquiries/${detail.id}/quote`}
                 className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full bg-charcoal px-5 py-2 text-center text-sm font-medium text-ivory shadow-soft transition hover:bg-charcoal/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-charcoal"
               >
-                Build quote
+                {finalizedQuote ? "View quote" : "Build quote"}
               </Link>
               <a
                 href="#convert-to-order"

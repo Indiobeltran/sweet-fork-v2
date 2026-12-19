@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   Ban,
-  Bell,
   CalendarDays,
   CalendarPlus,
   Check,
@@ -31,9 +30,8 @@ import {
   deleteBlackoutDate,
   pushOrderToSkylightAction,
   reconcileGoogleCalendarAction,
-  saveSiteBookingBannerAction,
-  toggleBlackoutDateState,
 } from "@/app/admin/(protected)/calendar/actions";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { InteractiveCalendar } from "@/components/admin/interactive-calendar";
 import type { CalendarBlackoutWindow, CalendarDay } from "@/lib/admin/calendar";
 import type { CapacityWeekLoad } from "@/lib/admin/capacity";
@@ -85,13 +83,6 @@ export type StudioManualNoteItem = {
   isPrivate: boolean;
 };
 
-export type StudioBookingBannerState = {
-  enabled: boolean;
-  title: string;
-  message: string;
-  tone: "info" | "limited" | "closed";
-};
-
 export type StudioCalendarOnlyHint = {
   eventId: string;
   title: string;
@@ -110,7 +101,6 @@ type StudioCalendarWorkspaceProps = {
   defaultExpandGrid: boolean;
   gcalConfigured: boolean;
   lastReconciledAt: string | null;
-  bookingBanner: StudioBookingBannerState;
   scheduleOrders: StudioScheduleOrderItem[];
   manualNotes: StudioManualNoteItem[];
   blackoutWindows: CalendarBlackoutWindow[];
@@ -190,7 +180,6 @@ export function StudioCalendarWorkspace({
   defaultExpandGrid,
   gcalConfigured,
   lastReconciledAt,
-  bookingBanner: initialBookingBanner,
   scheduleOrders,
   manualNotes,
   blackoutWindows,
@@ -202,7 +191,6 @@ export function StudioCalendarWorkspace({
 }: Readonly<StudioCalendarWorkspaceProps>) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<ScheduleFilterTab>("all");
-  const [bannerState, setBannerState] = useState<StudioBookingBannerState>(initialBookingBanner);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: "sage" | "gold" | "rose";
     text: string;
@@ -220,12 +208,10 @@ export function StudioCalendarWorkspace({
   });
 
   const [isReconciling, startReconcileTransition] = useTransition();
-  const [isSavingBanner, startBannerTransition] = useTransition();
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const blackoutDialogRef = useRef<HTMLDialogElement | null>(null);
   const noteDialogRef = useRef<HTMLDialogElement | null>(null);
-  const bannerDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const onSkylightCount = scheduleOrders.filter((o) => o.syncStatus === "synced").length;
   const hydrogenMatchCount = scheduleOrders.filter((o) => o.syncStatus === "fuzzy_match").length;
@@ -276,53 +262,6 @@ export function StudioCalendarWorkspace({
       if (result.ok) {
         router.refresh();
       }
-    });
-  };
-
-  const handleQuickToggleBanner = () => {
-    const nextEnabled = !bannerState.enabled;
-    startBannerTransition(async () => {
-      const formData = new FormData();
-      formData.set("enabled", String(nextEnabled));
-      formData.set("title", bannerState.title);
-      formData.set("message", bannerState.message);
-      formData.set("tone", bannerState.tone);
-
-      const res = await saveSiteBookingBannerAction(formData);
-      if (res.ok) {
-        setBannerState({
-          enabled: res.enabled,
-          title: res.title,
-          message: res.message,
-          tone: res.tone,
-        });
-      }
-      setFeedbackBanner({
-        tone: res.ok ? "sage" : "rose",
-        text: res.feedback,
-      });
-    });
-  };
-
-  const handleSaveBannerDetails = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-
-    startBannerTransition(async () => {
-      const res = await saveSiteBookingBannerAction(formData);
-      if (res.ok) {
-        setBannerState({
-          enabled: res.enabled,
-          title: res.title,
-          message: res.message,
-          tone: res.tone,
-        });
-        bannerDialogRef.current?.close();
-      }
-      setFeedbackBanner({
-        tone: res.ok ? "sage" : "rose",
-        text: res.feedback,
-      });
     });
   };
 
@@ -437,41 +376,12 @@ export function StudioCalendarWorkspace({
             </p>
           </div>
 
-          {/* Right Controls: Booking Banner Pill + Reconcile GCal + Quick Add */}
+          {/* Right Controls: Website banner link + Reconcile GCal + Quick Add */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Compact Site Booking Banner Status Pill Toggle (never blocks /start-order per CAL-9) */}
-            <div
-              className="inline-flex items-center rounded-full p-0.5"
-              style={{
-                background: "var(--bg-inset)",
-                border: "1px solid var(--hairline)",
-              }}
-            >
-              <button
-                type="button"
-                disabled={isSavingBanner}
-                onClick={handleQuickToggleBanner}
-                aria-pressed={bannerState.enabled}
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition"
-                style={{
-                  background: bannerState.enabled ? "var(--brand-gold-soft)" : "transparent",
-                  color: bannerState.enabled ? "var(--brand-gold-deep)" : "var(--ink-secondary)",
-                }}
-                title="Toggle Studio Site Booking Banner reference (never blocks public /start-order dates)"
-              >
-                <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Site Booking Banner: {bannerState.enabled ? "On" : "Off"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => bannerDialogRef.current?.showModal()}
-                className="rounded-full px-2.5 py-1.5 text-xs font-medium transition"
-                style={{ color: "var(--ink-muted)" }}
-                aria-label="Edit Site Booking Banner text"
-              >
-                Edit
-              </button>
-            </div>
+            <Link href="/admin/website" className="btn-soft !min-h-[2.25rem] !px-3 !text-xs">
+              <span>Website banner</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Link>
 
             <button
               type="button"
@@ -903,15 +813,6 @@ export function StudioCalendarWorkspace({
                     <Ban className="h-3 w-3" strokeWidth={1.75} />
                     <span>{blackout.isActive ? "Active Blockout" : "Paused Blockout"}</span>
                   </span>
-                  <span
-                    className="rounded-full px-2.5 py-0.5 text-xs"
-                    style={{
-                      background: "var(--bg-inset)",
-                      color: "var(--ink-secondary)",
-                    }}
-                  >
-                    {toTitleCase(blackout.scope)}
-                  </span>
                   <span className="tabular text-xs font-medium" style={{ color: "var(--ink-secondary)" }}>
                     {blackout.dateLabel}
                   </span>
@@ -925,24 +826,18 @@ export function StudioCalendarWorkspace({
               </div>
 
               <div className="flex items-center gap-2">
-                <form action={toggleBlackoutDateState}>
-                  <input type="hidden" name="blackoutId" value={blackout.id} />
-                  <input type="hidden" name="isActive" value={String(!blackout.isActive)} />
-                  <input type="hidden" name="redirectTo" value={redirectTo} />
-                  <button type="submit" className="btn-soft !min-h-[2rem] !px-3 !text-xs">
-                    {blackout.isActive ? "Pause" : "Reactivate"}
-                  </button>
-                </form>
                 <form action={deleteBlackoutDate}>
                   <input type="hidden" name="blackoutId" value={blackout.id} />
                   <input type="hidden" name="redirectTo" value={redirectTo} />
-                  <button
-                    type="submit"
-                    className="btn-soft !min-h-[2rem] !px-3 !text-xs"
+                  <ConfirmSubmitButton
+                    confirmMessage={`Remove the block for ${blackout.dateLabel}? Every day in it is freed up.`}
+                    pendingLabel="Removing…"
+                    variant="ghost"
+                    className="btn-soft !px-4"
                     style={{ color: "var(--brand-rose-deep)" }}
                   >
                     Remove
-                  </button>
+                  </ConfirmSubmitButton>
                 </form>
               </div>
             </article>
@@ -1053,7 +948,7 @@ export function StudioCalendarWorkspace({
             <div>
               <h3 className="studio-h2">Block Studio Dates</h3>
               <p className="text-xs mt-0.5" style={{ color: "var(--ink-secondary)" }}>
-                Internal studio blackout window (does not restrict public inquiry form dates).
+                Just a reminder for you — customers can still request this date.
               </p>
             </div>
             <button
@@ -1085,33 +980,18 @@ export function StudioCalendarWorkspace({
                 </div>
                 <div className="field-row">
                   <label htmlFor="studio-blackout-end" className="field-label">
-                    Ends on
+                    Ends on (leave blank for one day)
                   </label>
                   <input
                     id="studio-blackout-end"
                     name="endsOn"
                     type="date"
-                    defaultValue={defaultDate}
-                    required
                     className="field-input"
                   />
                 </div>
               </div>
-              <div className="field-row">
-                <label htmlFor="studio-blackout-scope" className="field-label">
-                  Scope
-                </label>
-                <select
-                  id="studio-blackout-scope"
-                  name="scope"
-                  defaultValue="all"
-                  className="field-input"
-                >
-                  <option value="all">All bookings</option>
-                  <option value="pickup">Pickup only</option>
-                  <option value="delivery">Delivery only</option>
-                </select>
-              </div>
+              {/* Scope has no effect (blocks never reach the public form); always "all". */}
+              <input type="hidden" name="scope" value="all" />
               <div className="field-row">
                 <label htmlFor="studio-blackout-reason" className="field-label">
                   Reason
@@ -1228,13 +1108,12 @@ export function StudioCalendarWorkspace({
                 </div>
                 <div className="field-row">
                   <label htmlFor="studio-note-end" className="field-label">
-                    Ends on
+                    Ends on (leave blank for one day)
                   </label>
                   <input
                     id="studio-note-end"
                     name="endsOn"
                     type="date"
-                    defaultValue={defaultDate}
                     className="field-input"
                   />
                 </div>
@@ -1263,17 +1142,6 @@ export function StudioCalendarWorkspace({
               </div>
             </div>
 
-            <label
-              className="flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm"
-              style={{
-                background: "var(--bg-inset)",
-                border: "1px solid var(--hairline)",
-                color: "var(--ink-secondary)",
-              }}
-            >
-              <input type="checkbox" name="isPrivate" defaultChecked className="h-4 w-4" />
-              <span>Keep internal to Studio</span>
-            </label>
 
             <div className="flex justify-end gap-2">
               <button
@@ -1294,102 +1162,6 @@ export function StudioCalendarWorkspace({
         </div>
       </dialog>
 
-      {/* Dialog 3: Site Booking Banner Reference Editor */}
-      <dialog
-        ref={bannerDialogRef}
-        className="studio-dialog"
-        onClick={(e) => handleBackdropDismiss(e, bannerDialogRef.current)}
-      >
-        <div className="p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h3 className="studio-h2">Site Booking Banner Reference</h3>
-              <p className="text-xs mt-0.5" style={{ color: "var(--ink-secondary)" }}>
-                Saves to <code>site.booking-notice</code> for studio display/reference only — never blocks <code>/start-order</code> dates (CAL-9).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => bannerDialogRef.current?.close()}
-              aria-label="Close booking banner dialog"
-              className="btn-soft !h-8 !w-8 !min-h-0 !p-0"
-            >
-              <X className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-          </div>
-
-          <form onSubmit={handleSaveBannerDetails} className="space-y-4">
-            <div className="field-group">
-              <div className="field-row">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span className="field-label !mb-0">Banner status</span>
-                  <input
-                    type="checkbox"
-                    name="enabled"
-                    defaultChecked={bannerState.enabled}
-                    className="h-4 w-4"
-                  />
-                </label>
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-tone" className="field-label">
-                  Tone
-                </label>
-                <select
-                  id="banner-tone"
-                  name="tone"
-                  defaultValue={bannerState.tone}
-                  className="field-input"
-                >
-                  <option value="limited">Limited availability</option>
-                  <option value="info">Informational</option>
-                  <option value="closed">Temporarily booked full</option>
-                </select>
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-title" className="field-label">
-                  Headline
-                </label>
-                <input
-                  id="banner-title"
-                  name="title"
-                  defaultValue={bannerState.title}
-                  required
-                  className="field-input"
-                />
-              </div>
-              <div className="field-row">
-                <label htmlFor="banner-message" className="field-label">
-                  Note
-                </label>
-                <textarea
-                  id="banner-message"
-                  name="message"
-                  defaultValue={bannerState.message}
-                  required
-                  className="field-input"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => bannerDialogRef.current?.close()}
-                className="btn-soft"
-              >
-                Cancel
-              </button>
-              <button type="submit" disabled={isSavingBanner} className="btn-island">
-                <span className="btn-island-circle">
-                  <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <span>{isSavingBanner ? "Saving..." : "Save Banner"}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </dialog>
     </div>
   );
 }

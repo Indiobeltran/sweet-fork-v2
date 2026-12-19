@@ -21,7 +21,6 @@ import {
 import { getBusinessDateKey, getBusinessDayUtcRange } from "@/lib/business-time";
 import { getInquiryReferenceCode } from "@/lib/admin/order-workflow";
 
-import { SITE_BOOKING_BANNER_SETTING_KEY } from "@/lib/admin/site-settings-keys";
 
 function parseDateInput(value: FormDataEntryValue | null) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
@@ -72,35 +71,6 @@ export async function createBlackoutDate(formData: FormData) {
 
   if (error) {
     console.error("Unable to create blackout date.", error);
-    redirectWithNotice(redirectTarget, "calendar-error");
-  }
-
-  revalidatePaths(["/admin/calendar"]);
-  redirectWithNotice(redirectTarget, "calendar-updated");
-}
-
-export async function toggleBlackoutDateState(formData: FormData) {
-  await requireAdmin();
-
-  const redirectTarget = getSafeRedirectTarget(
-    formData.get("redirectTo"),
-    "/admin/calendar",
-    "/admin/calendar",
-  );
-  const blackoutId = parseRequiredString(formData.get("blackoutId"));
-
-  if (!blackoutId) {
-    redirectWithNotice(redirectTarget, "calendar-error");
-  }
-
-  const isActive = parseBoolean(formData.get("isActive"));
-  const { error } = await createAdminClient()
-    .from("blackout_dates")
-    .update({ is_active: isActive })
-    .eq("id", blackoutId);
-
-  if (error) {
-    console.error("Unable to update blackout date state.", error);
     redirectWithNotice(redirectTarget, "calendar-error");
   }
 
@@ -410,73 +380,6 @@ export async function updateProductCapacitySettings(formData: FormData) {
 
   revalidatePaths(["/admin/calendar", "/admin/products", "/admin/pricing"]);
   return { success: true };
-}
-
-export async function saveSiteBookingBannerAction(formData: FormData): Promise<{
-  ok: boolean;
-  enabled: boolean;
-  title: string;
-  message: string;
-  tone: "info" | "limited" | "closed";
-  feedback: string;
-}> {
-  await requireAdmin();
-
-  const enabled = parseBoolean(formData.get("enabled"));
-  const rawTone = parseOptionalString(formData.get("tone")) ?? "limited";
-  const tone: "info" | "limited" | "closed" =
-    rawTone === "info" || rawTone === "closed" ? rawTone : "limited";
-  const title =
-    parseOptionalString(formData.get("title")) ?? "Booking 2–3 weeks ahead";
-  const message =
-    parseOptionalString(formData.get("message")) ??
-    "Most custom celebration cakes book 2–3 weeks out, with wedding weekends reserving earlier.";
-
-  // Strictly internal/studio display reference (is_public: false) per CAL-9 hold:
-  // never alters or blocks public /start-order wizard dates.
-  const payload: TablesInsert<"site_settings"> = {
-    category_key: "booking",
-    description:
-      "Studio booking banner reference status (internal display only; never blocks /start-order dates per CAL-9).",
-    is_public: false,
-    label: "Studio booking banner",
-    setting_key: SITE_BOOKING_BANNER_SETTING_KEY,
-    value_json: {
-      enabled,
-      title,
-      message,
-      tone,
-      updatedAt: new Date().toISOString(),
-    },
-  };
-
-  const { error } = await createAdminClient()
-    .from("site_settings")
-    .upsert(payload, { onConflict: "setting_key" });
-
-  if (error) {
-    console.error("Unable to save site.booking-notice setting.");
-    return {
-      ok: false,
-      enabled,
-      title,
-      message,
-      tone,
-      feedback: "Could not save booking banner status. Please try again.",
-    };
-  }
-
-  revalidatePaths(["/admin/calendar"]);
-  return {
-    ok: true,
-    enabled,
-    title,
-    message,
-    tone,
-    feedback: enabled
-      ? "Booking banner reference enabled."
-      : "Booking banner reference paused.",
-  };
 }
 
 export async function reconcileGoogleCalendarAction() {

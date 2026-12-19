@@ -292,7 +292,7 @@ export function PhotoFlow(props: Readonly<PhotoFlowProps>) {
         className="btn-island min-h-14 w-full justify-center text-base"
         disabled={isPending || !photo || text.trim().length < 3}
       >
-        {isPending ? "Working on it…" : "Show me"}
+        {isPending ? "Working on it… about 10 seconds" : "Show me"}
       </button>
       <p className="text-sm text-[var(--ink-muted)]">Nothing goes on your site until you tap Approve.</p>
     </form>

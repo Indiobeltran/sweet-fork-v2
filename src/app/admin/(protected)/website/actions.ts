@@ -248,7 +248,7 @@ export async function assignWebsiteBentoSlot(formData: FormData) {
     });
   } catch (error) {
     console.error("Unable to assign Bento media slot.", error);
-    redirectWithParams(redirectTarget, "slot-error", { page: pageSlug });
+    redirectWithParams(redirectTarget, "save-error", { page: pageSlug });
   }
 
   revalidatePaths([websiteRedirectPath, "/admin/media"]);
@@ -463,7 +463,6 @@ export async function saveWebsitePageCopy(formData: FormData) {
 
       if (productId) {
         const productUpdate: TablesUpdate<"products"> = {
-          long_description: intro,
           min_lead_time_days: minLeadTimeDays,
           short_description: intro,
         };
@@ -521,7 +520,7 @@ export async function saveWebsitePageCopy(formData: FormData) {
     }
   } catch (error) {
     console.error("Unable to save website showcase copy.", error);
-    redirectWithParams(redirectTarget, "copy-error", { page: pageSlug });
+    redirectWithParams(redirectTarget, "save-error", { page: pageSlug });
   }
 
   revalidatePaths([
@@ -667,7 +666,7 @@ export async function curateGbpReviewAction(formData: FormData) {
     });
   } catch (error) {
     console.error("Unable to update curated Google review.", error);
-    redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+    redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
   }
 
   revalidatePaths(["/admin", websiteRedirectPath, "/admin/studio", "/admin/testimonials", "/"]);
@@ -691,7 +690,7 @@ export async function saveReviewRequestLinkAction(formData: FormData) {
     await saveGbpReviewRequestUrl(reviewRequestUrl);
   } catch (error) {
     console.error("Unable to save Google review request URL.", error);
-    redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+    redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
   }
 
   revalidatePaths([websiteRedirectPath, "/admin/studio"]);
@@ -736,7 +735,7 @@ export async function saveWebsiteTestimonialAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to update testimonial.", error);
-      redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+      redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
     }
   } else {
     const { error } = await supabase.from("testimonials").insert({
@@ -752,7 +751,7 @@ export async function saveWebsiteTestimonialAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to create testimonial.", error);
-      redirectWithParams(redirectTarget, "review-error", { view: "reviews" });
+      redirectWithParams(redirectTarget, "save-error", { view: "reviews" });
     }
   }
 
@@ -790,7 +789,7 @@ export async function saveWebsiteFaqAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to update FAQ item.", error);
-      redirectWithParams(redirectTarget, "faq-error", { view: "faqs" });
+      redirectWithParams(redirectTarget, "save-error", { view: "faqs" });
     }
   } else {
     const { error } = await supabase.from("faq_items").insert({
@@ -803,7 +802,7 @@ export async function saveWebsiteFaqAction(formData: FormData) {
 
     if (error) {
       console.error("Unable to create FAQ item.", error);
-      redirectWithParams(redirectTarget, "faq-error", { view: "faqs" });
+      redirectWithParams(redirectTarget, "save-error", { view: "faqs" });
     }
   }
 

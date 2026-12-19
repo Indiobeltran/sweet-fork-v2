@@ -192,6 +192,13 @@ function getWeekByStartKey(weeks: CapacityWeekLoad[]) {
 }
 
 // Inline Forms for Quick Actions
+function formatBlockRange(block: { starts_on: string; ends_on: string }) {
+  const start = formatBusinessDate(block.starts_on, { weekday: "short", month: "short", day: "numeric" });
+  return block.ends_on && block.ends_on !== block.starts_on
+    ? `${start} – ${formatBusinessDate(block.ends_on, { weekday: "short", month: "short", day: "numeric" })}`
+    : start;
+}
+
 function BlackoutForm({
   defaultDate,
   redirectTo,
@@ -211,19 +218,14 @@ function BlackoutForm({
           <Input id="drawer-blackout-starts-on" name="startsOn" type="date" defaultValue={defaultDate} required />
         </div>
         <div>
-          <Label htmlFor="drawer-blackout-ends-on">Ends on</Label>
-          <Input id="drawer-blackout-ends-on" name="endsOn" type="date" defaultValue={defaultDate} required />
+          <Label htmlFor="drawer-blackout-ends-on">Ends on (leave blank for one day)</Label>
+          <Input id="drawer-blackout-ends-on" name="endsOn" type="date" />
         </div>
       </div>
 
-      <div>
-        <Label htmlFor="drawer-blackout-scope">Scope</Label>
-        <Select id="drawer-blackout-scope" name="scope" defaultValue="all">
-          <option value="all">All bookings</option>
-          <option value="pickup">Pickup only</option>
-          <option value="delivery">Delivery only</option>
-        </Select>
-      </div>
+      {/* Scope has no effect (blocks never reach the public form); always "all". */}
+      <input type="hidden" name="scope" value="all" />
+      <p className="text-xs text-charcoal/60">Just a reminder for you — customers can still request this date.</p>
 
       <div>
         <Label htmlFor="drawer-blackout-reason">Reason</Label>
@@ -280,8 +282,8 @@ function CalendarEntryForm({
           <Input id="drawer-calendar-starts-on" name="startsOn" type="date" defaultValue={defaultDate} required />
         </div>
         <div>
-          <Label htmlFor="drawer-calendar-ends-on">Ends on</Label>
-          <Input id="drawer-calendar-ends-on" name="endsOn" type="date" defaultValue={defaultDate} />
+          <Label htmlFor="drawer-calendar-ends-on">Ends on (leave blank for one day)</Label>
+          <Input id="drawer-calendar-ends-on" name="endsOn" type="date" />
         </div>
       </div>
 
@@ -294,15 +296,6 @@ function CalendarEntryForm({
         <Label htmlFor="drawer-calendar-notes">Notes</Label>
         <Textarea id="drawer-calendar-notes" name="notes" placeholder="Optional prep or timing context" />
       </div>
-
-      <label className="flex items-center gap-3 rounded-2xl border border-charcoal/10 bg-ivory/55 px-4 py-3 text-sm text-charcoal/74">
-        <input
-          type="checkbox"
-          name="isPrivate"
-          className="h-4 w-4 rounded border-charcoal/20 text-charcoal focus:ring-gold/20"
-        />
-        <span>Keep this internal/private</span>
-      </label>
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
@@ -518,6 +511,8 @@ export function InteractiveCalendar({
   const [loading, setLoading] = useState(false);
   const [drawerView, setDrawerView] = useState<"detail" | "add-blackout" | "add-note">("detail");
   const [dayDetails, setDayDetails] = useState<DayDetailsState | null>(null);
+  const [dayLoadFailed, setDayLoadFailed] = useState(false);
+  const [dayReloadKey, setDayReloadKey] = useState(0);
   const drawerDialogId = useId();
 
   // Ceiling Save form state
@@ -571,6 +566,7 @@ export function InteractiveCalendar({
   const [touchCurrentY, setTouchCurrentY] = useState<number | null>(null);
 
   const activeDay = days.find((day) => day.dateKey === activeDateKey) ?? null;
+  const dayWord = activeDay?.isToday ? "today" : "this day";
   const activeWeek = activeDay
     ? (weeks.find((w) => w.weekStartKey === activeDay.capacity.weekStartKey) ?? null)
     : null;
@@ -595,6 +591,9 @@ export function InteractiveCalendar({
 
     let active = true;
     setLoading(true);
+    // Never show the previous day's list under a new date.
+    setDayDetails(null);
+    setDayLoadFailed(false);
     setDrawerView("detail");
 
     const targetDay = days.find((d) => d.dateKey === activeDateKey);
@@ -610,6 +609,7 @@ export function InteractiveCalendar({
       .catch((err) => {
         console.error("Failed to load calendar day details:", err);
         if (active) {
+          setDayLoadFailed(true);
           setLoading(false);
         }
       });
@@ -617,7 +617,7 @@ export function InteractiveCalendar({
     return () => {
       active = false;
     };
-  }, [activeDateKey, isOpen, days]);
+  }, [activeDateKey, isOpen, days, dayReloadKey]);
 
   const handleDayClick = (day: CalendarDay) => {
     setActiveDateKey(day.dateKey);
@@ -1108,13 +1108,13 @@ export function InteractiveCalendar({
                           <Layers className="h-3.5 w-3.5" /> Workload capacity
                         </span>
                         <span className="text-xs font-semibold text-charcoal">
-                          {activeDay?.capacity.orderPoints ?? 0} pts total today
+                          {activeDay?.capacity.orderPoints ?? 0} pts total {dayWord}
                         </span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-4 pt-3 text-xs">
                         <div>
-                          <p className="text-charcoal/50">Due today</p>
+                          <p className="text-charcoal/50">Due {dayWord}</p>
                           <p className="font-semibold text-charcoal mt-0.5 text-sm">
                             {activeDay?.capacity.duePoints ?? 0} pts
                           </p>
@@ -1157,6 +1157,20 @@ export function InteractiveCalendar({
                         <div className="h-6 w-6 animate-spin rounded-full border-2 border-gold border-t-transparent" />
                         <span className="text-xs text-charcoal/50">Retrieving day details...</span>
                       </div>
+                    ) : dayLoadFailed ? (
+                      <div role="alert" className="space-y-3 rounded-2xl border border-rose/20 bg-rose/5 p-4 text-center">
+                        <p className="text-sm text-charcoal">
+                          Couldn&apos;t load this day. Nothing was changed.
+                        </p>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-11"
+                          onClick={() => setDayReloadKey((key) => key + 1)}
+                        >
+                          Try again
+                        </Button>
+                      </div>
                     ) : (
                       <>
                         {/* Orders Section */}
@@ -1167,7 +1181,7 @@ export function InteractiveCalendar({
 
                           {ordersDue.length === 0 && ordersPrep.length === 0 ? (
                             <p className="text-xs text-charcoal/50 bg-white/40 border border-charcoal/6 rounded-2xl p-3 text-center">
-                              No orders scheduled or in prep today.
+                              No orders scheduled or in prep {dayWord}.
                             </p>
                           ) : (
                             <div className="space-y-3">
@@ -1246,7 +1260,7 @@ export function InteractiveCalendar({
                                           </div>
                                           <div className="text-right shrink-0">
                                             <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-100 rounded px-1.5 py-0.5">
-                                              +{pts} pt prep today
+                                              +{pts} pt prep {dayWord}
                                             </span>
                                           </div>
                                         </div>
@@ -1328,7 +1342,7 @@ export function InteractiveCalendar({
 
                           {dayDetails?.blackouts.length === 0 && dayDetails?.notes.length === 0 ? (
                             <p className="text-xs text-charcoal/50 bg-white/40 border border-charcoal/6 rounded-2xl p-3 text-center">
-                              No blackout holds or operational notes today.
+                              Nothing blocked and no notes {dayWord}.
                             </p>
                           ) : (
                             <div className="space-y-3">
@@ -1343,7 +1357,7 @@ export function InteractiveCalendar({
                                         Blocked: {blackout.reason}
                                       </p>
                                       <p className="text-xs text-rose-900/60 mt-1">
-                                        Scope: {blackout.scope} Booking Availability
+                                        Just a reminder for you — customers can still request this date.
                                       </p>
                                       {blackout.notes && (
                                         <p className="text-xs text-rose-950/70 mt-2 bg-white/30 rounded p-2 border border-rose/10">
@@ -1494,11 +1508,11 @@ export function InteractiveCalendar({
                         />
                         <input type="hidden" name="redirectTo" value={redirectTo} />
                         <ConfirmSubmitButton
-                          confirmMessage="Remove blackout hold for this day? This returns bookings to their default rules."
+                          confirmMessage={`Remove the block for ${formatBlockRange(dayDetails.blackouts[0])}? Every day in it is freed up.`}
                           type="submit"
                           variant="ghost"
                           size="sm"
-                          className="h-10 w-full rounded-full border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-semibold uppercase tracking-wider"
+                          className="h-11 w-full rounded-full border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-semibold uppercase tracking-wider"
                         >
                           Remove blackout
                         </ConfirmSubmitButton>

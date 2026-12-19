@@ -104,7 +104,7 @@ describe("order list queue filtering", () => {
     ]);
   });
 
-  it("keeps fulfilled and completed orders out of awaiting payment", () => {
+  it("keeps finished orders that still owe money in awaiting payment", () => {
     const awaitingOrders = orders.map((order) => ({
       ...order,
       balanceDue: 100,
@@ -114,7 +114,15 @@ describe("order list queue filtering", () => {
 
     assert.deepEqual(
       filterOrdersByQueue(awaitingOrders, "awaiting-payment", "2026-07-03").map((entry) => entry.id),
-      ["confirmed"],
+      ["confirmed", "fulfilled", "completed"],
+    );
+    assert.deepEqual(
+      filterOrdersByQueue(
+        awaitingOrders.map((order) => ({ ...order, paymentState: "paid" as const })),
+        "awaiting-payment",
+        "2026-07-03",
+      ),
+      [],
     );
   });
 

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 const UNDO_WINDOW_MS = 8_000;
 
 export type DecisionCardData = {
+  allowNote: boolean;
   answerLabel: string | null;
   answerNote: string | null;
   canChange: boolean;
@@ -148,7 +149,7 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
       </h3>
       <p className="mt-1 text-base leading-6 text-[var(--ink-primary)]">{decision.question}</p>
       {decision.context ? (
-        <p className="mt-1.5 line-clamp-2 text-sm leading-6 text-[var(--ink-secondary)]">{decision.context}</p>
+        <p className="mt-1.5 text-sm leading-6 text-[var(--ink-secondary)]">{decision.context}</p>
       ) : null}
 
       <div className="mt-4" aria-live="polite">
@@ -217,6 +218,12 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
               })}
             </div>
 
+            {pickedOption && via === "email_link" && picked === initialPick?.toUpperCase() ? (
+              <p className="text-base font-medium text-[var(--ink-primary)]">
+                You picked this in the email. Tap Confirm to save it.
+              </p>
+            ) : null}
+
             {pickedOption ? (
               <button
                 type="button"
@@ -225,11 +232,11 @@ export function DecisionCard({ decision, initialPick = null, via }: Readonly<Dec
                 onClick={() => save(pickedOption.letter, null)}
               >
                 {isPending ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" /> : null}
-                Confirm: {pickedOption.label}
+                Confirm
               </button>
             ) : null}
 
-            {noteOpen ? (
+            {!decision.allowNote ? null : noteOpen ? (
               <form
                 className="space-y-2.5"
                 onSubmit={(event) => {

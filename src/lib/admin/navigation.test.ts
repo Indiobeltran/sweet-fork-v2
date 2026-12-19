@@ -37,6 +37,10 @@ describe("studio 4-tab primary navigation", () => {
     });
   });
 
+  it("titles the Update details page", () => {
+    assert.equal(getAdminPageMeta("/admin/update-details/order/00000000-0000-0000-0000-000000000000").title, "Update details");
+  });
+
   it("maps legacy inquiry and order routes to the Board tab", () => {
     assert.deepEqual(getAdminPageMeta("/admin/inquiries"), {
       activePrimaryKey: "board",

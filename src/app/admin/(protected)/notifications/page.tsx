@@ -1,6 +1,5 @@
 import Link from "next/link";
 
-import { updateNotificationEventState } from "@/app/admin/(protected)/notifications/actions";
 import { ActiveFilterPills, type ActiveFilterPill } from "@/components/admin/active-filter-pills";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
@@ -143,10 +142,8 @@ function formatJson(value: unknown) {
 
 function EventCard({
   event,
-  redirectTo,
 }: Readonly<{
   event: NotificationEventEntry;
-  redirectTo: string;
 }>) {
   return (
     <article className="rounded-[1.7rem] border border-charcoal/10 bg-paper p-5">
@@ -208,14 +205,6 @@ function EventCard({
             </p>
           </div>
 
-          <form action={updateNotificationEventState}>
-            <input type="hidden" name="eventId" value={event.id} />
-            <input type="hidden" name="isActive" value={String(!event.isActive)} />
-            <input type="hidden" name="redirectTo" value={redirectTo} />
-            <Button type="submit" variant="secondary" size="sm">
-              {event.isActive ? "Pause event" : "Reactivate event"}
-            </Button>
-          </form>
         </div>
       </div>
     </article>
@@ -325,7 +314,6 @@ export default async function AdminNotificationsPage({
     Promise.resolve(getNoticeValue(rawSearchParams)),
     getNotificationsAdminData(filters),
   ]);
-  const redirectTo = buildNotificationsHref(filters);
   const activeFilterPills = getActiveFilterPills(filters);
 
   return (
@@ -431,7 +419,7 @@ export default async function AdminNotificationsPage({
         <div className="space-y-4">
           {data.events.length > 0 ? (
             data.events.map((event) => (
-              <EventCard key={event.id} event={event} redirectTo={redirectTo} />
+              <EventCard key={event.id} event={event} />
             ))
           ) : (
             <CompactEmptyState

@@ -141,6 +141,10 @@ export async function proposePhotoChangeAction(formData: FormData): Promise<Phot
     return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the AI key." };
   }
 
+  if (!ai.ok) {
+    return { ok: false, message: "The helper is slow right now. Your words are still here, tap again." };
+  }
+
   if (!proposal) {
     return { ok: false, message: "I couldn't work that out safely. Try saying it another way." };
   }

@@ -5,6 +5,7 @@ import {
 } from "@/app/admin/(protected)/testimonials/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -213,9 +214,14 @@ export default async function AdminTestimonialsPage({
               <form action={deleteTestimonial} className="mt-3">
                 <input type="hidden" name="testimonialId" value={testimonial.id} />
                 <input type="hidden" name="redirectTo" value="/admin/testimonials" />
-                <Button type="submit" variant="secondary">
+                <ConfirmSubmitButton
+                  type="submit"
+                  variant="secondary"
+                  confirmMessage="Delete this testimonial? It comes off your live site and can't be brought back."
+                  pendingLabel="Deleting…"
+                >
                   Delete testimonial
-                </Button>
+                </ConfirmSubmitButton>
               </form>
             </article>
           ))}

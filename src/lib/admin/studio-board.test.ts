@@ -1115,6 +1115,37 @@ describe("Today / Next up card", () => {
     assert.equal(groups[0].rows.length, 1);
   });
 
+  it("lists past-date Baking orders first as Overdue, with the balance still due", () => {
+    const groups = build([], [
+      makeOrder({ event_date: "2026-12-02", id: "ord-late", status: "confirmed" }),
+      makeOrder({ event_date: "2026-12-04", id: "ord-today", status: "confirmed" }),
+    ]);
+
+    assert.deepEqual(groups.map((group) => group.key), ["overdue", "today"]);
+    assert.equal(groups[0].label, "Overdue");
+    assert.deepEqual(groups[0].rows.map((row) => row.ticketId), ["ord:ord-late"]);
+    assert.match(groups[0].rows[0].summary, /^2d past date · .* · \$\d[\d,.]* due$/);
+    assert.match(groups[1].rows[0].summary, / due$/);
+  });
+
+  it("leaves the balance off when nothing is owed and dates inquiry rows", () => {
+    const groups = build(
+      [makeInquiry({ customer_name: "Ivy Inquiry", event_date: "2026-12-19", id: "inq-new" })],
+      [makeOrder({ balance_due_amount: 0, event_date: "2026-12-04", id: "ord-paid", payment_status: "paid", status: "confirmed", total_amount: 0 })],
+    );
+
+    assert.doesNotMatch(groups[0].rows[0].summary, /due/);
+    assert.match(groups[1].rows[0].summary, /Sat, Dec 19$/);
+  });
+
+  it("shows at most 3 rows per group and counts the rest", () => {
+    const orders = ["a", "b", "c", "d", "e"].map((id) => makeOrder({ event_date: "2026-12-04", id: `ord-${id}`, status: "confirmed" }));
+    const [today] = build([], orders);
+
+    assert.equal(today.rows.length, 3);
+    assert.equal(today.hiddenCount, 2);
+  });
+
   it("returns nothing when no ticket needs her", () => {
     assert.deepEqual(build([], []), []);
     assert.deepEqual(

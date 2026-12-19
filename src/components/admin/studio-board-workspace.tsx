@@ -92,6 +92,8 @@ type AiCall<T> =
   | { data: T; status: "done" };
 type MoveToast = {
   message: string;
+  /** Warnings stay until dismissed. */
+  tone?: "warning";
   undo: { doneMessage: string; run: () => Promise<StudioActionResponse>; stage: StudioBoardStage | null } | null;
 };
 
@@ -219,7 +221,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const [duplicateWarningByInvoiceId, setDuplicateWarningByInvoiceId] = useState<
     Record<string, { orderId: string; summary: string }>
   >({});
-  const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
+  const [busyInvoice, setBusyInvoice] = useState<{ id: string; kind: "create" | "link" } | null>(null);
   const [sheetStatus, setSheetStatus] = useState<SheetStatus | null>(null);
   const [moveToast, setMoveToast] = useState<MoveToast | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
@@ -263,7 +265,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   }, [toastBanner]);
 
   useEffect(() => {
-    if (!moveToast) {
+    if (!moveToast || moveToast.tone === "warning") {
       return;
     }
     const timer = window.setTimeout(() => setMoveToast(null), 8000);
@@ -423,12 +425,15 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
     if (!result.ok) {
       setTickets(previousTickets);
-      setToastBanner({ message: result.message, tone: "warning" });
+      setMoveToast({ message: result.message, tone: "warning", undo: null });
       return;
     }
 
-    setToastBanner({ message: result.message, tone: "positive" });
-    // On a phone the card just slid to an off-screen stage: say where it went.
+    announceMove(ticket, targetStage);
+  }
+
+  // On a phone the card just slid to an off-screen stage: say where it went, with Undo.
+  function announceMove(ticket: StudioBoardTicket, targetStage: StudioBoardStage) {
     const stageLabel = (key: StudioBoardStage) =>
       STUDIO_BOARD_STAGES.find((stage) => stage.key === key)?.label ?? key;
     const undoTarget = getStageMoveUndoTarget(ticket, targetStage);
@@ -465,7 +470,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       result = { message: "Undo didn't go through. Check your connection and move it back by hand.", ok: false };
     }
     setIsUndoing(false);
-    setMoveToast({ message: result.ok ? undo.doneMessage : result.message, undo: null });
+    setMoveToast(
+      result.ok ? { message: undo.doneMessage, undo: null } : { message: result.message, tone: "warning", undo: null },
+    );
     if (result.ok) {
       setFlashStage(undo.stage);
       router.refresh();
@@ -521,12 +528,18 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
     if (!result.ok) {
       setTickets(previousTickets);
-      setToastBanner({ message: result.message, tone: "warning" });
+      setMoveToast({ message: result.message, tone: "warning", undo: null });
       return;
     }
 
-    setToastBanner({ message: result.message, tone: "positive" });
+    announceCleared(ticket);
+  }
+
+  function announceCleared(ticket: StudioBoardTicket) {
     const orderId = ticket.orderId;
+    if (!orderId) {
+      return;
+    }
     setMoveToast({
       message: `${ticket.clientName} cleared from the Board`,
       undo: {
@@ -555,9 +568,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
     invoice: UnmatchedSquareInvoice,
     forceCreateDuplicate = false,
   ) {
-    setBusyInvoiceId(invoice.invoiceId);
+    setBusyInvoice({ id: invoice.invoiceId, kind: "create" });
     const res = await createOrderFromSquareInvoiceAction(invoice, { forceCreateDuplicate });
-    setBusyInvoiceId(null);
+    setBusyInvoice(null);
     if (res.ok) {
       setDuplicateWarningByInvoiceId((prev) => {
         const next = { ...prev };
@@ -594,9 +607,9 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       setToastBanner({ message: "Choose an order or inquiry to link first.", tone: "warning" });
       return;
     }
-    setBusyInvoiceId(invoice.invoiceId);
+    setBusyInvoice({ id: invoice.invoiceId, kind: "link" });
     const res = await linkSquareInvoiceToOrderAction({ inquiryId, invoice, orderId });
-    setBusyInvoiceId(null);
+    setBusyInvoice(null);
     if (res.ok) {
       setDuplicateWarningByInvoiceId((prev) => {
         const next = { ...prev };
@@ -636,7 +649,14 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               <div key={group.key}>
                 <h3
                   className="text-xs font-semibold uppercase tracking-[0.08em]"
-                  style={{ color: group.key === "today" ? "var(--brand-gold-deep)" : "var(--ink-secondary)" }}
+                  style={{
+                    color:
+                      group.key === "overdue"
+                        ? "var(--brand-rose-deep)"
+                        : group.key === "today"
+                          ? "var(--brand-gold-deep)"
+                          : "var(--ink-secondary)",
+                  }}
                 >
                   {group.label}
                 </h3>
@@ -666,6 +686,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                     );
                   })}
                 </ul>
+                {group.hiddenCount > 0 ? (
+                  <p className="pt-1 text-sm" style={{ color: "var(--ink-secondary)" }}>
+                    +{group.hiddenCount} more on the Board below
+                  </p>
+                ) : null}
               </div>
             ))}
             {unmatchedInvoices.length > 0 ? (
@@ -970,7 +995,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           }}
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            {toastBanner.tone === "warning" ? (
+              <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            ) : (
+              <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            )}
             <span>{toastBanner.message}</span>
           </div>
           <button
@@ -1023,7 +1052,8 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
           <div className="grid gap-2.5 md:grid-cols-2">
             {unmatchedInvoices.map((inv) => {
-              const isBusy = busyInvoiceId === inv.invoiceId;
+              const isBusy = busyInvoice?.id === inv.invoiceId;
+              const isCreating = isBusy && busyInvoice?.kind === "create";
               const orderTickets = tickets.filter((t) => t.kind === "order" && t.orderId);
               // Open inquiries (including ones marked Quoted) can be linked too:
               // they become a Quoted order priced from this invoice.
@@ -1163,7 +1193,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
                       type="button"
                     >
                       <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{isBusy ? "Creating…" : "Create New Order"}</span>
+                      <span>{isCreating ? "Creating…" : "Create New Order"}</span>
                     </button>
 
                     {orderTickets.length > 0 || inquiryTickets.length > 0 ? (
@@ -1378,7 +1408,11 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
             }}
           >
             <span className="flex min-w-0 items-center gap-2 py-1.5">
-              <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              {moveToast.tone === "warning" ? (
+                <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              ) : (
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              )}
               <span className="min-w-0 break-words">{moveToast.message}</span>
             </span>
             {moveToast.undo ? (
@@ -1419,6 +1453,10 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           setSheetStatus(null);
           setSelectedTicketId(null);
         }}
+        onEdit={() => setSheetStatus((current) => (current?.tone === "positive" ? null : current))}
+        onMoved={(movedTicket, target) =>
+          target === "cleared" ? announceCleared(movedTicket) : announceMove(movedTicket, target)
+        }
         onNotify={(message, tone = "positive") => {
           // The sheet is a modal: the Board toast sits behind it, so the sheet
           // shows the same message itself. The toast still covers actions that close it.
@@ -2153,6 +2191,8 @@ function TicketInspectorDialog({
   allOrderTickets,
   onChangeTab,
   onClose,
+  onEdit,
+  onMoved,
   onNotify,
   onRemoveTicket,
   onToggleReviewedLocal,
@@ -2165,6 +2205,10 @@ function TicketInspectorDialog({
   allOrderTickets: StudioBoardTicket[];
   onChangeTab: (tab: InspectorTabKey) => void;
   onClose: () => void;
+  /** Any typed edit: a stale "Saved" line should not sit over unsaved changes. */
+  onEdit: () => void;
+  /** Successful stage move or Clear: the Board shows the 8s Undo toast once the sheet closes. */
+  onMoved: (ticket: StudioBoardTicket, target: StudioBoardStage | "cleared") => void;
   onNotify: (message: string, tone?: NoticeTone) => void;
   onRemoveTicket: (ticketId: string) => void;
   onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
@@ -2263,6 +2307,9 @@ function TicketInspectorDialog({
   );
 
   const [isPending, startTransition] = useTransition();
+  // Which button started the shared transition, so only that one says "Saving…".
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const isBusy = (action: string) => isPending && pendingAction === action;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -2361,10 +2408,11 @@ function TicketInspectorDialog({
     dragStartYRef.current = null;
   }
 
-  function handleSaveDetails() {
+  function handleSaveDetails(action = "save") {
     if (!ticket) {
       return;
     }
+    setPendingAction(action);
     startTransition(async () => {
       const res = await saveStudioTicketEditsAction({
         clientEmail,
@@ -2398,6 +2446,7 @@ function TicketInspectorDialog({
     if (!ticket) {
       return;
     }
+    setPendingAction(pushToSquare ? "push" : "price");
     startTransition(async () => {
       const res = await quickPriceAndPushSquareAction({
         depositDueAmount: parsedDeposit,
@@ -2514,6 +2563,7 @@ function TicketInspectorDialog({
       return;
     }
     setConfirmingCompleteBalance(false);
+    setPendingAction("move");
     startTransition(async () => {
       const res = await advanceStudioTicketStageAction({
         forceCompleteWithBalance,
@@ -2522,9 +2572,11 @@ function TicketInspectorDialog({
         orderId: ticket.orderId,
         targetStage,
       });
-      onNotify(res.message, res.ok ? "positive" : "warning");
       if (res.ok) {
+        onMoved(ticket, targetStage);
         onClose();
+      } else {
+        onNotify(res.message, "warning");
       }
     });
   }
@@ -2533,6 +2585,7 @@ function TicketInspectorDialog({
     if (!ticket) {
       return;
     }
+    setPendingAction("close");
     startTransition(async () => {
       const res = await closeStudioTicketAction({
         cancelSquareInvoice: cancelSquareOnClose,
@@ -2554,15 +2607,18 @@ function TicketInspectorDialog({
     if (!ticket?.orderId) {
       return;
     }
+    setPendingAction("clear");
     startTransition(async () => {
       const res = await dismissPickedUpOrderAction({
         orderId: ticket.orderId as string,
       });
       if (res.ok) {
         onRemoveTicket(ticket.id);
+        onMoved(ticket, "cleared");
         onClose();
+      } else {
+        onNotify(res.message, "warning");
       }
-      onNotify(res.message, res.ok ? "positive" : "warning");
     });
   }
 
@@ -2592,6 +2648,7 @@ function TicketInspectorDialog({
       onNotify("Enter a valid dollar amount for the linked order.", "warning");
       return;
     }
+    setPendingAction("linked");
     startTransition(async () => {
       const res = await createLinkedOrderFromInquiryAction({
         eventDate: linkedOrderDate || ticket.eventDate,
@@ -2609,6 +2666,7 @@ function TicketInspectorDialog({
       return;
     }
     const parsedCredit = Number(creditAmountInput) || 0;
+    setPendingAction("credit");
     startTransition(async () => {
       const res = await applyOrderCreditAction({
         creditAmount: parsedCredit,
@@ -2791,6 +2849,7 @@ function TicketInspectorDialog({
       closedby="any"
       onClick={handleDialogBackdropClick}
       onClose={onClose}
+      onInput={onEdit}
       ref={dialogRef}
       style={
         dragOffsetY > 0
@@ -2867,30 +2926,26 @@ function TicketInspectorDialog({
             </button>
           </div>
 
-          {/* 1-Tap Stage Stepper Row */}
-          <div aria-label="Move to stage" className="mt-3 grid grid-cols-4 gap-1.5" role="group">
+          {/* Stage progress (read-only): moves happen from the Next-step card, which has Undo. */}
+          <ol aria-label="Stage" className="mt-3 grid list-none grid-cols-4 gap-1.5 p-0">
             {STUDIO_BOARD_STAGES.map((st) => {
               const current = ticket.stage === st.key;
-              const stageButtonLabel =
-                st.key === "picked-up" && isDelivery ? "Delivered" : st.shortLabel;
+              const stageLabel = st.key === "picked-up" && isDelivery ? "Delivered" : st.shortLabel;
               return (
-                <button
-                  aria-pressed={current}
-                  className="min-h-11 rounded-xl px-1.5 text-sm font-semibold transition-all"
-                  disabled={isPending}
+                <li
+                  aria-current={current ? "step" : undefined}
+                  className="flex min-h-9 items-center justify-center rounded-xl px-1.5 text-center text-sm font-semibold"
                   key={st.key}
-                  onClick={() => handleStageJump(st.key)}
                   style={{
                     background: current ? "var(--ink-primary)" : "var(--bg-inset)",
-                    color: current ? "var(--bg-canvas)" : "var(--ink-secondary)",
+                    color: current ? "var(--bg-canvas)" : "var(--ink-muted)",
                   }}
-                  type="button"
                 >
-                  {stageButtonLabel}
-                </button>
+                  {stageLabel}
+                </li>
               );
             })}
-          </div>
+          </ol>
           {confirmingCompleteBalance ? (
             <div
               className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3"
@@ -3198,11 +3253,11 @@ function TicketInspectorDialog({
                         <button
                           className="btn-soft"
                           disabled={isPending}
-                          onClick={handleSaveDetails}
+                          onClick={() => handleSaveDetails("confirm-time")}
                           type="button"
                         >
                           <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>{isPending ? "Saving…" : "Confirm this time"}</span>
+                          <span>{isBusy("confirm-time") ? "Saving…" : "Confirm this time"}</span>
                         </button>
                       </span>
                     ) : null}
@@ -3232,11 +3287,11 @@ function TicketInspectorDialog({
                             <button
                               className="btn-soft"
                               disabled={isPending}
-                              onClick={handleSaveDetails}
+                              onClick={() => handleSaveDetails("confirm-address")}
                               type="button"
                             >
                               <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              <span>{isPending ? "Saving…" : "Confirm this address"}</span>
+                              <span>{isBusy("confirm-address") ? "Saving…" : "Confirm this address"}</span>
                             </button>
                           </span>
                         </span>
@@ -3882,13 +3937,13 @@ function TicketInspectorDialog({
                 <button
                   className="btn-island"
                   disabled={isPending}
-                  onClick={handleSaveDetails}
+                  onClick={() => handleSaveDetails()}
                   type="button"
                 >
                   <span className="btn-island-circle">
                     <Check className="h-4 w-4" strokeWidth={2} />
                   </span>
-                  <span>{isPending ? "Saving…" : "Save Changes"}</span>
+                  <span>{isBusy("save") ? "Saving…" : "Save Changes"}</span>
                 </button>
               </div>
             </div>
@@ -4186,7 +4241,7 @@ function TicketInspectorDialog({
                       type="button"
                     >
                       <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>Create Linked Order</span>
+                      <span>{isBusy("linked") ? "Creating…" : "Create Linked Order"}</span>
                     </button>
                   </div>
                 </details>
@@ -4249,7 +4304,7 @@ function TicketInspectorDialog({
                       onClick={handleApplyOrderCredit}
                       type="button"
                     >
-                      Save Credit
+                      {isBusy("credit") ? "Saving…" : "Save Credit"}
                     </button>
                   </div>
                 </div>
@@ -4264,7 +4319,7 @@ function TicketInspectorDialog({
                     onClick={() => handlePriceAndSquare(false)}
                     type="button"
                   >
-                    <span>Save Quote Price</span>
+                    <span>{isBusy("price") ? "Saving…" : "Save Quote Price"}</span>
                   </button>
 
                   <button
@@ -4291,7 +4346,7 @@ function TicketInspectorDialog({
                     <ArrowRight className="h-4 w-4" strokeWidth={2} />
                   </span>
                   <span>
-                    {isPending
+                    {isBusy("push")
                       ? "Pushing…"
                       : squareConfigured
                         ? "Push Draft to Square"
@@ -4718,7 +4773,7 @@ function TicketInspectorDialog({
                     }}
                     type="button"
                   >
-                    <span>{isPending ? "Closing…" : "Confirm Close"}</span>
+                    <span>{isBusy("close") ? "Closing…" : "Confirm Close"}</span>
                   </button>
                 </div>
               </div>
@@ -4745,7 +4800,7 @@ function TicketInspectorDialog({
                     type="button"
                   >
                     <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>{isPending ? "Clearing…" : "Clear from Board"}</span>
+                    <span>{isBusy("clear") ? "Clearing…" : "Clear from Board"}</span>
                   </button>
                 ) : ticket.stage !== "picked-up" ? (
                   <button

@@ -102,7 +102,11 @@ export default async function InquiryQuotePage({ params, searchParams }: QuotePa
         </div>
       ) : null}
 
-      <InquiryQuoteBuilder data={data} />
+      {/* Remount after each save so client state matches what the server just stored. */}
+      <InquiryQuoteBuilder
+        key={`${data.currentQuote?.id ?? "new"}:${data.currentQuote?.updated_at ?? ""}:${data.pricingProfile.version}`}
+        data={data}
+      />
     </div>
   );
 }

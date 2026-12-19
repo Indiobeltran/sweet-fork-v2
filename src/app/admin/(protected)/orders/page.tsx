@@ -344,7 +344,7 @@ function OrderCard({ entry }: Readonly<{ entry: OrderListEntry }>) {
             <div className="mt-2 flex items-center gap-2 text-sm font-semibold text-charcoal">
               <CalendarDays aria-hidden="true" className="h-4 w-4 text-gold" />
               <span>
-                {formatDate(entry.eventDate)} · {getOrderRelativeDateLabel(entry.eventDate, new Date().toISOString().slice(0, 10))}
+                {formatDate(entry.eventDate)} · {getOrderRelativeDateLabel(entry.eventDate, getBusinessDateKey(), entry.status)}
               </span>
             </div>
           </div>

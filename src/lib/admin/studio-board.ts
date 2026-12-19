@@ -525,7 +525,7 @@ export function mapProductPricesToPresets(
   });
 }
 
-export type TodayGroupKey = "today" | "tomorrow" | "deposit" | "needs-info";
+export type TodayGroupKey = "overdue" | "today" | "tomorrow" | "deposit" | "needs-info";
 
 export type TodayRow = {
   actionLabel: string;
@@ -536,15 +536,19 @@ export type TodayRow = {
   ticketId: string;
 };
 
-export type TodayGroup = { key: TodayGroupKey; label: string; rows: TodayRow[] };
+/** `hiddenCount` rows were left out to keep the card short ("+N more"). */
+export type TodayGroup = { hiddenCount: number; key: TodayGroupKey; label: string; rows: TodayRow[] };
+
+const TODAY_GROUP_ROW_LIMIT = 3;
 
 const TODAY_GROUP_LABELS: Record<TodayGroupKey, string> = {
   deposit: "Waiting on deposit",
   "needs-info": "Needs a price or details",
+  overdue: "Overdue",
   today: "Today",
   tomorrow: "Tomorrow",
 };
-const TODAY_GROUP_ORDER: TodayGroupKey[] = ["today", "tomorrow", "deposit", "needs-info"];
+const TODAY_GROUP_ORDER: TodayGroupKey[] = ["overdue", "today", "tomorrow", "deposit", "needs-info"];
 
 /**
  * The Board's "what do I do right now?" list, in fixed priority order. Each
@@ -552,7 +556,7 @@ const TODAY_GROUP_ORDER: TodayGroupKey[] = ["today", "tomorrow", "deposit", "nee
  * groups are left out. Picked Up tickets never appear.
  */
 export function buildTodayGroups(tickets: StudioBoardTicket[]): TodayGroup[] {
-  const rows: Record<TodayGroupKey, TodayRow[]> = { deposit: [], "needs-info": [], today: [], tomorrow: [] };
+  const rows: Record<TodayGroupKey, TodayRow[]> = { deposit: [], "needs-info": [], overdue: [], today: [], tomorrow: [] };
 
   for (const ticket of tickets) {
     if (ticket.stage === "picked-up") {
@@ -561,40 +565,57 @@ export function buildTodayGroups(tickets: StudioBoardTicket[]): TodayGroup[] {
     const isDelivery = ticket.fulfillmentMethod === "delivery";
     const base = { name: ticket.clientName, ticketId: ticket.id };
     const dueSoon = ticket.relativeDateLabel === "Today" || ticket.relativeDateLabel === "Tomorrow";
+    const isPastDate = ticket.relativeDateLabel === "Yesterday" || ticket.relativeDateLabel.endsWith("past date");
     const hasPrice = ticket.totalAmount > 0 && !ticket.lockBakingBlockers.includes("Quote needed");
     const depositCovered = ticket.paymentStatus === "deposit-paid" || ticket.paymentStatus === "paid";
+    const balanceSuffix = ticket.balanceDueAmount > 0 ? ` · ${formatWholeCurrency(ticket.balanceDueAmount)} due` : "";
+    const dateSuffix = ticket.eventDate ? ` · ${formatShortEventDate(ticket.eventDate)}` : "";
+    const fulfillment = `${isDelivery ? "Delivery" : "Pickup"}${ticket.timeWindow ? ` ${ticket.timeWindow}` : ""}`;
 
-    if (ticket.kind === "order" && dueSoon) {
+    if (ticket.kind === "order" && ticket.stage === "baking" && isPastDate) {
+      rows.overdue.push({
+        ...base,
+        actionLabel: "Open",
+        summary: `${ticket.relativeDateLabel} · ${ticket.itemConciseSummary}${balanceSuffix}`,
+        tab: "overview",
+      });
+    } else if (ticket.kind === "order" && dueSoon) {
       rows[ticket.relativeDateLabel === "Today" ? "today" : "tomorrow"].push({
         ...base,
         actionLabel: "Open",
-        summary: `${isDelivery ? "Delivery" : "Pickup"}${ticket.timeWindow ? ` ${ticket.timeWindow}` : ""} · ${ticket.itemConciseSummary}`,
+        summary: `${fulfillment} · ${ticket.itemConciseSummary}${balanceSuffix}`,
         tab: "overview",
       });
     } else if (ticket.stage === "quoted" && hasPrice && !depositCovered) {
       rows.deposit.push({
         ...base,
         actionLabel: "Open",
-        summary: `${ticket.itemConciseSummary} · ${ticket.relativeDateLabel}`,
+        summary: `${ticket.itemConciseSummary}${dateSuffix} · ${ticket.relativeDateLabel}`,
         tab: "overview",
       });
     } else if ((ticket.stage === "inquiries" || ticket.stage === "quoted") && !hasPrice) {
-      rows["needs-info"].push({ ...base, actionLabel: "Set price", summary: ticket.itemConciseSummary, tab: "square" });
+      rows["needs-info"].push({
+        ...base,
+        actionLabel: "Set price",
+        summary: `${ticket.itemConciseSummary}${dateSuffix}`,
+        tab: "square",
+      });
     } else if (ticketNeedsReply(ticket)) {
       const flags = ticket.intakeReview.missingFlags;
       rows["needs-info"].push({
         ...base,
         actionLabel: "Reply",
-        summary: flags.length === 1 ? `Missing: ${flags[0]}` : `${flags.length} details missing`,
+        summary: `${flags.length === 1 ? `Missing: ${flags[0]}` : `${flags.length} details missing`}${dateSuffix}`,
         tab: "reply",
       });
     }
   }
 
   return TODAY_GROUP_ORDER.filter((key) => rows[key].length > 0).map((key) => ({
+    hiddenCount: Math.max(0, rows[key].length - TODAY_GROUP_ROW_LIMIT),
     key,
     label: TODAY_GROUP_LABELS[key],
-    rows: rows[key],
+    rows: rows[key].slice(0, TODAY_GROUP_ROW_LIMIT),
   }));
 }
 
@@ -738,6 +759,15 @@ export function formatFriendlyEventDate(eventDate: string): string {
     timeZone: "UTC",
     weekday: "long",
   }).format(date);
+}
+
+/** "Sat, Dec 19" for compact rows; the raw value if it isn't a date. */
+function formatShortEventDate(eventDate: string): string {
+  const date = parseDateOnlyUtc(eventDate);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(eventDate) || Number.isNaN(date.getTime())) {
+    return eventDate;
+  }
+  return new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", weekday: "short" }).format(date);
 }
 
 function computeRelativeDateLabel(eventDate: string, todayKey: string, status?: string): string {

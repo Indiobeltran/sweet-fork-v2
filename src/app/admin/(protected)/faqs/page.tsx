@@ -1,6 +1,7 @@
 import { createFaqItem, deleteFaqItem, updateFaqItem } from "@/app/admin/(protected)/faqs/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
+import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -177,9 +178,14 @@ export default async function AdminFaqPage({ searchParams }: AdminFaqPageProps) 
               <form action={deleteFaqItem} className="mt-3">
                 <input type="hidden" name="faqId" value={faq.id} />
                 <input type="hidden" name="redirectTo" value="/admin/faqs" />
-                <Button type="submit" variant="secondary">
+                <ConfirmSubmitButton
+                  type="submit"
+                  variant="secondary"
+                  confirmMessage="Delete this FAQ? It comes off your live FAQ page and can't be brought back."
+                  pendingLabel="Deleting…"
+                >
                   Delete FAQ item
-                </Button>
+                </ConfirmSubmitButton>
               </form>
             </article>
           ))}

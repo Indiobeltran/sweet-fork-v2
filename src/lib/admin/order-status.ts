@@ -67,7 +67,9 @@ export function getOrderNextAction(input: OrderNextActionInput): OrderNextAction
   }
 
   if (status === "completed") {
-    return { label: "Order completed", tone: "positive" };
+    return hasBalance
+      ? { label: "Collect final payment", tone: "attention" }
+      : { label: "Order completed", tone: "positive" };
   }
 
   if (status === "draft") {

@@ -114,5 +114,9 @@ describe("getOrderNextAction", () => {
       label: "Order completed",
       tone: "positive",
     });
+    assert.deepEqual(getOrderNextAction({ ...base, status: "completed", balanceDueAmount: 80 }), {
+      label: "Collect final payment",
+      tone: "attention",
+    });
   });
 });

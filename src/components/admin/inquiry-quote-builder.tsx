@@ -25,6 +25,19 @@ import {
 import { formatDate, toTitleCase } from "@/lib/utils";
 
 const complexityOptions = ["simple", "standard", "intricate"] as const;
+
+// Server-validated snapshots come back with keys in schema order; compare regardless of key order.
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, nested: unknown) =>
+    nested && typeof nested === "object" && !Array.isArray(nested)
+      ? Object.fromEntries(Object.entries(nested as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : nested,
+  );
+}
+
+function smsHref(phone: string, body: string) {
+  return `sms:${phone.replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(body)}`;
+}
 const productionStageLabels: Array<[QuoteStageKey, string]> = [
   ["planning", "Planning hours"],
   ["shoppingPrep", "Shopping / prep hours"],
@@ -96,14 +109,14 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
   }, [input, profile]);
 
   const calculation = calculationState.calculation;
-  const isProfileDirty = JSON.stringify(profile) !== JSON.stringify(data.pricingProfile);
+  const isProfileDirty = stableJson(profile) !== stableJson(data.pricingProfile);
   const profileDiffersFromSavedDraft = Boolean(
-    savedSnapshot && JSON.stringify(profile) !== JSON.stringify(savedSnapshot.profile),
+    savedSnapshot && stableJson(profile) !== stableJson(savedSnapshot.profile),
   );
   const hasUnsavedChanges =
     !savedSnapshot ||
     !input ||
-    JSON.stringify(input) !== JSON.stringify(savedSnapshot.input) ||
+    stableJson(input) !== stableJson(savedSnapshot.input) ||
     isProfileDirty ||
     profileDiffersFromSavedDraft;
 
@@ -271,6 +284,21 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
                 Copy customer message
               </Button>
             </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {data.inquiry.contact.phone ? (
+                <a href={smsHref(data.inquiry.contact.phone, customerMessage)} className="inline-flex min-h-11 items-center rounded-full border border-charcoal/12 bg-white px-4 text-sm font-semibold text-charcoal">
+                  Text it
+                </a>
+              ) : null}
+              {data.inquiry.contact.email ? (
+                <a
+                  href={`mailto:${data.inquiry.contact.email}?subject=${encodeURIComponent("Your Sweet Fork quote")}&body=${encodeURIComponent(customerMessage)}`}
+                  className="inline-flex min-h-11 items-center rounded-full border border-charcoal/12 bg-white px-4 text-sm font-semibold text-charcoal"
+                >
+                  Email it
+                </a>
+              ) : null}
+            </div>
             <pre className="mt-4 whitespace-pre-wrap break-words font-sans text-sm leading-7 text-charcoal/75">
               {customerMessage}
             </pre>
@@ -358,6 +386,9 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
                     Use preset
                   </Button>
                 </div>
+                {line.pricing?.source === "manual" ? (
+                  <p className="mt-2 text-sm text-charcoal/62">Changing Complexity or tapping Use preset resets the hours below.</p>
+                ) : null}
 
                 <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   <Field label="Complexity" htmlFor={`line-${line.id}-complexity`}>
@@ -493,6 +524,21 @@ export function InquiryQuoteBuilder({ data }: Readonly<BuilderProps>) {
           <NumberField id="validity-days" label="Validity days" step="1" value={input.validityDays ?? profile.defaultQuoteValidityDays} onChange={(value) => setInput((current) => current ? { ...current, validityDays: Math.round(value) } : current)} />
           <NumberField id="final-price" label="Final pre-tax price" prefix="$" value={calculation?.pricing.finalPrice ?? input.finalPrice ?? 0} onChange={(value) => setInput((current) => current ? { ...current, finalPrice: value } : current)} />
         </div>
+        {input.finalPrice !== undefined && calculation ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-4"
+            onClick={() => setInput((current) => {
+              if (!current) return current;
+              const next = { ...current };
+              delete next.finalPrice;
+              return next;
+            })}
+          >
+            Use recommended ({money(calculation.pricing.recommendedPrice)})
+          </Button>
+        ) : null}
       </AdminSectionCard>
 
       <AdminSectionCard title="Internal quote review" description="Private working figures. Only the copy-ready message in a finalized quote is customer-facing.">
@@ -662,13 +708,15 @@ function NumberField({
         <Input
           id={id}
           type="number"
+          inputMode="decimal"
           min={min}
           step={step}
           value={isEditing ? draftValue : formattedValue}
           className={`${inputClassName()} ${prefix ? "pl-8" : ""} ${suffix ? "pr-10" : ""}`}
-          onFocus={() => {
+          onFocus={(event) => {
             setDraftValue(formattedValue);
             setIsEditing(true);
+            event.currentTarget.select();
           }}
           onChange={(event) => {
             setDraftValue(event.target.value);

@@ -143,14 +143,14 @@ const adminSettingDefinitions: AdminSettingDefinition[] = [
     categoryKey: "booking",
     label: "Booking notice",
     description:
-      "A stored banner-style notice for launch and busy-season operations. It is kept simple on purpose so it stays easy to update.",
+      "A banner at the top of your live website, for busy seasons or time off.",
     public: false,
     section: "booking",
     fields: [
       {
         key: "enabled",
-        label: "Show this notice",
-        helpText: "Keep this off until you actually want staff to use the notice copy below.",
+        label: "Show on my website now",
+        helpText: "Turning this on shows a banner at the top of your live website.",
         type: "boolean",
       },
       {

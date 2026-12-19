@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
+import { getSafeAdminNextPath } from "@/lib/admin/safe-next-path";
 import { buildCanonicalTrailingSlashRedirectUrl } from "@/lib/public-seo";
 import { updateSession } from "@/lib/supabase/middleware";
 
@@ -58,10 +59,11 @@ export async function middleware(request: NextRequest) {
     const session = await updateSession(request);
     response = session.response;
 
-    // Signed-out tap on a decision link (from Forky's email): come back to it after sign-in.
-    if (session.signedIn === false && request.nextUrl.pathname.startsWith("/admin/decisions")) {
+    // Signed out (expired session or an email link): come back to the same page after sign-in.
+    const nextPath = getSafeAdminNextPath(`${request.nextUrl.pathname}${request.nextUrl.search}`);
+    if (session.signedIn === false && nextPath) {
       const loginUrl = new URL("/admin/login", request.url);
-      loginUrl.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+      loginUrl.searchParams.set("next", nextPath);
       response = NextResponse.redirect(loginUrl);
     }
   }

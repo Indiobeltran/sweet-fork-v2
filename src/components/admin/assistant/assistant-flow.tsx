@@ -234,7 +234,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
         className="btn-island min-h-14 w-full justify-center text-base"
         disabled={isPending || text.trim().length < 3}
       >
-        {isPending ? "Working on it…" : "Show me the change"}
+        {isPending ? "Working on it… about 10 seconds" : "Show me the change"}
       </button>
       <p className="text-sm text-[var(--ink-muted)]">Nothing changes until you tap Approve.</p>
     </form>

@@ -105,6 +105,12 @@ const DETAIL_ROUTE_META: Array<{
   },
   {
     activePrimaryKey: "board",
+    href: "/admin/update-details",
+    key: "orders",
+    title: "Update details",
+  },
+  {
+    activePrimaryKey: "board",
     href: "/admin/inquiries",
     key: "inquiries",
     title: "Inquiry detail",

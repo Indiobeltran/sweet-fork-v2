@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  formatDetailValue,
   buildDetailCatalog,
   buildDetailWrites,
   parseStoredWrites,
@@ -160,4 +161,12 @@ test("timestamps compare by instant, text exactly", () => {
   assert.ok(sameDbValue("2026-12-18T20:00:00+00:00", NOW));
   assert.ok(sameDbValue(null, null));
   assert.ok(!sameDbValue("Vanilla", "vanilla"));
+});
+
+test("formatDetailValue shows weekday + relative dates and plain status words", () => {
+  assert.equal(formatDetailValue("date", "2026-12-20", "2026-12-19"), "Sun, Dec 20 · tomorrow");
+  assert.equal(formatDetailValue("enum", "in-production", "2026-12-19"), "Baking");
+  assert.equal(formatDetailValue("enum", "pickup", "2026-12-19"), "Pickup");
+  assert.equal(formatDetailValue("text", "10 AM", "2026-12-19"), "10 AM");
+  assert.equal(formatDetailValue("date", "", "2026-12-19"), "");
 });
