@@ -570,6 +570,29 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
+/* Open-decisions count on the dock; the number is also in the link's aria-label. */
+:where(.studio-root) .dock-badge {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.25rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.3rem;
+  border-radius: 9999px;
+  background: var(--brand-rose-deep);
+  color: #FFFFFF;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  :where(.studio-root) .dock-badge {
+    right: calc(50% - 1.6rem);
+  }
+}
+
 /* Compact mobile fit (<=520px) so 4 items never clip even on 320px-375px screens */
 @media (max-width: 520px) {
   :where(.studio-root) .floating-dock-wrap {
@@ -579,9 +602,10 @@
 
   :where(.studio-root) .floating-dock {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
     width: 100%;
-    max-width: 24rem;
+    max-width: 26rem;
     gap: 0.1875rem;
     padding: 0.25rem;
   }

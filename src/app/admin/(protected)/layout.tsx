@@ -1,6 +1,7 @@
 import { AdminAccountMenu } from "@/components/admin/admin-account-menu";
 import { AdminShellChrome } from "@/components/admin/admin-shell-chrome";
 import { requireAdmin } from "@/lib/auth";
+import { getOpenDecisionCount } from "@/lib/decisions/server";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -16,6 +17,7 @@ export default async function AdminProtectedLayout({
   children: React.ReactNode;
 }>) {
   const admin = await requireAdmin();
+  const openDecisionCount = await getOpenDecisionCount();
 
   return (
     <AdminShellChrome
@@ -28,6 +30,7 @@ export default async function AdminProtectedLayout({
           }}
         />
       }
+      openDecisionCount={openDecisionCount}
     >
       {children}
     </AdminShellChrome>

@@ -1,12 +1,13 @@
 "use client";
 
-import { CalendarDays, Columns3, Image as ImageIcon, Users } from "lucide-react";
+import { CalendarDays, Columns3, Image as ImageIcon, MessageCircleQuestion, Users } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AdminAppBar, type StudioThemeMode } from "@/components/admin/admin-app-bar";
 import { MobileBottomNav } from "@/components/admin/mobile-bottom-nav";
 import {
+  ADMIN_DECISIONS_HREF,
   ADMIN_HOME_HREF,
   ADMIN_PRIMARY_NAV_ITEMS,
   getAdminPageMeta,
@@ -18,6 +19,7 @@ const STUDIO_THEME_STORAGE_KEY = "sf-studio-theme";
 type AdminShellChromeProps = {
   accountMenu: ReactNode;
   children: ReactNode;
+  openDecisionCount?: number;
   quickAction?: ReactNode;
 };
 
@@ -40,6 +42,7 @@ function applyThemeToStudioRoot(nextTheme: StudioThemeMode) {
 export function AdminShellChrome({
   accountMenu,
   children,
+  openDecisionCount = 0,
   quickAction,
 }: Readonly<AdminShellChromeProps>) {
   const pathname = usePathname() ?? ADMIN_HOME_HREF;
@@ -160,17 +163,26 @@ export function AdminShellChrome({
       </main>
 
       <MobileBottomNav
-        items={ADMIN_PRIMARY_NAV_ITEMS.map((item) => {
-          const Icon = PRIMARY_ICON_BY_KEY[item.key];
-          const isPending = pendingHref === item.href;
+        items={[
+          ...ADMIN_PRIMARY_NAV_ITEMS.map((item) => {
+            const Icon = PRIMARY_ICON_BY_KEY[item.key];
+            const isPending = pendingHref === item.href;
 
-          return {
-            href: item.href,
-            icon: <Icon className="h-[1.125rem] w-[1.125rem]" strokeWidth={1.75} />,
-            isActive: pageMeta.activePrimaryKey === item.key,
-            label: isPending ? "Opening" : item.label,
-          };
-        })}
+            return {
+              href: item.href,
+              icon: <Icon className="h-[1.125rem] w-[1.125rem]" strokeWidth={1.75} />,
+              isActive: pageMeta.activePrimaryKey === item.key && pageMeta.key !== "decisions",
+              label: isPending ? "Opening" : item.label,
+            };
+          }),
+          {
+            badge: openDecisionCount,
+            href: ADMIN_DECISIONS_HREF,
+            icon: <MessageCircleQuestion className="h-[1.125rem] w-[1.125rem]" strokeWidth={1.75} />,
+            isActive: pageMeta.key === "decisions",
+            label: pendingHref === ADMIN_DECISIONS_HREF ? "Opening" : "Decisions",
+          },
+        ]}
         onNavigate={handleNavigationIntent}
         pendingHref={pendingHref}
       />

@@ -4,9 +4,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/env";
 import type { Database } from "@/types/supabase.generated";
 
-export async function updateSession(request: NextRequest) {
+// signedIn is null when Supabase is not configured (nothing to check).
+export async function updateSession(
+  request: NextRequest,
+): Promise<{ response: NextResponse; signedIn: boolean | null }> {
   if (!isSupabaseConfigured()) {
-    return NextResponse.next({ request });
+    return { response: NextResponse.next({ request }), signedIn: null };
   }
 
   const env = getSupabaseEnv();
@@ -27,7 +30,9 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  return response;
+  return { response, signedIn: Boolean(user) };
 }

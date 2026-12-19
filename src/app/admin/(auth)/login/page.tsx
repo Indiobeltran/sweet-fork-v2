@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { signOutAdmin } from "@/app/admin/actions";
 import { AdminLoginForm } from "@/components/admin/admin-login-form";
+import { getSafeAdminNextPath } from "@/lib/admin/safe-next-path";
 import { getCurrentAdmin } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
@@ -16,7 +17,13 @@ export const metadata = {
   },
 };
 
-export default async function AdminLoginPage() {
+export default async function AdminLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string | string[] }>;
+}) {
+  const query = await searchParams;
+  const nextPath = getSafeAdminNextPath(Array.isArray(query.next) ? query.next[0] : query.next);
   const [admin, supabaseConfigured, supabase] = await Promise.all([
     getCurrentAdmin(),
     Promise.resolve(isSupabaseConfigured()),
@@ -24,7 +31,7 @@ export default async function AdminLoginPage() {
   ]);
 
   if (admin) {
-    redirect("/admin");
+    redirect(nextPath ?? "/admin");
   }
 
   const {
@@ -102,7 +109,7 @@ export default async function AdminLoginPage() {
                 </form>
               </div>
             ) : (
-              <AdminLoginForm disabled={!supabaseConfigured} />
+              <AdminLoginForm disabled={!supabaseConfigured} nextPath={nextPath} />
             )}
           </section>
         </div>

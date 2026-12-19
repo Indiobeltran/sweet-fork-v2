@@ -234,6 +234,172 @@ export type Database = {
         }
         Relationships: []
       }
+      decision_events: {
+        Row: {
+          actor: string | null
+          answer_letter: string | null
+          answer_note: string | null
+          created_at: string
+          decision_id: string
+          event: string
+          id: string
+          via: string | null
+        }
+        Insert: {
+          actor?: string | null
+          answer_letter?: string | null
+          answer_note?: string | null
+          created_at?: string
+          decision_id: string
+          event: string
+          id?: string
+          via?: string | null
+        }
+        Update: {
+          actor?: string | null
+          answer_letter?: string | null
+          answer_note?: string | null
+          created_at?: string
+          decision_id?: string
+          event?: string
+          id?: string
+          via?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "decision_events_actor_fkey"
+            columns: ["actor"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_events_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      decisions: {
+        Row: {
+          allow_note: boolean
+          answer_label: string | null
+          answer_letter: string | null
+          answer_note: string | null
+          answered_at: string | null
+          answered_by: string | null
+          answered_via: string | null
+          context: string | null
+          created_at: string
+          created_by: string
+          dedupe_key: string | null
+          digest_date: string | null
+          digest_number: number | null
+          event_date: string | null
+          expires_at: string
+          forky_notified_at: string | null
+          id: string
+          inquiry_id: string | null
+          is_test: boolean
+          kind: Database["public"]["Enums"]["decision_kind"]
+          options: Json
+          order_id: string | null
+          processed_at: string | null
+          question: string
+          source: string
+          status: Database["public"]["Enums"]["decision_status"]
+          title: string
+          updated_at: string
+          urgency: string
+        }
+        Insert: {
+          allow_note?: boolean
+          answer_label?: string | null
+          answer_letter?: string | null
+          answer_note?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
+          answered_via?: string | null
+          context?: string | null
+          created_at?: string
+          created_by?: string
+          dedupe_key?: string | null
+          digest_date?: string | null
+          digest_number?: number | null
+          event_date?: string | null
+          expires_at?: string
+          forky_notified_at?: string | null
+          id?: string
+          inquiry_id?: string | null
+          is_test?: boolean
+          kind?: Database["public"]["Enums"]["decision_kind"]
+          options?: Json
+          order_id?: string | null
+          processed_at?: string | null
+          question: string
+          source?: string
+          status?: Database["public"]["Enums"]["decision_status"]
+          title: string
+          updated_at?: string
+          urgency?: string
+        }
+        Update: {
+          allow_note?: boolean
+          answer_label?: string | null
+          answer_letter?: string | null
+          answer_note?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
+          answered_via?: string | null
+          context?: string | null
+          created_at?: string
+          created_by?: string
+          dedupe_key?: string | null
+          digest_date?: string | null
+          digest_number?: number | null
+          event_date?: string | null
+          expires_at?: string
+          forky_notified_at?: string | null
+          id?: string
+          inquiry_id?: string | null
+          is_test?: boolean
+          kind?: Database["public"]["Enums"]["decision_kind"]
+          options?: Json
+          order_id?: string | null
+          processed_at?: string | null
+          question?: string
+          source?: string
+          status?: Database["public"]["Enums"]["decision_status"]
+          title?: string
+          updated_at?: string
+          urgency?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "decisions_answered_by_fkey"
+            columns: ["answered_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decisions_inquiry_id_fkey"
+            columns: ["inquiry_id"]
+            isOneToOne: false
+            referencedRelation: "inquiries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decisions_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       faq_items: {
         Row: {
           answer: string
@@ -1557,6 +1723,112 @@ export type Database = {
         }
         Relationships: []
       }
+      site_change_log: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          attachments: Json
+          changes: Json
+          created_at: string
+          forky_notified_at: string | null
+          id: string
+          input_tokens: number | null
+          is_test: boolean
+          model: string | null
+          output_tokens: number | null
+          pr_number: number | null
+          pr_url: string | null
+          preview_url: string | null
+          price_change: boolean
+          published_at: string | null
+          request_text: string
+          request_via: string | null
+          requested_by: string | null
+          rolled_back_at: string | null
+          rolled_back_by: string | null
+          status: string
+          summary: string | null
+          tier: string
+          updated_at: string
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          attachments?: Json
+          changes?: Json
+          created_at?: string
+          forky_notified_at?: string | null
+          id?: string
+          input_tokens?: number | null
+          is_test?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          pr_number?: number | null
+          pr_url?: string | null
+          preview_url?: string | null
+          price_change?: boolean
+          published_at?: string | null
+          request_text: string
+          request_via?: string | null
+          requested_by?: string | null
+          rolled_back_at?: string | null
+          rolled_back_by?: string | null
+          status?: string
+          summary?: string | null
+          tier: string
+          updated_at?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          attachments?: Json
+          changes?: Json
+          created_at?: string
+          forky_notified_at?: string | null
+          id?: string
+          input_tokens?: number | null
+          is_test?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          pr_number?: number | null
+          pr_url?: string | null
+          preview_url?: string | null
+          price_change?: boolean
+          published_at?: string | null
+          request_text?: string
+          request_via?: string | null
+          requested_by?: string | null
+          rolled_back_at?: string | null
+          rolled_back_by?: string | null
+          status?: string
+          summary?: string | null
+          tier?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "site_change_log_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "site_change_log_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "site_change_log_rolled_back_by_fkey"
+            columns: ["rolled_back_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       site_settings: {
         Row: {
           category_key: string
@@ -1690,6 +1962,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      answer_decision: {
+        Args: { p_id: string; p_letter: string | null; p_note: string | null; p_via?: string }
+        Returns: Json
+      }
       create_inquiry_quote_revision: {
         Args: {
           p_calculation_snapshot: Json
@@ -1705,12 +1981,33 @@ export type Database = {
         }
         Returns: string
       }
+      create_correction: {
+        Args: {
+          p_inquiry_id: string | null
+          p_note: string | null
+          p_order_id: string | null
+          p_reason: string | null
+        }
+        Returns: Json
+      }
       current_admin_role: {
         Args: never
         Returns: Database["public"]["Enums"]["admin_role"]
       }
+      expire_stale_decisions: { Args: never; Returns: number }
       is_admin: { Args: never; Returns: boolean }
       is_owner: { Args: never; Returns: boolean }
+      record_decision_answer: {
+        Args: {
+          p_actor: string | null
+          p_id: string
+          p_letter: string | null
+          p_note: string | null
+          p_via: string
+        }
+        Returns: Json
+      }
+      undo_decision: { Args: { p_id: string }; Returns: Json }
     }
     Enums: {
       admin_role: "owner" | "manager"
@@ -1725,6 +2022,8 @@ export type Database = {
         | "personal"
         | "holiday"
         | "blackout"
+      decision_kind: "question" | "correction"
+      decision_status: "open" | "answered" | "expired" | "canceled"
       contact_preference: "email" | "text" | "phone"
       content_block_type:
         | "hero"
@@ -1961,6 +2260,8 @@ export const Constants = {
         "holiday",
         "blackout",
       ],
+      decision_kind: ["question", "correction"],
+      decision_status: ["open", "answered", "expired", "canceled"],
       contact_preference: ["email", "text", "phone"],
       content_block_type: [
         "hero",
