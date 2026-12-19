@@ -14,6 +14,65 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_feedback: {
+        Row: {
+          ai_followups: Json
+          brandon_note: string | null
+          category: string
+          created_at: string
+          id: string
+          is_test: boolean
+          raw_input: string
+          resolved_at: string | null
+          shaped_summary: string | null
+          source_path: string | null
+          status: string
+          submitted_by: string | null
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          ai_followups?: Json
+          brandon_note?: string | null
+          category: string
+          created_at?: string
+          id?: string
+          is_test?: boolean
+          raw_input: string
+          resolved_at?: string | null
+          shaped_summary?: string | null
+          source_path?: string | null
+          status?: string
+          submitted_by?: string | null
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          ai_followups?: Json
+          brandon_note?: string | null
+          category?: string
+          created_at?: string
+          id?: string
+          is_test?: boolean
+          raw_input?: string
+          resolved_at?: string | null
+          shaped_summary?: string | null
+          source_path?: string | null
+          status?: string
+          submitted_by?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "app_feedback_submitted_by_fkey"
+            columns: ["submitted_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       blackout_dates: {
         Row: {
           created_at: string

@@ -4,6 +4,20 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Gemini provider + Feedback page — 2026-12-19
+
+- **Branch**: `claude/gemini-provider-and-feedback` (from `main` at `fbb63d8`).
+- **Current objective**: (1) all AI assistants use `GEMINI_API_KEY` first (`gemini-helium` → `gemini-4-hydrogen` fallback, Claude only when no Gemini key); (2) `/admin/feedback` for Melissa with voice/text brain dump, AI shaping, send as-is, and Brandon's triage.
+- **Last completed work**: `src/lib/ai/{core,provider}.ts` (+ tests); three assistant actions switched to `askAiForJson`; migration `supabase/migrations/20261220120000_app_feedback.sql` (NOT applied) + hand-written types; `src/lib/feedback/core.ts` (+ tests); `/admin/feedback` page, actions, and `FeedbackFlow` client component; nav entry + "Send feedback" in the account menu with `?from=`; `.env.example`, DECISIONS.md.
+- **Follow-up (same PR)**: Board ticket sheet: "Update details" moved from the shared footer to the top of the Overview tab (under Next step) as a primary `btn-island` pill; footer keeps "Open full record" and "No Response / Close". Removed unused exports in `src/lib/ai/provider.ts`, `src/lib/feedback/core.ts`, `src/lib/admin/navigation.ts`.
+- **In-progress work**: none.
+- **Next exact task**: review, apply the `app_feedback` migration, then on the deploy preview: (a) Change my site with "Turn on the booking banner" to confirm Gemini answers; (b) `/admin/feedback` from the Orders page, tap to talk, "Help me shape this", send; check the TEST row, Forky's `feedback.submitted` webhook, and the triage form.
+- **Commands run**: `npm install @google/genai`; `npm test` (523 + 27 pass); `npm run lint`; `npm run typecheck`; `npm run build`; pglite replay of the new migration with stubbed dependencies (scratch only: applies, rejects bad category/title/path/status); local `next start` (signed-out `/admin/feedback` redirects to login and runs no query); no key names or Gemini SDK code in `.next/static`.
+- **Commands still needed**: a real Gemini call (no key locally), signed-in browser check of `/admin/feedback` on a phone.
+- **Files changed recently**: `package.json`, `package-lock.json`, `.env.example`, `src/lib/ai/*`, `src/lib/feedback/*`, `src/lib/assistant/limits.ts` (comments), `src/app/admin/(protected)/{site-assistant,update-details,feedback}/*`, `src/components/admin/feedback/feedback-flow.tsx`, `src/components/admin/admin-account-menu.tsx`, `src/lib/admin/navigation{,.test}.ts`, `src/types/supabase.generated.ts`, `supabase/migrations/20261220120000_app_feedback.sql`, `DECISIONS.md`, `HANDOFF.md`.
+- **Known issues**: model ids `gemini-helium` / `gemini-4-hydrogen` were not verified against the live API; if both are unavailable every call returns "couldn't work that out" (feedback still sends as-is). Feedback shaping calls are not counted in the monthly token sum.
+- **Open decisions**: whether triage controls should be limited to Brandon's account; whether to set a Gemini thinking level for speed.
+
 ## Site-assistant example chip cleanup — 2026-12-19
 
 - **Branch**: `cursor/site-assistant-example-chip-cd38` (from `main`).

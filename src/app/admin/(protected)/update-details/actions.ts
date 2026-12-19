@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 
-import { askClaudeForJson } from "@/lib/assistant/claude";
+import { askAiForJson } from "@/lib/ai/provider";
 import { checkAssistantLimits } from "@/lib/assistant/limits";
 import { isPreviewServerAction } from "@/lib/assistant/preview";
 import type { ApplyResult, AssistantInput, ProposeResult } from "@/lib/assistant/types";
@@ -80,7 +80,7 @@ export async function proposeDetailChangeAction(
 
   const note = parsed.data.text;
   const catalog = catalogFor(entity);
-  const claude = await askClaudeForJson({
+  const ai = await askAiForJson({
     schema: ORDER_ASSISTANT_REPLY_SCHEMA,
     system: ORDER_ASSISTANT_SYSTEM_PROMPT,
     user: buildOrderAssistantUserMessage({
@@ -91,7 +91,7 @@ export async function proposeDetailChangeAction(
       type: entity.type,
     }),
   });
-  const proposal = claude.ok ? validateDetailProposal(claude.data, catalog, note) : null;
+  const proposal = ai.ok ? validateDetailProposal(ai.data, catalog, note) : null;
   const writes = proposal
     ? buildDetailWrites({
         catalog,
@@ -113,10 +113,10 @@ export async function proposeDetailChangeAction(
       entity_id: entity.row.id,
       entity_type: entity.type,
       id,
-      input_tokens: claude.inputTokens,
+      input_tokens: ai.inputTokens,
       is_test: isTest,
-      model: claude.ok ? claude.model : null,
-      output_tokens: claude.outputTokens,
+      model: ai.ok ? ai.model : null,
+      output_tokens: ai.outputTokens,
       request_text: note,
       request_via: "typed",
       requested_by: admin.id,
@@ -130,8 +130,8 @@ export async function proposeDetailChangeAction(
     return { ok: false, message: TRY_AGAIN };
   }
 
-  if (!claude.ok && claude.reason === "not_configured") {
-    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the Claude key." };
+  if (!ai.ok && ai.reason === "not_configured") {
+    return { ok: false, message: "The helper isn't set up yet. Ask Brandon to add the AI key." };
   }
 
   if (!proposal) {

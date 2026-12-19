@@ -2612,6 +2612,19 @@ function TicketInspectorDialog({
             <div className="space-y-5">
               {renderNextStep()}
 
+              {/* Up top so it is one tap away on a phone, before the long detail list. */}
+              <Link
+                className="btn-island !min-h-11 w-full justify-center gap-2 text-sm sm:w-auto"
+                href={
+                  ticket.orderId
+                    ? `/admin/update-details/order/${ticket.orderId}`
+                    : `/admin/update-details/inquiry/${ticket.inquiryId}`
+                }
+              >
+                <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                <span>Update details</span>
+              </Link>
+
               {request.allergyNotes ? (
                 <div
                   className="flex items-start gap-2.5 rounded-2xl p-4"
@@ -4176,18 +4189,6 @@ function TicketInspectorDialog({
                 >
                   <span>Open full {ticket.orderId ? "order" : "inquiry"} record</span>
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </Link>
-
-                <Link
-                  className="btn-soft !min-h-11 !px-4 text-sm"
-                  href={
-                    ticket.orderId
-                      ? `/admin/update-details/order/${ticket.orderId}`
-                      : `/admin/update-details/inquiry/${ticket.inquiryId}`
-                  }
-                >
-                  <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-                  <span>Update details</span>
                 </Link>
 
                 {ticket.stage === "picked-up" && ticket.orderId ? (
