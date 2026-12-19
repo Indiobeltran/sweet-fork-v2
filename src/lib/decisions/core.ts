@@ -63,7 +63,7 @@ export function readBearerToken(authorizationHeader: string | null) {
   return authorizationHeader.slice(7).trim() || null;
 }
 
-// X-Forky-Signature: sha256=<hex HMAC-SHA256 of the exact raw body>
+// X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the exact raw body>
 export function signForkyWebhookBody(rawBody: string, secret: string) {
   return `sha256=${createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")}`;
 }

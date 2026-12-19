@@ -168,7 +168,7 @@ export async function notifyForky(result: DecisionMutationResult) {
         "Content-Type": "application/json",
         "X-Forky-Event": event,
         "X-Forky-Event-Id": result.event_id,
-        "X-Forky-Signature": signForkyWebhookBody(rawBody, secret),
+        "X-Hub-Signature-256": signForkyWebhookBody(rawBody, secret),
       },
       method: "POST",
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
