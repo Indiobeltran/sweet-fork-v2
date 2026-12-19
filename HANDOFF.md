@@ -4,6 +4,42 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## "In my own words" inquiry path, Phase 0b (deploy preview only) — 2026-12-19
+
+- **Branch**: `claude/ai-inquiry-phase-0a` (Phase 0a + 0b), draft PR to `main`. Production stays off.
+- **Current objective**: test the deploy preview on real phones with Melissa, then finish the Phase 1 production blockers.
+- **Last completed work**: Phase 0b, as recorded in `DECISIONS.md` (same date). Files: the `src/app/api/inquiries/describe/route.ts` route; `src/lib/inquiries/describe-flag.ts`; `src/components/inquiry/describe-intake-panel.tsx`; the door, apply and fallback code in `start-order-wizard-v4.tsx`; per-model thinking in `src/lib/ai/core.ts`; `pickQuickCheckQuestions` and `mentionsAllergy` in `describe-intake.ts`; the Admin toggle in `src/lib/admin/settings.ts`; the gated privacy section; the `inquiry_assist` analytics event; the widened Board allergy regex; netlify.toml (deploy-preview flag only); and `e2e/start-order-describe.spec.ts` (6 tests at 390 and 1280).
+- **Owner actions needed for the preview**: (1) add `GEMINI_INQUIRY_API_KEY` in Netlify (deploy-preview scope is enough), with a billing alert on its Google project; (2) switch on Admin → Settings → Inquiry feature flags → "Let customers describe their order in their own words". It is the shared production row, but the live site ignores it because production has no build flag.
+- **Next exact task**: preview demo with Melissa; finalize the copy. Then Phase 1 before production: the persistent daily and monthly (2,000,000 token) counter in one `site_settings` row; `intake_mode` and seconds-to-send in `inquiries.metadata`; review the step title above the note box.
+- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test` (579 + 27), `npm run test:e2e` (39/39, phone-390 and desktop-1280), `npm run build`. Phase 0a benchmark: see below.
+- **Known issues**: the in-memory caps reset on a cold start. Model ids and prices were checked on 2026-12-19. The existing "Allow inspiration links" toggle still never reaches the live form (pre-existing, not fixed; it reads with the public client).
+- **Open decisions**: final copy with Melissa after the demo.
+
+## "In my own words" inquiry path, Phase 0a (extraction + benchmark) — 2026-12-19 (superseded by the Phase 0b entry above)
+
+- **Branch**: `claude/ai-inquiry-phase-0a` (from `main` at `8a60881`, after PR #33). Nothing staged or committed.
+- **Current objective**: Phase 0a of the design in `docs/ai-inquiry-exploration.md` (decisions locked in `DECISIONS.md`, same date): build the extraction module and a benchmark, then report real latency, accuracy, invented values, injection leaks, tokens and cost before any Phase 0b UI.
+- **Last completed work**:
+  - `src/lib/inquiries/describe-intake.ts` (+ 12 tests): JSON schema mapped to v4 wizard fields, system prompt, user prompt with a 35-day calendar and the note wrapped as data, `buildDescribeIntakeRequest` (8 s timeout, 2,048 output tokens), `parseDescribeIntake` (list picks only; real, non-past dates up to 3 years out; ZIP and quoted text must appear in the note; budget only when a written dollar amount fits the range; one item per dessert type; a single cake's servings from "for N people"; returns `dropped` reasons, never values).
+  - `src/lib/ai/core.ts` / `provider.ts`: additive per-call options (`timeoutMs` capped at 22 s, `maxOutputTokens`, `gemini.apiKey`, `gemini.models`, `gemini.thinking`) and `buildGeminiGenerateParams`, which the provider and the benchmark both use. Defaults unchanged; 2 new tests.
+  - `scripts/ai/describe-intake-cases.json` (40 synthetic notes: explicit, relative, past and conflicting dates; several desserts; dozens vs servings; vague notes; allergies; price questions; Spanish; 6 injection attempts) and `scripts/ai/describe-intake-eval.mjs` (`--mock` self-check, `--list-models`, `--models a,b@low,c@0`, `--repeat`, `--only`, `--json`).
+  - `package.json`: new test file added to `npm test`; `scripts/ai` added to the lint glob.
+- **Benchmark results (2026-12-19, 40 synthetic notes, 2 rounds unless noted; raw output in `tmp/describe-intake-eval*.json`, untracked)**:
+  - `gemini-helium` thinking MINIMAL: 80/80 reads; median 1.3 s, p90 2.2 s, p95 3.1 s, max 9.3 s (2 reads over 8 s); explicit dates 38/38, relative 24/24, no-date notes left empty 18/18; 0 invented values, 0 injection leaks, injections never obeyed even before our checks; ~2,190 in / 162 out tokens; about $0.0045 per read. **Recommended.**
+  - `gemini-helium` default thinking: 7/80 reads failed (thinking used the whole 2,048-token output cap); median 3.5 s, p95 8.7 s; explicit dates 92%. Not usable as is.
+  - `gemini-4-hydrogen` thinking LOW (fallback, 1 round): 40/40; median 2.6 s, p95 3.3 s, max 4.1 s; dates 100%; 0 invented, 0 leaks; about $0.0067 per read. MINIMAL is rejected by this model (400).
+  - `gemini-3.1-flash-lite` / `gemini-3.5-flash-lite`: under 1.1 s every time and 0 leaks, but they left 5 to 7 explicit dates empty (82% / 87%) and set 30 cupcakes from "30 kids" (invented count). Fail the bar.
+  - `gemini-2.5-flash-lite` and `gemini-2.5-flash` return 404 for new users.
+- **In-progress work**: none. Waiting on the owners' model decision.
+- **Next exact task**: after the owners confirm the model and the monthly token cap, write the Phase 0b plan. Phase 0b needs a per-model thinking setting (Helium MINIMAL, Hydrogen LOW): today `gemini.thinking` applies to the whole model chain, and Hydrogen rejects MINIMAL.
+- **Commands run**: `node scripts/ai/describe-intake-eval.mjs --mock` (self-check passed: 40 cases, perfect replies score 100%, a planted invented date and an obeyed injection are both flagged); `npm run lint`; `npm run typecheck`; `npm test` (574 + 27 pass); `npm run build`.
+- **Commands still needed**: none for Phase 0a. Live benchmark commands run: `--list-models`; `--repeat 2 --models gemini-helium,gemini-helium@minimal,gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite@0,gemini-2.5-flash@0`; `--models gemini-4-hydrogen@minimal` (rejected); `--models gemini-4-hydrogen@low`.
+- **Files changed recently**: `src/lib/inquiries/describe-intake{,.test}.ts` (new), `scripts/ai/describe-intake-{eval.mjs,cases.json}` (new), `src/lib/ai/{core,core.test,provider}.ts`, `package.json`, `DECISIONS.md`, `HANDOFF.md`, `docs/ai-inquiry-exploration.md` (new).
+- **Known issues**: model prices in the benchmark are from the pricing page as read on 2026-12-19 (re-check). Model ids `gemini-3.1-flash-lite` and `gemini-2.5-flash-lite` come from that page and are unverified for this key; `--list-models` shows what is callable. The `gemini-helium@minimal` setting may be rejected if Helium does not accept a thinking level; the script reports that and moves on. The time-of-day values in `describe-intake.ts` duplicate `TIME_WINDOW_OPTIONS` (the Phase 0b merge should type-check against it).
+- **Found by the fact-check (pre-existing, not fixed here)**: `/start-order` reads `inquiry.flags` with the public client but the row is `is_public = false`, so RLS hides it and the page always uses defaults; the "Allow inspiration links" Admin toggle has no effect on the live form (live row not checked). The Board's allergy word list misses "allergic"/"allergies". Both are noted in `docs/ai-inquiry-exploration.md`.
+- **Phase 0b additions (accepted)**: show the kitchen allergen disclosure on the quick check when an allergy is mentioned; widen the Board's allergy word check (`studio-board.ts` `buildFallbackIntakeReview`) to catch "allergic"/"allergies".
+- **Open decisions**: model (recommended: Helium with MINIMAL thinking, Hydrogen with LOW as fallback). Monthly token cap: at ~2,350 tokens per read, the agreed 500,000 tokens covers only ~210 reads a month, while the 60-a-day cap allows up to ~1,800; recommended 2,000,000 tokens (~850 reads, about $4 a month at most). Exact copy with Melissa after the Phase 0b preview demo.
+
 ## Marketing site lead polish, wave 1 (mobile first) — 2026-12-19
 
 - **Branch**: `claude/marketing-lead-polish` (from `main` at `944c45a`, after PR #32). Two commits; PR opened to `main`.

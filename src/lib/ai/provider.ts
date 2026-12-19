@@ -1,9 +1,12 @@
 import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
-import { ApiError, GoogleGenAI } from "@google/genai";
+import { ApiError, GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
 import {
+  buildGeminiGenerateParams,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  geminiModelChain,
   parseGeminiResponse,
   pickAiProvider,
   runWithModelFallback,
@@ -13,8 +16,10 @@ import {
 
 // Netlify functions stop at ~26s, so one fast attempt beats SDK retries. The
 // Gemini fallback shares this deadline: Hydrogen only gets what Helium left.
+// A caller may ask for a shorter deadline, never a longer one.
 const REQUEST_TIMEOUT_MS = 22_000;
-const MAX_OUTPUT_TOKENS = 8000;
+
+const callTimeout = (input: AiJsonRequest) => Math.min(input.timeoutMs ?? REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS);
 
 let gemini: { apiKey: string; client: GoogleGenAI } | null = null;
 let anthropic: { apiKey: string; client: Anthropic } | null = null;
@@ -38,29 +43,12 @@ function getAnthropic(apiKey: string) {
 
 async function askGemini(apiKey: string, models: string[], input: AiJsonRequest): Promise<AiJsonResult> {
   const client = getGemini(apiKey);
-  const abortSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const abortSignal = AbortSignal.timeout(callTimeout(input));
 
   try {
     const { model, result } = await runWithModelFallback(models, (candidate) =>
-      client.models.generateContent({
-        config: {
-          abortSignal,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          responseJsonSchema: input.schema,
-          responseMimeType: "application/json",
-          systemInstruction: input.system,
-        },
-        contents: [
-          {
-            parts: [
-              ...(input.images ?? []).map((image) => ({ inlineData: { data: image.data, mimeType: image.mediaType } })),
-              { text: input.user },
-            ],
-            role: "user",
-          },
-        ],
-        model: candidate,
-      }),
+      // The cast only bridges the SDK's ThinkingLevel enum and core's plain string union.
+      client.models.generateContent(buildGeminiGenerateParams(candidate, input, abortSignal) as GenerateContentParameters),
     );
 
     return parseGeminiResponse(result, model);
@@ -79,7 +67,7 @@ async function askClaude(apiKey: string, model: string, input: AiJsonRequest): P
   try {
     // No refusal fallback model: model choice and cost stay predictable.
     const response = await getAnthropic(apiKey).messages.create({
-      max_tokens: MAX_OUTPUT_TOKENS,
+      max_tokens: input.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       messages: [
         {
           content: [
@@ -98,7 +86,7 @@ async function askClaude(apiKey: string, model: string, input: AiJsonRequest): P
         format: { schema: input.schema, type: "json_schema" },
       },
       system: input.system,
-    });
+    }, { timeout: callTimeout(input) });
     const inputTokens = response.usage.input_tokens;
     const outputTokens = response.usage.output_tokens;
 
@@ -126,11 +114,20 @@ async function askClaude(apiKey: string, model: string, input: AiJsonRequest): P
 
 /**
  * One structured-output call: Gemini (GEMINI_API_KEY) first, Claude
- * (ANTHROPIC_API_KEY) only when no Gemini key is set. The caller must still
- * validate `data`: the schema shapes the reply, the caller's allowlist decides
- * what is allowed.
+ * (ANTHROPIC_API_KEY) only when no Gemini key is set. `input.gemini.apiKey`
+ * pins the call to that Gemini key instead. The caller must still validate
+ * `data`: the schema shapes the reply, the caller's allowlist decides what is
+ * allowed.
  */
 export async function askAiForJson(input: AiJsonRequest): Promise<AiJsonResult> {
+  const models = input.gemini?.models?.filter((model) => /^gemini-[a-z0-9.-]+$/.test(model));
+  if (input.gemini && "apiKey" in input.gemini) {
+    // A pinned key never falls back to the shared key or to Claude: a blank one means "not configured".
+    const pinnedKey = input.gemini.apiKey?.trim();
+    if (!pinnedKey) return { ok: false, reason: "not_configured", inputTokens: 0, outputTokens: 0 };
+    return askGemini(pinnedKey, models?.length ? models : geminiModelChain(process.env.GEMINI_MODEL), input);
+  }
+
   const choice = pickAiProvider({
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL,
@@ -143,6 +140,6 @@ export async function askAiForJson(input: AiJsonRequest): Promise<AiJsonResult> 
   }
 
   return choice.provider === "gemini"
-    ? askGemini(choice.apiKey, choice.models, input)
+    ? askGemini(choice.apiKey, models?.length ? models : choice.models, input)
     : askClaude(choice.apiKey, choice.model, input);
 }

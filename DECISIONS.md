@@ -2,6 +2,43 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - "In My Own Words" Phase 0b: Deploy-Preview Only, Model and Caps Locked
+
+- **Status**: Built on `claude/ai-inquiry-phase-0a` (draft PR to `main`). On for deploy previews only; production unchanged.
+- **Context**: The Phase 0a benchmark (40 synthetic notes x 2) met the bar with `gemini-helium` at MINIMAL thinking: median 1.3 s, p95 3.1 s, explicit and relative dates 100%, 0 invented values, 0 injection leaks, about $0.0045 per read. The owners approved it and asked for a preview to test on real phones with Melissa.
+- **Options considered**: Helium default thinking (7/80 failed, p95 8.7 s); lite models (fast but 82 to 87% on explicit dates and one invented count); a single thinking level for the chain (Hydrogen rejects MINIMAL).
+- **Decision**:
+  - Models: `gemini-helium` with MINIMAL thinking, `gemini-4-hydrogen` with LOW as fallback, via a new per-model `gemini.thinkingByModel` option. Both share one 8 s deadline.
+  - Monthly token cap raised from 500,000 to 2,000,000 tokens (about 850 reads, about $4 a month at most).
+  - Two gates, both required: `NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED=true` (set only in netlify.toml's deploy-preview context; `NEXT_PUBLIC_` so it is baked in at build, because netlify.toml variables do not reach functions at run time) and Admin → Settings → Inquiry feature flags → "Let customers describe their order in their own words" (`describeEnabled`). The page and `POST /api/inquiries/describe` read the flag row with the service-role client; a missing key, missing row or read error means off (default off).
+  - A separate key, `GEMINI_INQUIRY_API_KEY`. If it is blank the route answers "unavailable" and the customer gets the form with their note kept; it never falls back to the shared key or Claude.
+  - Route checks: allowed origin, 4 KB body, the 20 to 1,200 character note schema, 6 reads per IP per hour and 60 per day. Logs hold counts and drop reasons only, never the note.
+  - The UI on step 1 has two choices, "Step by step" (preselected) and "In my own words". Below the note box: a keyboard-mic tip and a small note linking to `/privacy#describe-note`. The quick check shows what was caught, the full date with its weekday, and at most 3 pre-written questions chosen by code (desserts, date, pickup or delivery, occasion, then flavors and time of day). The kitchen allergen disclosure shows when the helper filled allergy notes or the note contains an allergy word. "Looks right" fills the form, then runs the form's own checks: it lands on Review, or on the first step that still needs something. Every failure returns to the form with a calm message, and the note is kept as "In their words". 3 reads per page visit.
+  - The privacy section is rendered only when the build flag is on, so the live privacy page does not change.
+  - The Board's allergy word check now matches "allerg" (allergy, allergic, allergies).
+  - GA4: the `inquiry_assist` event, with `assist_action` (opened, read_ok, read_failed, applied, switched_to_form) and `fields_filled`. Never any text.
+- **Consequences**: The in-memory caps reset on a cold start (marked `shortcut:` in the route). **Before production is turned on**, the daily and 2,000,000-token monthly caps must move to one `site_settings` counter row, and `intake_mode` plus seconds-to-send must be stored in `inquiries.metadata` (Phase 1). The step title still reads "Select Desserts" above the note box.
+
+## 2026-12-19 - "In My Own Words" Inquiry Path: Design Locked, Phase 0a Only
+
+- **Status**: Accepted by the owners (Brandon, with Melissa's copy direction). Phase 0a built on `claude/ai-inquiry-phase-0a` (uncommitted); nothing customer-facing. Design: `docs/ai-inquiry-exploration.md`.
+- **Context**: New customers should be able to describe their event in their own words instead of only the five-step form, without making the request longer or riskier, and while Melissa still gets the details she needs to quote. Inquiry ≠ quote ≠ booked ≠ paid ≠ fulfilled.
+- **Options considered**: a fork screen before the wizard; a second door on the first wizard screen; a "fill this for me" helper inside each step; a chat assistant; a single note with AI sorting afterward (all compared in section 1 of the design doc).
+- **Decision**:
+  - Layout B: a second door ("In my own words" / "Step by step") on the first wizard screen, form preselected and unchanged. Describe → one AI read → quick check with at most 3 pre-written tap questions → the existing Review and send step. Any failure falls back to the form with the note kept.
+  - The AI only suggests values: list picks, strictly formatted numbers/dates/ZIPs, or the customer's own words. It writes no customer-facing text and never touches prices, availability, the calendar or the database. `/api/inquiries` and its validators stay the only write path.
+  - Gemini on the paid tier (billing reported enabled; re-check in AI Studio before Phase 0b). A separate Gemini key with a billing alert for the public route. Model chosen by the Phase 0a benchmark.
+  - Caps: 3 reads per visit, 6 per IP per hour, 60 per day, 500,000 tokens per month for the public route, counted in one `site_settings` row (no migration). Server env flag per deploy context plus an Admin toggle under "Inquiry feature flags".
+  - Voice: keyboard-microphone tip only in v1. No custom "Tap to talk" button and no `Permissions-Policy` change, so it works everywhere (including Instagram's in-app browser) with no permission prompts.
+  - Copy: warm, in Melissa's voice, no "AI" label on the order screen; a short Google/Gemini disclosure on the privacy page, linked from the small note under the box. Exact wording finalized with Melissa after the preview demo.
+  - Follow-ups: flavors then time of day as the optional questions; budget never asked; allergies never asked (captured if mentioned); no extra short-notice message on the quick check; Board view unchanged ("In their words" plus the existing checklist).
+  - Tracking: `intake_mode` and `inquiry_assist` in GA4 (lists and counts only); mode and seconds-to-send in `inquiries.metadata` in Phase 1. Rollout: everyone sees the second door with the form preselected; review at 6 weeks or 30 describe submissions.
+  - Phase 0a scope: `src/lib/inquiries/describe-intake.ts` (schema, prompt with a 35-day calendar, server checks), 40 synthetic test notes, `scripts/ai/describe-intake-eval.mjs`, and additive per-call options on the shared AI helper (`timeoutMs`, `maxOutputTokens`, `gemini.{apiKey,models,thinking}`, plus `buildGeminiGenerateParams` so the benchmark sends the exact production request). Defaults unchanged for the admin helpers.
+  - Date rule: "Saturday", "this Saturday" and "next Saturday" mean the first Saturday after today (the quick check always confirms the full date); a day or month-day with no year means its next occurrence; past, vague, conflicting or two-date notes leave the date empty.
+  - Allergies (accepted 2026-12-19, built in Phase 0b): the quick check shows the existing kitchen allergen disclosure line when the helper filled allergy notes or the note contains an allergy word; the Board's live allergy word check is widened to catch "allergic", "allergies" and similar forms.
+  - Phase 0b must read the on/off flag on the server with the service-role client and fail closed: `/start-order` reads `inquiry.flags` with the public client, and that row is not public, so the read silently returns defaults (this also means today's "Allow inspiration links" toggle never reaches the live form). A blank pinned Gemini key returns "not configured" instead of falling back to the shared key.
+- **Consequences**: No Phase 0b UI until the benchmark numbers are reviewed (bar: typical read about 3 to 4 s, p95 under 8 s, explicit dates 100%, zero invented values and zero injection leaks). The benchmark needs a real `GEMINI_API_KEY`; none is available locally. The parser drops anything that is not a list value, a valid date/ZIP/number, or text found in the note, so a manipulated model can only leave fields empty.
+
 ## 2026-12-19 - Public Reviews Are Static, And Photos Carry No Overlay Text
 
 - **Status**: Implemented on `claude/marketing-lead-polish`; PR opened to `main`.

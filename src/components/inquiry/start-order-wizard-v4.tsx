@@ -35,6 +35,7 @@ import {
   isErrorForStepIdV4,
   isPreviewDryRunSubmissionResponse,
   readStoredWizardDraftV2,
+  serializeFlavorNotes,
   submitWizardV4InquiryRequest,
   validateWizardV4Step,
   writeStoredWizardDraftV2,
@@ -46,6 +47,7 @@ import {
   getSafeSubmissionErrorMessage,
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
+import { DescribeIntakePanel } from "@/components/inquiry/describe-intake-panel";
 import { isEditableFormTarget } from "@/components/inquiry/wizard-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,6 +86,7 @@ import {
   readGalleryInquirySelection,
   type GalleryInquiryContext,
 } from "@/lib/inquiries/gallery-context";
+import type { DescribeIntakeFields } from "@/lib/inquiries/describe-intake";
 import type { InquiryCatalogItem } from "@/lib/inquiries/types";
 import { cn, formatDate } from "@/lib/utils";
 import {
@@ -104,7 +107,19 @@ export type StartOrderWizardProps = {
   submissionAvailable: boolean;
   submissionUnavailableMessage?: string;
   galleryContexts: GalleryInquiryContext[];
+  /** Shows the "In my own words" door on the first step (server-checked flag). */
+  describeEnabled?: boolean;
 };
+
+// Where each dessert's count lives in the v4 form.
+const V4_COUNT_FIELD = {
+  "custom-cake": "servings",
+  "wedding-cake": "weddingServings",
+  cupcakes: "cupcakeCount",
+  "sugar-cookies": "cookieCount",
+  macarons: "macaronCount",
+  "diy-kit": "kitCount",
+} as const satisfies Record<ProductType, keyof InquiryProductItem>;
 
 function createDefaultV4InquiryItem(
   productType: ProductType,
@@ -160,6 +175,7 @@ export function StartOrderWizardV4({
   submissionAvailable,
   submissionUnavailableMessage,
   galleryContexts,
+  describeEnabled = false,
 }: StartOrderWizardProps) {
   const startedAtRef = useRef<number>(0);
   const [currentStepId, setCurrentStepId] =
@@ -174,6 +190,9 @@ export function StartOrderWizardV4({
     createEmptyWizardV4Logistics,
   );
   const [freeTextNote, setFreeTextNote] = useState("");
+  const [intakeMode, setIntakeMode] = useState<"form" | "describe">("form");
+  const [describeMessage, setDescribeMessage] = useState("");
+  const [describeJumpPending, setDescribeJumpPending] = useState(false);
   const [expandedItems, setExpandedItems] = useState<
     Partial<Record<ProductType, boolean>>
   >({});
@@ -1230,6 +1249,64 @@ export function StartOrderWizardV4({
     }, 60);
   };
 
+  const applyDescribedIntake = (fields: DescribeIntakeFields, note: string) => {
+    trackInquiryStarted();
+    const orderItems = fields.items
+      .map((item) => ({
+        ...createDefaultV4InquiryItem(item.productType),
+        ...(item.count ? { [V4_COUNT_FIELD[item.productType]]: item.count } : {}),
+        ...(item.flavors.length ? { flavorNotes: serializeFlavorNotes([], item.flavors.join(", ")) } : {}),
+      }))
+      .sort(
+        (left, right) =>
+          catalog.findIndex((entry) => entry.productType === left.productType) -
+          catalog.findIndex((entry) => entry.productType === right.productType),
+      );
+
+    setValues((current) => ({
+      ...current,
+      eventType: fields.eventType ?? current.eventType,
+      eventDate: fields.eventDate ?? current.eventDate,
+      guestCount: fields.guestCount ?? current.guestCount,
+      fulfillmentMethod: fields.fulfillmentMethod ?? current.fulfillmentMethod,
+      deliveryZip: fields.deliveryZip ?? current.deliveryZip,
+      budgetRange: fields.budgetRange ?? current.budgetRange,
+      colorPalette: fields.colorPalette ?? current.colorPalette,
+      inspirationText: fields.inspirationText ?? current.inspirationText,
+      orderItems: orderItems.length > 0 ? orderItems : current.orderItems,
+    }));
+    setLogistics((current) => ({
+      ...current,
+      timeWindow: fields.timeWindow ?? current.timeWindow,
+      venueAddress: fields.venueAddress ?? current.venueAddress,
+      allergyNotes: fields.allergyNotes ?? current.allergyNotes,
+    }));
+    // The customer's own words show on the Board as "In their words".
+    setFreeTextNote(note);
+    setDescribeMessage("");
+    setIntakeMode("form");
+    setDescribeJumpPending(true);
+  };
+
+  const switchToForm = (note: string, message?: string) => {
+    if (note) {
+      setFreeTextNote(note);
+    }
+    setDescribeMessage(message ?? (note ? "Your note is saved for the last step." : ""));
+    setIntakeMode("form");
+  };
+
+  // Runs after the applied answers are in state, so the jump validates them: it stops on the
+  // first step that still needs something, or lands on Review.
+  useEffect(() => {
+    if (!describeJumpPending) {
+      return;
+    }
+    setDescribeJumpPending(false);
+    goToStepById("review_submit");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goToStepById is rebuilt every render; this must run once per apply.
+  }, [describeJumpPending]);
+
   const addGalleryInspiration = () => {
     if (!galleryContext) {
       return;
@@ -1897,7 +1974,52 @@ export function StartOrderWizardV4({
                 />
               </div>
 
-              {currentStepId === "select_desserts" ? (
+              {describeEnabled && currentStepId === "select_desserts" ? (
+                <div className="mb-4 sm:mb-5">
+                  <div
+                    role="group"
+                    aria-label="How would you like to start?"
+                    className="inline-flex rounded-full border border-charcoal/12 bg-cream/50 p-1"
+                  >
+                    {(
+                      [
+                        ["form", "Step by step"],
+                        ["describe", "In my own words"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={intakeMode === mode}
+                        onClick={() => {
+                          setDescribeMessage("");
+                          setIntakeMode(mode);
+                        }}
+                        className={cn(
+                          "min-h-[44px] rounded-full px-4 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                          intakeMode === mode ? "bg-charcoal text-ivory shadow-soft" : "text-charcoal/75 hover:text-charcoal",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {describeMessage && intakeMode === "form" ? (
+                    <p role="status" className="mt-2 text-[13px] leading-5 text-charcoal/75 sm:text-sm">
+                      {describeMessage}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe" ? (
+                <DescribeIntakePanel
+                  catalog={catalog}
+                  minimumEventDate={minimumEventDate}
+                  onApply={applyDescribedIntake}
+                  onUseForm={switchToForm}
+                />
+              ) : currentStepId === "select_desserts" ? (
                 <SelectDessertsStepV4
                   catalog={catalog}
                   selectedProductTypes={selectedProductTypes}
@@ -1990,6 +2112,7 @@ export function StartOrderWizardV4({
                 : undefined
             }
             data-v4-action-bar=""
+            hidden={describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe"}
             className="fixed inset-x-0 bottom-0 z-30 border-t border-charcoal/12 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur lg:sticky lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-[1.6rem] lg:border lg:border-charcoal/10 lg:bg-white/95 lg:px-6 lg:py-4 lg:shadow-soft"
           >
             {submitError ? (

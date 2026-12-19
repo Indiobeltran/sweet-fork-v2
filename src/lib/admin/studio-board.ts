@@ -1215,7 +1215,7 @@ export function buildFallbackIntakeReview(params: {
   }
 
   const combinedNotes = `${params.additionalNotes ?? ""} ${params.dietaryNotes ?? ""}`.toLowerCase();
-  if (/(gluten|celiac|allergy|nut|peanut|dairy[- ]?free|vegan)/i.test(combinedNotes)) {
+  if (/(gluten|celiac|allerg|nut|peanut|dairy[- ]?free|vegan)/i.test(combinedNotes)) {
     attentionNotes.push("Dietary / allergen note — confirm shared home kitchen policy");
   }
 

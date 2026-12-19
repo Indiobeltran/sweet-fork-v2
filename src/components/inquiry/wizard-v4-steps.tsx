@@ -149,7 +149,7 @@ export function isV4OrderItemReady(item: InquiryProductItem): boolean {
   }
 }
 
-function ChoiceChip({
+export function ChoiceChip({
   active,
   children,
   onClick,

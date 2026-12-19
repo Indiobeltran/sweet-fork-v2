@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  buildGeminiGenerateParams,
   claudeModel,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_CLAUDE_MODEL,
   geminiModelChain,
   isModelUnavailableError,
@@ -113,5 +115,34 @@ describe("Gemini response parsing", () => {
       "failed",
     );
     assert.equal((parseGeminiResponse({ text: "not json" }, "m") as { reason: string }).reason, "failed");
+  });
+});
+
+describe("gemini request", () => {
+  const input = { schema: { type: "object" }, system: "sys", user: "hello" };
+
+  it("keeps today's defaults when no options are passed", () => {
+    const params = buildGeminiGenerateParams("gemini-x", input);
+    assert.equal(params.model, "gemini-x");
+    assert.equal(params.config.maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS);
+    assert.equal(params.config.responseMimeType, "application/json");
+    assert.equal(params.config.systemInstruction, "sys");
+    assert.equal("thinkingConfig" in params.config, false);
+    assert.deepEqual(params.contents, [{ parts: [{ text: "hello" }], role: "user" }]);
+  });
+
+  it("applies a per-call output cap and thinking setting", () => {
+    const budget = buildGeminiGenerateParams("gemini-x", { ...input, gemini: { thinking: { budget: 0 } }, maxOutputTokens: 900 });
+    assert.equal(budget.config.maxOutputTokens, 900);
+    assert.deepEqual(budget.config.thinkingConfig, { thinkingBudget: 0 });
+
+    const level = buildGeminiGenerateParams("gemini-x", { ...input, gemini: { thinking: { level: "LOW" } } });
+    assert.deepEqual(level.config.thinkingConfig, { thinkingLevel: "LOW" });
+  });
+
+  it("uses a per-model thinking setting before the shared one", () => {
+    const gemini = { thinking: { level: "LOW" as const }, thinkingByModel: { "gemini-a": { level: "MINIMAL" as const } } };
+    assert.deepEqual(buildGeminiGenerateParams("gemini-a", { ...input, gemini }).config.thinkingConfig, { thinkingLevel: "MINIMAL" });
+    assert.deepEqual(buildGeminiGenerateParams("gemini-b", { ...input, gemini }).config.thinkingConfig, { thinkingLevel: "LOW" });
   });
 });

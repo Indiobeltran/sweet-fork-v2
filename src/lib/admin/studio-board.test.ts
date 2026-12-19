@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getPickupPayOffer, getStageMoveUndoTarget, isPickupPayMethod, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildFallbackIntakeReview, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getPickupPayOffer, getStageMoveUndoTarget, isPickupPayMethod, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -1173,5 +1173,21 @@ describe("pickup pay offer", () => {
     assert.ok(isPickupPayMethod("venmo"));
     assert.ok(!isPickupPayMethod("invoice"));
     assert.ok(!isPickupPayMethod(undefined));
+  });
+});
+
+describe("buildFallbackIntakeReview allergy check", () => {
+  const base = {
+    clientEmail: "a@example.com", clientName: "Ana", clientPhone: "", dietaryNotes: null, eventDate: "2027-03-01",
+    eventType: "Birthday", fulfillmentMethod: "pickup" as const, items: [], storedMetadata: null, timeWindow: "morning",
+    todayKey: "2026-12-16", venueAddress: "", venueName: "",
+  };
+  const flagged = (note: string) =>
+    buildFallbackIntakeReview({ ...base, additionalNotes: note }).attentionNotes.some((line) => line.startsWith("Dietary / allergen"));
+
+  it("flags allergic and allergies, not just allergy", () => {
+    assert.equal(flagged("My daughter is allergic to eggs"), true);
+    assert.equal(flagged("A few food allergies at the party"), true);
+    assert.equal(flagged("Chocolate cake for 20"), false);
   });
 });
