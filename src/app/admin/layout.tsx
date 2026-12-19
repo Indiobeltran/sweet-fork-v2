@@ -7,7 +7,8 @@ const studioSans = Figtree({
   display: "swap",
   subsets: ["latin"],
   variable: "--font-studio-sans",
-  weight: ["400", "500", "600", "700"],
+  // No weight list: Figtree is a variable font, and asking Google Fonts for fixed
+  // weights returns extensionless file URLs that break next/font's loader.
 });
 
 const studioMono = Fira_Code({
