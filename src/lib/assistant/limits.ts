@@ -56,3 +56,22 @@ export async function checkAssistantLimits(userId: string, now = new Date()): Pr
 
   return { ok: true };
 }
+
+/** Photo requests (each one sends an image to Claude) per person per hour. */
+export async function checkPhotoUploadLimit(userId: string, perHour: number, now = new Date()): Promise<AssistantLimitResult> {
+  const { count, error } = await createAdminClient()
+    .from("site_change_log")
+    .select("id", { count: "exact", head: true })
+    .eq("requested_by", userId)
+    .gte("created_at", new Date(now.getTime() - 60 * 60 * 1000).toISOString())
+    .contains("attachments", [{ kind: "photo" }]);
+
+  if (error) {
+    console.error("[assistant] photo limit check failed");
+    return { ok: false, message: "Something went wrong. Try again in a minute." };
+  }
+
+  return (count ?? 0) >= perHour
+    ? { ok: false, message: `That's ${perHour} photos this hour. Try again a bit later.` }
+    : { ok: true };
+}

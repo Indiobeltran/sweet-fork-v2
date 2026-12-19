@@ -12,6 +12,7 @@ import { isPreviewServerAction } from "@/lib/assistant/preview";
 import type { ApplyResult, AssistantInput, ProposeResult } from "@/lib/assistant/types";
 import { requireAdmin } from "@/lib/auth";
 import { postForkyEvent } from "@/lib/forky/webhook";
+import { parsePhotoAttachment } from "@/lib/photo-assistant/core";
 import { PREVIEW_DRY_RUN_MESSAGE } from "@/lib/preview-guard";
 import {
   buildSiteAssistantUserMessage,
@@ -127,10 +128,11 @@ export async function proposeSiteChangeAction(input: AssistantInput): Promise<Pr
 async function loadLogRow(id: string) {
   const { data } = await createAdminClient()
     .from("site_change_log")
-    .select("id, status, changes, price_change, is_test, request_text, summary")
+    .select("id, status, changes, price_change, is_test, request_text, summary, attachments")
     .eq("id", id)
     .maybeSingle();
-  return data;
+  // Photo rows have their own approve/undo (photo-actions.ts).
+  return data && !parsePhotoAttachment(data.attachments) ? data : null;
 }
 
 export async function approveSiteChangeAction(input: { confirm?: boolean; id: string }): Promise<ApplyResult> {

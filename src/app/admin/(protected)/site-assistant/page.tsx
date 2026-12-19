@@ -1,6 +1,8 @@
 import { AssistantFlow } from "@/components/admin/assistant/assistant-flow";
+import { PhotoFlow } from "@/components/admin/assistant/photo-flow";
 import { UndoButton } from "@/components/admin/assistant/undo-button";
 import { formatBusinessDate } from "@/lib/business-time";
+import { parsePhotoAttachment } from "@/lib/photo-assistant/core";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 import {
@@ -9,6 +11,12 @@ import {
   proposeSiteChangeAction,
   undoSiteChangeAction,
 } from "./actions";
+import {
+  approvePhotoChangeAction,
+  discardPhotoChangeAction,
+  proposePhotoChangeAction,
+  undoPhotoChangeAction,
+} from "./photo-actions";
 
 export const metadata = {
   robots: { follow: false, index: false },
@@ -27,7 +35,7 @@ const STATUS_LABELS: Record<string, string> = {
 async function getRecentChanges() {
   const { data } = await createAdminClient()
     .from("site_change_log")
-    .select("id, created_at, summary, status, is_test")
+    .select("id, created_at, summary, status, is_test, attachments")
     .in("status", Object.keys(STATUS_LABELS))
     .order("created_at", { ascending: false })
     .limit(10);
@@ -40,6 +48,15 @@ export default async function SiteAssistantPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-28">
       <h1 className="studio-h1">Change my site</h1>
+
+      <section className="pass-card !rounded-[20px] !p-5">
+        <PhotoFlow
+          approve={approvePhotoChangeAction}
+          discard={discardPhotoChangeAction}
+          propose={proposePhotoChangeAction}
+          undo={undoPhotoChangeAction}
+        />
+      </section>
 
       <section className="pass-card !rounded-[20px] !p-5">
         <AssistantFlow
@@ -71,7 +88,12 @@ export default async function SiteAssistantPage() {
                   </p>
                   <p className="text-base text-[var(--ink-primary)]">{row.summary}</p>
                 </div>
-                {row.status === "published" ? <UndoButton id={row.id} undo={undoSiteChangeAction} /> : null}
+                {row.status === "published" ? (
+                  <UndoButton
+                    id={row.id}
+                    undo={parsePhotoAttachment(row.attachments) ? undoPhotoChangeAction : undoSiteChangeAction}
+                  />
+                ) : null}
               </li>
             ))}
           </ul>

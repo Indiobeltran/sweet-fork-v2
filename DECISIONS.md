@@ -2,6 +2,21 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - Photo Updates and Tap-to-Talk (PR D)
+
+- **Status**: Accepted (PR D, `claude/photo-and-voice-assistant`, stacked on PR C).
+- **Context**: Melissa wants to add or swap website photos from her phone and talk instead of typing. Nothing may reach live storage or rows before Approve; previews must never touch them.
+- **Decision**:
+  - The photo is never stored before Approve. Propose sends it to Claude (server-side, `ANTHROPIC_MODEL` helper) and logs only its SHA-256, size and type in `site_change_log.attachments`. Approve re-sends the same photo; the server rejects it unless the hash matches, then uploads to the `marketing` bucket and writes `media_assets` / `media_assignments` like the Media screen does.
+  - The phone shrinks photos to 2048px JPEG before sending (Netlify's ~6 MB request limit and Claude's image limit), which also fixes rotation and drops GPS/EXIF data. The server caps at 4 MB and decides the type from the file's bytes (JPEG/PNG/WebP only; SVG and anything else refused).
+  - Claude may only pick a single-photo spot to replace (home hero, home offering cards, product heroes, About founder photo) or a gallery to add to (Gallery page, product galleries) plus an active gallery category; caption ≤160 and alt text ≤200 characters. Anything else rejects the proposal.
+  - Adding to a gallery only writes a page placement when that gallery is already hand-picked; otherwise the category assignment is enough (an empty placement list shows all photos, so adding one would hide the rest).
+  - Undo puts back the replaced placements and deletes the new photo and file, unless the photo has been reused since (then it says to use the Media screen).
+  - Limits: 10 photo requests per person per hour, on top of the shared assistant limits. Previews dry-run before any upload. Forky event `site_change.photo_published`.
+  - No migration: uses `site_change_log.attachments` from PR A.
+  - Tap-to-talk uses the browser Web Speech API in both assistants and is hidden where unsupported. `Permissions-Policy` now allows `microphone=(self)` on `/admin/*` only; the public site still blocks it. Chrome sends speech audio to Google for recognition; Safari uses Apple.
+- **Consequences**: the photo is uploaded twice over the network (preview and Approve) instead of being staged. Undo deletes the uploaded file.
+
 ## 2026-12-18 - "Update details" Assistant for Inquiries and Orders (PR C)
 
 - **Status**: Accepted (PR C, `claude/order-assistant`, stacked on PR B).

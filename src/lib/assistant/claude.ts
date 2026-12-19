@@ -34,7 +34,10 @@ function getClient() {
  * One structured-output call. The caller must still validate `data`: the schema
  * shapes the reply, the caller's allowlist decides what is allowed.
  */
+export type ClaudeImage = { data: string; mediaType: "image/jpeg" | "image/png" | "image/webp" };
+
 export async function askClaudeForJson(input: {
+  images?: ClaudeImage[];
   schema: Record<string, unknown>;
   system: string;
   user: string;
@@ -49,7 +52,18 @@ export async function askClaudeForJson(input: {
     // No refusal fallback model: model choice and cost stay predictable.
     const response = await anthropic.messages.create({
       max_tokens: 8000,
-      messages: [{ content: input.user, role: "user" }],
+      messages: [
+        {
+          content: [
+            ...(input.images ?? []).map((image) => ({
+              source: { data: image.data, media_type: image.mediaType, type: "base64" as const },
+              type: "image" as const,
+            })),
+            { text: input.user, type: "text" as const },
+          ],
+          role: "user",
+        },
+      ],
       model: getAssistantModel(),
       output_config: {
         effort: "low",

@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Send, Undo2 } from "lucide-react";
 import { useId, useState, useTransition } from "react";
 
 import { ChangePreview } from "@/components/admin/assistant/change-preview";
+import { appendSpoken, MicButton } from "@/components/admin/assistant/mic-button";
 import type { ApplyResult, AssistantInput, ProposeResult } from "@/lib/assistant/types";
 
 type Proposal = Extract<ProposeResult, { ok: true }>;
@@ -207,6 +208,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
+      <MicButton onText={(heard) => setText((current) => appendSpoken(current, heard).slice(0, 1000))} />
       {props.examples?.length && !text ? (
         <div className="flex flex-wrap gap-2">
           {props.examples.map((example) => (
@@ -234,7 +236,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
       >
         {isPending ? "Working on it…" : "Show me the change"}
       </button>
-      <p className="text-sm text-[var(--ink-muted)]">Nothing changes until you tap Approve. Tip: tap the mic on your keyboard to talk.</p>
+      <p className="text-sm text-[var(--ink-muted)]">Nothing changes until you tap Approve.</p>
     </form>
   );
 }
