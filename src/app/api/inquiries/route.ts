@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 
 import { InquirySubmissionError, submitInquiry } from "@/lib/inquiries/submit";
 import { isAllowedInquiryRequestOrigin } from "@/lib/inquiries/request-origin";
+import { isPreviewDeployment } from "@/lib/preview-guard";
 import {
   MAX_INQUIRY_PAYLOAD_SIZE_BYTES,
   normalizeInquiryFormValues,
@@ -21,61 +22,20 @@ const recentSubmissionFingerprints = new Map<string, number>();
 const pendingSubmissionFingerprints = new Set<string>();
 const textEncoder = new TextEncoder();
 
-function isPreviewDeployContext(value: string | undefined): boolean {
-  return value === "deploy-preview" || value === "branch-deploy";
-}
-
-function normalizeHostname(rawHost: string | null | undefined): string | null {
-  if (!rawHost) {
-    return null;
-  }
-
-  const firstEntry = rawHost.split(",")[0]?.trim().toLowerCase();
-
-  if (!firstEntry) {
-    return null;
-  }
-
-  if (firstEntry.startsWith("[")) {
-    const closingBracketIndex = firstEntry.indexOf("]");
-    return closingBracketIndex > 0
-      ? firstEntry.slice(1, closingBracketIndex)
-      : null;
-  }
-
-  const colonIndex = firstEntry.indexOf(":");
-  const hostname =
-    colonIndex >= 0 ? firstEntry.slice(0, colonIndex) : firstEntry;
-
-  return hostname.length > 0 ? hostname : null;
-}
-
-function isNetlifyPreviewHost(request: Request): boolean {
-  const candidates: Array<string | null> = [
-    normalizeHostname(request.headers.get("x-forwarded-host")),
-    normalizeHostname(request.headers.get("host")),
-  ];
+function isPreviewRequest(request: Request): boolean {
+  let urlHost: string | null = null;
 
   try {
-    candidates.push(normalizeHostname(new URL(request.url).hostname));
+    urlHost = new URL(request.url).hostname;
   } catch {
     // Request URL validation is handled separately by origin validation.
   }
 
-  return candidates.some((hostname) =>
-    Boolean(hostname && hostname.endsWith(".netlify.app")),
-  );
-}
-
-function isPreviewRequest(request: Request): boolean {
-  const runtimeDeployContext = process.env.CONTEXT;
-  const buildDeployContext = process.env.NEXT_PUBLIC_DEPLOY_CONTEXT;
-
-  return (
-    isPreviewDeployContext(runtimeDeployContext) ||
-    isPreviewDeployContext(buildDeployContext) ||
-    isNetlifyPreviewHost(request)
-  );
+  return isPreviewDeployment([
+    request.headers.get("x-forwarded-host"),
+    request.headers.get("host"),
+    urlHost,
+  ]);
 }
 
 function isPreviewDryRunGuardActive(request: Request): boolean {

@@ -8,6 +8,7 @@ export type AdminPageKey =
   | "products"
   | "pricing"
   | "content"
+  | "site-assistant"
   | "media"
   | "faqs"
   | "testimonials"
@@ -130,6 +131,12 @@ const LEGACY_SECTION_META: Array<{
   { activePrimaryKey: "board", href: "/admin/orders", key: "orders", title: "Orders" },
   { activePrimaryKey: "website", href: "/admin/media", key: "media", title: "Media" },
   { activePrimaryKey: "website", href: "/admin/content", key: "content", title: "Content" },
+  {
+    activePrimaryKey: "website",
+    href: "/admin/site-assistant",
+    key: "site-assistant",
+    title: "Change my site",
+  },
   { activePrimaryKey: "website", href: "/admin/products", key: "products", title: "Products" },
   { activePrimaryKey: "website", href: "/admin/pricing", key: "pricing", title: "Pricing" },
   { activePrimaryKey: "website", href: "/admin/faqs", key: "faqs", title: "FAQs" },

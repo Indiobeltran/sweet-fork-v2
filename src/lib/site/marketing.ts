@@ -20,6 +20,7 @@ import {
   faqItems as staticFaqItems,
   galleryItems as staticGalleryItems,
   homeExperiencePillars,
+  localServiceAreaCopy,
   pricingHighlights as staticPricingHighlights,
   pricingMatrix as staticPricingMatrix,
   primaryNavigation,
@@ -43,6 +44,11 @@ type ContentSectionKey =
   | "home.hero"
   | "weddings.highlight"
   | "home.process"
+  | "home.offerings"
+  | "home.gallery"
+  | "home.testimonials"
+  | "home.final-cta"
+  | "how-to-order.page"
   | "about.story";
 
 type SiteSettingFieldDefinition = {
@@ -174,6 +180,10 @@ export type HomePageData = {
     quote: string;
   }>;
   weddingHighlight: ManagedContentSection["value"];
+  offeringsIntro: ManagedContentSection["value"];
+  galleryIntro: ManagedContentSection["value"];
+  testimonialsIntro: ManagedContentSection["value"];
+  finalCta: ManagedContentSection["value"];
 };
 
 export type AboutPageData = ManagedContentSection["value"];
@@ -423,7 +433,7 @@ export const publicSitePaths = [
 
 const productPagePaths = new Set(Object.keys(productPageContent).map((slug) => `/${slug}`));
 
-const bookingNoticeFallback: PublicBookingNotice = {
+export const bookingNoticeFallback: PublicBookingNotice = {
   message:
     "Most custom orders need at least 2 weeks notice. Wedding cakes usually need 4 to 6 weeks.",
   title: "Booking calendar update",
@@ -535,6 +545,9 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
         title: item.title,
       })),
       settings: {
+        heroCardEyebrow: "The Sweet Fork",
+        heroCardHeading: "Custom desserts baked from scratch for your celebration.",
+        inquiryNote: "Inquiry takes 2–3 minutes. No commitment required.",
         primaryCtaHref: "/start-order",
         primaryCtaLabel: "Request a Quote",
         secondaryCtaHref: "/gallery",
@@ -560,7 +573,11 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
         "I design wedding cakes as focal points, with companion desserts available when you want the full table to feel cohesive.",
       eyebrow: "Wedding cakes",
       heading: "I quote wedding cakes around servings, venue plans, and the dessert table you want.",
-      items: [],
+      items: [
+        { text: "Limited weekly order calendar" },
+        { text: "Companion desserts can be quoted together" },
+        { text: "Delivery and setup are planned from the start" },
+      ],
       settings: {},
     },
   },
@@ -586,7 +603,105 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
         step: item.step,
         title: item.title,
       })),
+      settings: {
+        ctaNote: "Share the event, timing, dessert mix, and design direction.",
+      },
+    },
+  },
+  {
+    key: "home.offerings",
+    title: "Homepage Offerings Intro",
+    description: "Heading and service-area line above the dessert cards.",
+    pageKey: "home",
+    sectionKey: "offerings",
+    blockKey: "intro",
+    blockType: "rich-text",
+    fallback: {
+      body: localServiceAreaCopy,
+      eyebrow: "Signature offerings",
+      heading: "Explore desserts for your celebration",
+      items: [],
       settings: {},
+    },
+  },
+  {
+    key: "home.gallery",
+    title: "Homepage Gallery Intro",
+    description: "Heading beside the homepage gallery preview.",
+    pageKey: "home",
+    sectionKey: "gallery",
+    blockKey: "intro",
+    blockType: "rich-text",
+    fallback: {
+      body: "A preview of recent work, from tiered cakes to custom cookies and dessert-table details.",
+      eyebrow: "Gallery preview",
+      heading: "Recent cakes and desserts from my kitchen.",
+      items: [],
+      settings: {},
+    },
+  },
+  {
+    key: "home.testimonials",
+    title: "Homepage Reviews Intro",
+    description: "Heading beside the homepage reviews.",
+    pageKey: "home",
+    sectionKey: "testimonials",
+    blockKey: "intro",
+    blockType: "rich-text",
+    fallback: {
+      body: "Thoughtful bakes, clear communication, and details that guests remember long after the last bite.",
+      eyebrow: "Kind words",
+      heading: "The details clients remember.",
+      items: [],
+      settings: {},
+    },
+  },
+  {
+    key: "home.final-cta",
+    title: "Homepage Closing Call to Action",
+    description: "The last request-a-quote section on the homepage.",
+    pageKey: "home",
+    sectionKey: "final-cta",
+    blockKey: "main",
+    blockType: "rich-text",
+    fallback: {
+      body: "Share your event details, dessert needs, and design direction. I usually reply within 24 to 48 hours with a custom quote and next steps.",
+      eyebrow: "Small-batch availability",
+      heading: "Tell me about your event, and I'll send a quote if the date is available.",
+      items: [],
+      settings: {
+        urgencyNote: "Dates around peak wedding season, and holiday celebrations tend to book first.",
+      },
+    },
+  },
+  {
+    key: "how-to-order.page",
+    title: "How to Order Page",
+    description: "Intro, the three ordering steps, and the closing call to action.",
+    pageKey: "how-to-order",
+    sectionKey: "page",
+    blockKey: "main",
+    blockType: "feature-list",
+    fallback: {
+      body: "Tell me about your celebration, I'll confirm availability and send a quote, then we'll finalize the details before pickup or delivery.",
+      eyebrow: "How to order",
+      heading: "How to order custom cakes and desserts.",
+      items: staticProcessSteps.map((item, index) => ({
+        description: item.description,
+        detail: [
+          "Event type, date, dessert needs, pickup or delivery, and inspiration if you have it",
+          "Quote, invoice, timing confirmation, and any next details I need to move forward",
+          "A 50% deposit secures the date, and final payment is due before pickup or delivery",
+        ][index] ?? "",
+        step: item.step,
+        title: item.title,
+      })),
+      settings: {
+        accent: "All custom orders need at least 2 weeks notice. Wedding cakes are best booked 4 to 6 weeks ahead.",
+        ctaDescription: "The form keeps the details organized while I guide the custom parts.",
+        ctaTitle: "Tell me about your event and I'll get you a quote.",
+        quoteNote: "I quote every order around the date, guest count, design direction, and pickup or delivery needs.",
+      },
     },
   },
   {
@@ -676,7 +791,7 @@ export function getMediaPlacementByKey(key: string) {
   return mediaPlacementDefinitions.find((definition) => definition.key === key) ?? null;
 }
 
-function parseSiteSettingValue(
+export function parseSiteSettingValue(
   definition: SiteSettingDefinition,
   row: SiteSettingRow | null,
 ): ManagedSiteSetting {
@@ -694,7 +809,7 @@ function parseSiteSettingValue(
   };
 }
 
-function parseContentBlockValue(
+export function parseContentBlockValue(
   definition: ContentSectionDefinition,
   row: ContentBlockRow | null,
 ): ManagedContentSection {
@@ -1837,23 +1952,32 @@ export async function getHomePageData(): Promise<HomePageData> {
     getPublicTestimonials(),
     getPublicOfferingCards(),
   ]);
-  const sectionsByKey = new Map(contentSections.map((section) => [section.definition.key, section]));
+  const section = (key: ContentSectionKey) => getSectionValue(contentSections, key);
 
   return {
+    finalCta: section("home.final-cta"),
+    galleryIntro: section("home.gallery"),
     galleryItems: gallery,
     heroImage: heroGalleryItems[0] ?? null,
-    hero:
-      sectionsByKey.get("home.hero")?.value ??
-      contentSectionDefinitions.find((definition) => definition.key === "home.hero")!.fallback,
+    hero: section("home.hero"),
     offerings,
-    process:
-      sectionsByKey.get("home.process")?.value ??
-      contentSectionDefinitions.find((definition) => definition.key === "home.process")!.fallback,
+    offeringsIntro: section("home.offerings"),
+    process: section("home.process"),
     testimonials,
-    weddingHighlight:
-      sectionsByKey.get("weddings.highlight")?.value ??
-      contentSectionDefinitions.find((definition) => definition.key === "weddings.highlight")!.fallback,
+    testimonialsIntro: section("home.testimonials"),
+    weddingHighlight: section("weddings.highlight"),
   };
+}
+
+function getSectionValue(sections: ManagedContentSection[], key: ContentSectionKey) {
+  return (
+    sections.find((section) => section.definition.key === key)?.value ??
+    contentSectionDefinitions.find((definition) => definition.key === key)!.fallback
+  );
+}
+
+export async function getHowToOrderPageData() {
+  return getSectionValue(await getManagedContentSections(), "how-to-order.page");
 }
 
 export async function getAboutPageData(): Promise<AboutPageData> {
