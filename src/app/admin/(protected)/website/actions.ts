@@ -1,6 +1,9 @@
 "use server";
 
+import { buildFallbackAltText, buildSeoStoragePath } from "@/lib/admin/photo-seo";
+import { toWebPhoto } from "@/lib/admin/web-photo";
 import { requireAdmin } from "@/lib/auth";
+import { getBusinessDateKey } from "@/lib/business-time";
 import {
   getSafeRedirectTarget,
   parseBoolean,
@@ -57,23 +60,6 @@ function redirectWithParams(
 
 function isRecord(value: Json | null | undefined): value is Record<string, Json> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function slugifySegment(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-}
-
-function buildStoragePath(file: File) {
-  const extension = file.name.includes(".")
-    ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
-    : "";
-  const safeName = slugifySegment(file.name.replace(/\.[^.]+$/, "")) || "showcase";
-
-  return `marketing/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}-${safeName}${extension}`;
 }
 
 async function ensureMarketingBucket() {
@@ -288,16 +274,24 @@ export async function uploadAndAssignWebsiteSlot(formData: FormData) {
 
   const admin = createAdminClient();
   const mediaAssetId = crypto.randomUUID();
-  const storagePath = buildStoragePath(fileValue);
+  const placementLabel = mediaPlacementDefinitions.find((item) => item.key === placementKey)?.label ?? null;
+  const resolvedAltText = altText ?? buildFallbackAltText({ caption, placementLabel });
+  const photo = await toWebPhoto(Buffer.from(await fileValue.arrayBuffer()), fileValue.type);
+  const storagePath = buildSeoStoragePath({
+    dateKey: getBusinessDateKey(),
+    extension: photo.extension,
+    id: mediaAssetId,
+    text: altText ?? caption ?? resolvedAltText,
+  });
 
   try {
     await ensureMarketingBucket();
 
     const { error: uploadError } = await admin.storage
       .from(marketingMediaBucket)
-      .upload(storagePath, Buffer.from(await fileValue.arrayBuffer()), {
+      .upload(storagePath, photo.bytes, {
         cacheControl: "3600",
-        contentType: fileValue.type,
+        contentType: photo.mime,
         upsert: false,
       });
 
@@ -309,14 +303,14 @@ export async function uploadAndAssignWebsiteSlot(formData: FormData) {
       .publicUrl;
 
     const payload: TablesInsert<"media_assets"> = {
-      alt_text: altText ?? caption,
+      alt_text: resolvedAltText,
       asset_kind: "image",
       bucket: marketingMediaBucket,
       caption,
-      file_size_bytes: fileValue.size,
+      file_size_bytes: photo.bytes.length,
       id: mediaAssetId,
       metadata: { isFeatured: pageSlug === "home" },
-      mime_type: fileValue.type,
+      mime_type: photo.mime,
       original_filename: fileValue.name,
       public_url: publicUrl,
       source_kind: "upload",

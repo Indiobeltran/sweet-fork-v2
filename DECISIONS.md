@@ -2,6 +2,14 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - Admin Photo Uploads Become Resized WebP With Descriptive Filenames
+
+- **Status**: Accepted (`claude/admin-adhd-bugs-foundations`, PR #32 follow-up).
+- **Context**: Phone photos uploaded from "Change my site" and Website Studio were stored as full-size originals with GPS/EXIF data and filenames like `<uuid>-assistant.jpg` or `IMG_1234.jpg`, which is slow to load and poor for image search.
+- **Options considered**: client-side canvas WebP vs server-side `sharp`; keeping original filenames vs slugs from alt text/caption.
+- **Decision**: `sharp` is now a direct dependency (it was already installed as Next's optional dependency at the same version, so the lockfile only marks it non-optional). `toWebPhoto` (`src/lib/admin/web-photo.ts`, server-only) rotates by EXIF orientation, resizes to at most 1600px wide, encodes WebP at quality 82 and drops metadata; GIFs are kept as-is; if sharp fails to load or decode, the original bytes are stored so the upload still works. Paths are `marketing/YYYY-MM-DD/<slug-from-alt-or-caption>-<8-char id>.webp` (`src/lib/admin/photo-seo.ts`, tested). Website Studio uploads with blank alt text get the caption, else "<spot subject> from The Sweet Fork in Centerville, Utah".
+- **Consequences**: smaller files and no location data on the live site. `media_assets.checksum` for assistant uploads stays the SHA-256 of the photo she approved (pre-conversion). Existing photos are unchanged. No Gemini alt-text call was added.
+
 ## 2026-12-19 - ADHD Admin Pass: Bug Fixes, Shared Foundations, Fill From a Message, Pickup Pay
 
 - **Status**: Accepted (`claude/admin-adhd-bugs-foundations`).

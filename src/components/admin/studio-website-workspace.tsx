@@ -475,7 +475,7 @@ export function StudioWebsiteWorkspace({
         <div
           role="tablist"
           aria-label="Website Studio views"
-          className="well-tray inline-flex flex-wrap items-center gap-1 !rounded-full !p-1.5"
+          className="no-scrollbar flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto"
         >
           {(
             [
@@ -492,10 +492,10 @@ export function StudioWebsiteWorkspace({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveView(tab.key)}
-                className={`min-h-11 rounded-full px-3.5 py-2 text-sm font-medium transition ${
+                className={`inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold transition ${
                   selected
-                    ? "bg-[var(--bg-card)] text-[var(--ink-primary)] shadow-sm"
-                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    ? "border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-canvas)]"
+                    : "border-[var(--hairline-strong)] bg-[var(--bg-card)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 {tab.label}

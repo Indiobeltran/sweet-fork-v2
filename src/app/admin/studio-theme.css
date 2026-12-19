@@ -904,3 +904,12 @@ dialog.studio-dialog[open]::backdrop {
   text-transform: none;
   color: var(--ink-secondary);
 }
+
+/* Horizontally scrolling pill strips (Calendar filters, Website views). */
+.studio-root .no-scrollbar {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.studio-root .no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

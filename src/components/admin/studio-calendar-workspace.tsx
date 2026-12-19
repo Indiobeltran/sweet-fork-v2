@@ -194,6 +194,7 @@ function getPaymentBadge(status: StudioScheduleOrderItem["paymentStatus"]) {
 }
 
 export function StudioCalendarWorkspace({
+  monthKey,
   monthLabel,
   previousMonthKey,
   nextMonthKey,
@@ -214,6 +215,8 @@ export function StudioCalendarWorkspace({
   products,
 }: Readonly<StudioCalendarWorkspaceProps>) {
   const router = useRouter();
+  // Keep her place on the page when the month changes.
+  const goToMonth = (key: string) => router.push(`/admin/calendar?month=${key}`, { scroll: false });
   const [activeTab, setActiveTab] = useState<ScheduleFilterTab>("all");
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: "sage" | "gold" | "rose";
@@ -466,7 +469,7 @@ export function StudioCalendarWorkspace({
           <div
             role="tablist"
             aria-label="Schedule filter views"
-            className="well-tray flex flex-wrap items-center gap-1 !rounded-full !p-1"
+            className="no-scrollbar flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto"
           >
             {filterItems.map((tab) => {
               const isSelected = activeTab === tab.key;
@@ -477,11 +480,11 @@ export function StudioCalendarWorkspace({
                   type="button"
                   aria-selected={isSelected}
                   onClick={() => handleSelectTab(tab.key)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm font-semibold transition"
+                  className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-sm font-semibold transition"
                   style={{
-                    background: isSelected ? "var(--bg-card)" : "transparent",
-                    color: isSelected ? "var(--ink-primary)" : "var(--ink-secondary)",
-                    boxShadow: isSelected ? "var(--shadow-pass)" : "none",
+                    background: isSelected ? "var(--ink-primary)" : "var(--bg-card)",
+                    border: `1px solid ${isSelected ? "var(--ink-primary)" : "var(--hairline-strong)"}`,
+                    color: isSelected ? "var(--bg-canvas)" : "var(--ink-secondary)",
                   }}
                 >
                   <span>{tab.label}</span>
@@ -505,33 +508,60 @@ export function StudioCalendarWorkspace({
             })}
           </div>
 
-          {/* Month Stepper */}
-          <div
-            className="inline-flex items-center self-start rounded-full p-1 md:self-auto"
-            style={{
-              background: "var(--bg-inset)",
-              border: "1px solid var(--hairline)",
-            }}
-          >
-            <Link
-              href={`/admin/calendar?month=${previousMonthKey}`}
-              aria-label="Previous month"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
-              style={{ color: "var(--ink-secondary)" }}
+          {/* Month Stepper: arrows step a month; tapping the month opens a month/year picker. */}
+          <div className="flex items-center gap-2 self-start md:self-auto">
+            <div
+              className="inline-flex items-center rounded-full p-1"
+              style={{
+                background: "var(--bg-inset)",
+                border: "1px solid var(--hairline)",
+              }}
             >
-              <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
-            </Link>
-            <span className="tabular min-w-[8.5rem] px-2 text-center text-sm font-semibold">
-              {monthLabel}
-            </span>
-            <Link
-              href={`/admin/calendar?month=${nextMonthKey}`}
-              aria-label="Next month"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
-              style={{ color: "var(--ink-secondary)" }}
-            >
-              <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
-            </Link>
+              <Link
+                href={`/admin/calendar?month=${previousMonthKey}`}
+                aria-label="Previous month"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
+                scroll={false}
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+              </Link>
+              <label className="relative inline-flex h-11 min-w-[8.5rem] cursor-pointer items-center justify-center px-2">
+                <span className="tabular text-sm font-semibold underline decoration-dotted underline-offset-4">
+                  {monthLabel}
+                </span>
+                <input
+                  aria-label="Jump to a month"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  onChange={(event) => {
+                    if (/^\d{4}-\d{2}$/.test(event.target.value)) goToMonth(event.target.value);
+                  }}
+                  onClick={(event) => {
+                    try {
+                      event.currentTarget.showPicker?.();
+                    } catch {
+                      // Some browsers only open the picker from a direct tap on the field.
+                    }
+                  }}
+                  type="month"
+                  value={monthKey}
+                />
+              </label>
+              <Link
+                href={`/admin/calendar?month=${nextMonthKey}`}
+                aria-label="Next month"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full transition"
+                scroll={false}
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
+              </Link>
+            </div>
+            {monthKey !== defaultDate.slice(0, 7) ? (
+              <button className="btn-soft" onClick={() => goToMonth(defaultDate.slice(0, 7))} type="button">
+                Today
+              </button>
+            ) : null}
           </div>
         </div>
       </section>
