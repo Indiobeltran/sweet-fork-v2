@@ -52,9 +52,19 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  const response = request.nextUrl.pathname.startsWith("/admin")
-    ? await updateSession(request)
-    : NextResponse.next({ request });
+  let response = NextResponse.next({ request });
+
+  if (request.nextUrl.pathname.startsWith("/admin")) {
+    const session = await updateSession(request);
+    response = session.response;
+
+    // Signed-out tap on a decision link (from Forky's email): come back to it after sign-in.
+    if (session.signedIn === false && request.nextUrl.pathname.startsWith("/admin/decisions")) {
+      const loginUrl = new URL("/admin/login", request.url);
+      loginUrl.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+      response = NextResponse.redirect(loginUrl);
+    }
+  }
 
   if (isPreviewOrTemporaryHost(getRequestHostname(request))) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");

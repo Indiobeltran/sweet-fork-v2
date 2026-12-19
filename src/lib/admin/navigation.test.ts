@@ -120,3 +120,18 @@ describe("studio 4-tab primary navigation", () => {
     assert.equal(groups.length, 4);
   });
 });
+
+describe("decisions navigation", () => {
+  it("keeps Decisions under the Board tab with its own page key", () => {
+    assert.deepEqual(getAdminPageMeta("/admin/decisions"), {
+      activePrimaryKey: "board",
+      key: "decisions",
+      title: "Decisions",
+    });
+    assert.deepEqual(getAdminPageMeta("/admin/decisions/22222222-2222-4222-8222-222222222222"), {
+      activePrimaryKey: "board",
+      key: "decisions",
+      title: "Decision",
+    });
+  });
+});

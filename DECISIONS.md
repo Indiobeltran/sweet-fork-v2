@@ -2,6 +2,39 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-18 - Decisions Tab: Data Model, Forky Contract, Preview Testing
+
+### Status
+
+Implemented on `claude/decisions-tab` (PR A). Migration `20261218120000_decisions_and_site_change_log.sql` is **not applied**; Brandon applies it to production after review.
+
+### Context
+
+Forky asks Melissa daily questions by email (mailto quick replies). The spec (`decisions-and-claude-helpers-spec`, Dec 18) adds a Decisions tab so she can answer with one tap from the email or the admin app. Deploy previews share the production Supabase database (see 2026-12-03), so preview testing writes to production.
+
+### Options considered
+
+- Test on a Supabase branch database (cost, extra env setup) vs. apply the additive migration to production after review and test with `is_test` rows. Chose the latter (Brandon, Dec 18).
+- Database webhooks (`pg_net`) vs. a server-side webhook from the server action. Chose the server action (no extensions).
+- Phone navigation: More sheet vs. a fifth dock item. The More sheet component is not mounted anywhere, so Decisions is a fifth dock item with an open-count badge; the dock grid now sizes to its item count.
+
+### Decision
+
+- Tables `decisions`, `decision_events`, `site_change_log`; RLS lets admins read, nobody writes from the browser.
+- Writes: `answer_decision`, `undo_decision`, `create_correction` (SECURITY DEFINER, `is_admin()` inside, run with the user's session); `record_decision_answer` and `expire_stale_decisions` are service-role only.
+- Forky -> app: `/api/internal/decisions` and `/api/internal/site-changes`, bearer `FORKY_INTERNAL_SECRET` (constant-time compare), zod validation, `is_test` filter. Mailto replies are recorded with `answered_via = 'email'`.
+- App -> Forky: POST to `FORKY_WEBHOOK_URL` after the save, via `after()`, 5 s timeout, signed `X-Forky-Signature: sha256=<hex HMAC-SHA256(raw body, FORKY_WEBHOOK_SECRET)>`. `event_id` (= `decision_events.id`) is the idempotency key; an identical repeat answer creates no event.
+- Expiry: earlier of 5 days or end of event day in Mountain Time; applied lazily (no `pg_cron`). Past expiry an answer cannot be given or changed.
+- GET never writes; `?pick=` only preselects. Answers save only on Confirm (a POST server action).
+- Signed-out taps on `/admin/decisions/*` redirect to `/admin/login?next=...`; `next` is accepted only for `/admin/` paths (`src/lib/admin/safe-next-path.ts`). Sign-in itself is unchanged.
+- Contract for Forky: `docs/decisions-forky-api.md`.
+
+### Consequences
+
+- Until the migration is applied, the Board card, dock badge, and Decisions page show nothing (reads fail soft) and the internal API returns 500 for authorized calls. Do not merge before the migration is applied.
+- `src/types/supabase.generated.ts` was extended by hand to match the migration; rerun `npm run db:typegen` after applying and commit any diff.
+- The internal API rate limit is per function instance (in memory).
+
 ## 2026-12-04 - v4 Wizard: Live "Still Needed" Line, Bar-Aware Scrolling, Keyboard-Only Heading Ring
 
 ### Status

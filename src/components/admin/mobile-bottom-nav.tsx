@@ -7,6 +7,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export type StudioDockNavItem = {
+  badge?: number;
   href: string;
   icon: ReactNode;
   isActive?: boolean;
@@ -166,6 +167,7 @@ export function MobileBottomNav({
               href={item.href}
               aria-busy={isPending ? "true" : undefined}
               aria-current={item.isActive ? "page" : undefined}
+              aria-label={item.badge ? `${item.label}, ${item.badge} open` : undefined}
               className={cn("dock-item", isPending && "ring-2 ring-[var(--brand-gold)]/55")}
               onClick={(event) => handleDockItemClick(event, item.href)}
             >
@@ -175,6 +177,11 @@ export function MobileBottomNav({
               >
                 {item.icon}
               </span>
+              {item.badge ? (
+                <span aria-hidden="true" className="dock-badge">
+                  {item.badge > 9 ? "9+" : item.badge}
+                </span>
+              ) : null}
               <span className="truncate">{isPending ? "Opening" : item.label}</span>
             </Link>
           );

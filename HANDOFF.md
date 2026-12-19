@@ -4,6 +4,21 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Decisions Tab (PR A) — 2026-12-18
+
+- **Branch**: `claude/decisions-tab` (from `origin/main` `3d1fd65`), PR into `main`.
+- **Objective**: Phase 1 Decisions tab from the Dec 18 spec, plus Brandon's additions (signed webhook, `is_test` filter, mailto answers via API, login return).
+- **Completed**:
+  - Migration `supabase/migrations/20261218120000_decisions_and_site_change_log.sql` (NOT applied) and hand-written types in `src/types/supabase.generated.ts`.
+  - `src/lib/decisions/` (core helpers + tests, server data/webhook, internal API guard); routes `src/app/api/internal/decisions`, `.../decisions/[id]`, `src/app/api/internal/site-changes`.
+  - Screens: `/admin/decisions`, `/admin/decisions/[id]?pick=`, Board card (`src/components/admin/decisions/`), Decisions dock item with badge, "Something's wrong here" on inquiry and order pages.
+  - Login return for signed-out decision links (`src/middleware.ts`, `src/lib/supabase/middleware.ts`, login page/form, `src/lib/admin/safe-next-path.ts`).
+  - Docs: `docs/decisions-forky-api.md`, `.env.example`, `DECISIONS.md`.
+- **Commands run**: `npm test` (all pass), `npm run lint`, `npm run typecheck`, `npm run build`, local `next start` smoke (internal API 401s, signed-out redirect with `next`, no secret names in `.next/static`).
+- **Not verified**: the migration has not been executed against any Postgres (no local Postgres server or Docker on the machine); screens have not been seen with data; webhook delivery not tested (no Forky URL yet).
+- **Next exact task**: Brandon reviews and applies the migration, runs `npm run db:typegen`, sets `FORKY_INTERNAL_SECRET` (and later `FORKY_WEBHOOK_URL`/`FORKY_WEBHOOK_SECRET`) in Netlify; then test on the deploy preview with `is_test: true` rows at 390px. Then PR B (site assistant).
+- **Open decisions**: none for PR A.
+
 ## Test-Inquiry Follow-Ups: Review Details, Record Links, Phone Chrome, "Still Needed" Line — 2026-12-04
 
 - **Branch:** `claude/confident-meitner-ho6ngs`, on top of `6a91342`.

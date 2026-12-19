@@ -8,9 +8,11 @@ import { createClient } from "@/lib/supabase/browser";
 
 type AdminLoginFormProps = {
   disabled?: boolean;
+  // Already checked by getSafeAdminNextPath on the server.
+  nextPath?: string | null;
 };
 
-export function AdminLoginForm({ disabled = false }: AdminLoginFormProps) {
+export function AdminLoginForm({ disabled = false, nextPath = null }: AdminLoginFormProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -40,7 +42,7 @@ export function AdminLoginForm({ disabled = false }: AdminLoginFormProps) {
         return;
       }
 
-      router.replace("/admin");
+      router.replace(nextPath ?? "/admin");
       router.refresh();
     });
   }

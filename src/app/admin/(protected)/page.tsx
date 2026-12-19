@@ -1,3 +1,4 @@
+import { DecisionsBoardCard } from "@/components/admin/decisions/decisions-board-card";
 import { StudioBoardWorkspace } from "@/components/admin/studio-board-workspace";
 import { getStudioBoardPageData } from "@/lib/admin/studio-board";
 
@@ -8,5 +9,10 @@ export const metadata = {
 export default async function AdminStudioBoardPage() {
   const boardData = await getStudioBoardPageData();
 
-  return <StudioBoardWorkspace initialData={boardData} />;
+  return (
+    <>
+      <DecisionsBoardCard />
+      <StudioBoardWorkspace initialData={boardData} />
+    </>
+  );
 }

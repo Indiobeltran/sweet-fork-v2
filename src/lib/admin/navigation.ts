@@ -2,6 +2,7 @@ export type AdminPrimaryNavKey = "board" | "calendar" | "website" | "studio";
 export type AdminMoreNavGroup = "Catalog" | "Site" | "Operations" | "System";
 export type AdminPageKey =
   | AdminPrimaryNavKey
+  | "decisions"
   | "inquiries"
   | "orders"
   | "products"
@@ -72,7 +73,14 @@ const PRIMARY_TITLE_BY_KEY: Record<AdminPrimaryNavKey, string> = {
   studio: "Studio",
 };
 
+export const ADMIN_DECISIONS_HREF = "/admin/decisions";
+
 const EXACT_ROUTE_META: Record<string, AdminPageMeta> = {
+  [ADMIN_DECISIONS_HREF]: {
+    activePrimaryKey: "board",
+    key: "decisions",
+    title: "Decisions",
+  },
   "/admin/orders/new": {
     activePrimaryKey: "board",
     key: "orders",
@@ -86,6 +94,12 @@ const DETAIL_ROUTE_META: Array<{
   key: AdminPageKey;
   title: string;
 }> = [
+  {
+    activePrimaryKey: "board",
+    href: ADMIN_DECISIONS_HREF,
+    key: "decisions",
+    title: "Decision",
+  },
   {
     activePrimaryKey: "board",
     href: "/admin/inquiries",

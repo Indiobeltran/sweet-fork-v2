@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { addOrderNote, addOrderPayment, deleteOrder, updateOrderDetails, updateOrderPayment } from "@/app/admin/(protected)/orders/actions";
+import { CorrectionButton } from "@/components/admin/decisions/correction-button";
 import { OrderDeleteForm } from "@/components/admin/order-delete-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -509,6 +510,10 @@ export default async function AdminOrderDetailPage({
           <QuickLink href="#payments">Payments</QuickLink>
           <QuickLink href="#notes">Notes</QuickLink>
           <QuickLink href="#edit-order-settings">Edit order settings</QuickLink>
+        </div>
+
+        <div className="mt-4">
+          <CorrectionButton orderId={detail.id} />
         </div>
       </section>
 
