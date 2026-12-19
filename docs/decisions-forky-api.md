@@ -62,7 +62,7 @@ Headers:
 - `Content-Type: application/json`
 - `X-Forky-Event: decision.answered`
 - `X-Forky-Event-Id: <uuid>`
-- `X-Forky-Signature: sha256=<hex HMAC-SHA256 of the exact raw body, key FORKY_WEBHOOK_SECRET>`
+- `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the exact raw body, key FORKY_WEBHOOK_SECRET>`
 
 Verify the signature over the raw bytes before parsing, with a constant-time compare.
 
