@@ -4,6 +4,7 @@ import { createManualOrder } from "@/app/admin/(protected)/orders/actions";
 import { AdminNoticeBanner } from "@/components/admin/admin-notice-banner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminSectionCard } from "@/components/admin/admin-section-card";
+import { FillFromMessage } from "@/components/admin/fill-from-message";
 import { StatusChipRow } from "@/components/admin/status-chip-row";
 import { SubmitButton } from "@/components/admin/submit-button";
 import { Input } from "@/components/ui/input";
@@ -110,6 +111,7 @@ export default async function NewManualOrderPage({ searchParams }: NewManualOrde
         <form action={createManualOrder} className="grid gap-4 lg:grid-cols-2">
           <input type="hidden" name="variant" value={mode} />
           <input type="hidden" name="fallbackProductType" value={firstProduct?.productType ?? "custom-cake"} />
+          {mode === "quick" ? <FillFromMessage /> : null}
 
           <FieldCard label="Customer name" htmlFor="manual-customer-name">
             <Input id="manual-customer-name" name="customerName" required placeholder="Melissa Smith" />

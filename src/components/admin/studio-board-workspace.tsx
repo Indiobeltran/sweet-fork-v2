@@ -50,6 +50,7 @@ import {
   createOrderFromSquareInvoiceAction,
   dismissPickedUpOrderAction,
   linkSquareInvoiceToOrderAction,
+  payBalanceAndPickUpAction,
   quickPriceAndPushSquareAction,
   saveStudioTicketEditsAction,
   syncStudioSquareAction,
@@ -62,6 +63,7 @@ import {
   draftReplyAction,
   suggestSquareInvoiceMatchAction,
 } from "@/app/admin/(protected)/board-ai-actions";
+import { undoMarkOrderPaidQuickAction } from "@/app/admin/(protected)/orders/actions";
 import { useSessionDraft } from "@/components/admin/use-session-draft";
 import { buildMatchCandidates, buildTicketAiContext, type MatchSuggestion } from "@/lib/admin/board-ai";
 import { formatFriendlyDate } from "@/lib/admin/friendly-date";
@@ -71,11 +73,14 @@ import {
   buildMailtoActionHref,
   buildSmsActionHref,
   buildTodayGroups,
+  getPickupPayOffer,
   getStageMoveUndoTarget,
+  PICKUP_PAY_METHODS,
   STUDIO_BOARD_STAGES,
   STUDIO_RECIPE_PRESETS,
   ticketNeedsPrice,
   ticketNeedsReply,
+  type PickupPayMethod,
   type StudioBoardPageData,
   type StudioBoardStage,
   type StudioBoardTicket,
@@ -86,6 +91,8 @@ type QuickFilterKey = "all" | "needs-reply" | "vip" | "delivery";
 type InspectorTabKey = "overview" | "square" | "reply" | "edit";
 type NoticeTone = "neutral" | "positive" | "warning";
 type SheetStatus = { message: string; tone: NoticeTone };
+/** A pickup payment recorded with a move, so Undo can take it back out. */
+type PickupPaid = { message: string; orderId: string; paymentId: string };
 /** One on-demand AI helper call. Nothing runs until Melissa taps its button. */
 type AiCall<T> =
   | { status: "idle" }
@@ -450,23 +457,32 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   }
 
   // On a phone the card just slid to an off-screen stage: say where it went, with Undo.
-  function announceMove(ticket: StudioBoardTicket, targetStage: StudioBoardStage) {
+  function announceMove(ticket: StudioBoardTicket, targetStage: StudioBoardStage, paid?: PickupPaid) {
     const stageLabel = (key: StudioBoardStage) =>
       STUDIO_BOARD_STAGES.find((stage) => stage.key === key)?.label ?? key;
     const undoTarget = getStageMoveUndoTarget(ticket, targetStage);
+    const moveBack = () =>
+      advanceStudioTicketStageAction({
+        inquiryId: ticket.inquiryId,
+        kind: ticket.kind,
+        orderId: ticket.orderId,
+        targetStage: undoTarget ?? targetStage,
+      });
     setFlashStage(targetStage);
     setMoveToast({
-      message: `${ticket.clientName} moved to ${stageLabel(targetStage)}`,
+      message: `${paid ? `${paid.message} · ` : ""}${ticket.clientName} moved to ${stageLabel(targetStage)}`,
       undo: undoTarget
         ? {
-            doneMessage: `${ticket.clientName} is back in ${stageLabel(undoTarget)}`,
-            run: () =>
-              advanceStudioTicketStageAction({
-                inquiryId: ticket.inquiryId,
-                kind: ticket.kind,
-                orderId: ticket.orderId,
-                targetStage: undoTarget,
-              }),
+            doneMessage: `${ticket.clientName} is back in ${stageLabel(undoTarget)}${paid ? ", payment removed" : ""}`,
+            // Undo of a pickup payment takes the payment back out first, then moves the order back.
+            run: paid
+              ? async () => {
+                  const removed = await undoMarkOrderPaidQuickAction({ orderId: paid.orderId, paymentId: paid.paymentId });
+                  return removed.ok
+                    ? moveBack()
+                    : { message: "Undo didn't go through. Remove the payment on the order page.", ok: false };
+                }
+              : moveBack,
             stage: undoTarget,
           }
         : null,
@@ -1482,8 +1498,8 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
           setSelectedTicketId(null);
         }}
         onEdit={() => setSheetStatus((current) => (current?.tone === "positive" ? null : current))}
-        onMoved={(movedTicket, target) =>
-          target === "cleared" ? announceCleared(movedTicket) : announceMove(movedTicket, target)
+        onMoved={(movedTicket, target, paid) =>
+          target === "cleared" ? announceCleared(movedTicket) : announceMove(movedTicket, target, paid)
         }
         onNotify={(message, tone = "positive") => {
           // The sheet is a modal: the Board toast sits behind it, so the sheet
@@ -2144,6 +2160,88 @@ function ItemNote({ label, value }: { label: string; value: string | null }) {
   );
 }
 
+/** Baking order with a balance: pick how they paid, one tap records it and marks the order picked up. */
+function PickupPayPanel({
+  disabled,
+  onDone,
+  ticket,
+}: {
+  disabled?: boolean;
+  onDone: (paid: PickupPaid | undefined) => void;
+  ticket: StudioBoardTicket;
+}) {
+  const offer = getPickupPayOffer(ticket);
+  const [method, setMethod] = useState<PickupPayMethod | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, startSaving] = useTransition();
+
+  if (!offer || !ticket.orderId) {
+    return null;
+  }
+  const orderId = ticket.orderId;
+  const methodLabel = PICKUP_PAY_METHODS.find((option) => option.value === method)?.label;
+
+  const confirm = () => {
+    if (!method) return;
+    setError(null);
+    startSaving(async () => {
+      const result = await payBalanceAndPickUpAction({ method, orderId }).catch(() => ({
+        message: "That didn't go through. Check your connection and try again.",
+        ok: false as const,
+        paymentId: undefined,
+      }));
+      if (result.ok && result.paymentId) {
+        onDone({ message: `${offer.label.replace(" at pickup", "")} by ${methodLabel}`, orderId, paymentId: result.paymentId });
+      } else if (result.ok) {
+        onDone(undefined); // already paid in full: a plain move
+      } else {
+        setError(result.message);
+      }
+    });
+  };
+
+  return (
+    <div className="space-y-2 rounded-2xl p-3" style={{ background: "var(--bg-canvas)", border: "1px solid var(--hairline)" }}>
+      <p className="text-sm font-semibold" style={{ color: "var(--ink-primary)" }}>
+        {offer.label}? How did they pay?
+      </p>
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="How they paid">
+        {PICKUP_PAY_METHODS.map((option) => (
+          <button
+            aria-checked={method === option.value}
+            className="btn-soft"
+            disabled={disabled || isSaving}
+            key={option.value}
+            onClick={() => setMethod(option.value)}
+            role="radio"
+            style={method === option.value ? { background: "var(--ink-primary)", color: "var(--bg-canvas)" } : undefined}
+            type="button"
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <button className="btn-island" disabled={!method || disabled || isSaving} onClick={confirm} type="button">
+        <span className="btn-island-circle">
+          <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+        </span>
+        <span>
+          {isSaving
+            ? "Saving…"
+            : method
+              ? `${offer.label.replace(" at pickup", "")} by ${methodLabel} · mark ${ticket.fulfillmentMethod === "delivery" ? "delivered" : "picked up"}`
+              : "Pick how they paid"}
+        </span>
+      </button>
+      {error ? (
+        <p className="text-sm font-medium" role="alert" style={{ color: "var(--brand-rose-deep)" }}>
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function NextStepCard({
   actionLabel,
   children,
@@ -2233,7 +2331,7 @@ function TicketInspectorDialog({
   /** Any typed edit: a stale "Saved" line should not sit over unsaved changes. */
   onEdit: () => void;
   /** Successful stage move or Clear: the Board shows the 8s Undo toast once the sheet closes. */
-  onMoved: (ticket: StudioBoardTicket, target: StudioBoardStage | "cleared") => void;
+  onMoved: (ticket: StudioBoardTicket, target: StudioBoardStage | "cleared", paid?: PickupPaid) => void;
   onNotify: (message: string, tone?: NoticeTone) => void;
   onRemoveTicket: (ticketId: string) => void;
   onToggleReviewedLocal: (ticketId: string, reviewed: boolean) => void;
@@ -2809,7 +2907,16 @@ function TicketInspectorDialog({
             ticket.timeWindow ? ` · ${ticket.timeWindow}` : ""
           }`}
           tone="action"
-        />
+        >
+          <PickupPayPanel
+            disabled={isPending}
+            onDone={(paid) => {
+              onMoved(ticket, "picked-up", paid);
+              onClose();
+            }}
+            ticket={ticket}
+          />
+        </NextStepCard>
       );
     }
 

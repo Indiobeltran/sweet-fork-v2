@@ -2,6 +2,22 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - ADHD Admin Pass: Bug Fixes, Shared Foundations, Fill From a Message, Pickup Pay
+
+- **Status**: Accepted (`claude/admin-adhd-bugs-foundations`).
+- **Context**: A read-only ADHD-focused audit of `/admin` found money and live-site traps (completed orders that still owed money disappearing from Awaiting payment, UTC dates reading "yesterday" in the evening, photo thumbnails that went live on tap, page-copy saves overwriting `long_description`, a hard-coded 5-star review label) plus missing shared basics (pending labels, one date format, drafts that survive a reload, readable inputs).
+- **Options considered**: per-screen fixes only vs small shared helpers; a DB-backed draft store vs `sessionStorage`; a new pickup-payment endpoint vs composing the existing mark-paid and stage-move actions; letting the AI fill a price vs never inventing one.
+- **Decision**:
+  - Undo of "Lock Baking" (and any move of a Baking order back to Quoted/Inquiries) now removes the family-calendar event through `deleteOrderGoogleCalendarEvent`, the same path the close action uses. Resolves the earlier open decision.
+  - Completed/fulfilled orders with a balance stay in Awaiting payment and read "Collect final payment".
+  - Shared helpers: `formatFriendlyDate` (`src/lib/admin/friendly-date.ts`, Mountain time, status-aware), `SubmitButton`, `useSessionDraft` (sessionStorage, this tab only, cleared on success), admin `loading.tsx`/`error.tsx`, and admin-scoped CSS for 16px inputs and readable labels inside `.studio-root` (public forms untouched).
+  - The Calendar "Site Booking Banner" pill is removed; the public banner is edited from Website/Settings ("Show on my website now"). Calendar blocks and notes are reminders only and say so. Pausing a block is removed; existing paused blocks can still be removed.
+  - The "Studio" dock tab is labelled "Clients" (route unchanged).
+  - New Order "Fill from a message": `fillOrderFromMessageAction` (`requireAdmin`, shared assistant limits, `askAiForJson`). Pure parsing in `src/lib/admin/order-from-message.ts`: a total is kept only if that number literally appears in the pasted text, past dates and malformed email/phone are dropped, and the pasted text is never submitted. It only pre-fills the form; nothing saves until Quick add.
+  - Board "Paid $X at pickup": `payBalanceAndPickUpAction` composes `markOrderPaidQuickAction` (amount worked out server-side) and `advanceStudioTicketStageAction`; if the move fails the payment is removed. Methods limited to Cash, Venmo, Card. Undo removes the payment, then moves the order back.
+  - `is_test` decisions and assistant rows are hidden outside preview deployments.
+- **Consequences**: No migration. The Fill helper and the pickup flow count toward the shared assistant limits but log no usage of their own. `formatFriendlyDate` on the client reads today's business date at render, so a page left open past midnight shows yesterday's relative label until it refreshes.
+
 ## 2026-12-19 - Board AI Helpers and Phone-First Admin Polish
 
 - **Status**: Accepted (`claude/admin-adhd-polish-gemini-helpers`).

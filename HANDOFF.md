@@ -4,6 +4,18 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Admin ADHD pass: bugs, shared foundations, Fill from a message, pickup pay — 2026-12-19
+
+- **Branch**: `claude/admin-adhd-bugs-foundations` (from `main` at `039cf26`, after PR #31). Three commits: Wave 1 bugs and traps, Wave 2 shared foundations, Commit 3 features.
+- **Current objective**: fix the audit's money/live-site traps, add shared ADHD-friendly basics across `/admin`, and ship "Fill from a message" (New Order) and one-tap "Paid $X at pickup" (Board). Admin only; no public pages, no migration, payment math unchanged.
+- **Last completed work**: see DECISIONS.md entry of the same name. Key files: `src/lib/admin/{friendly-date,order-from-message,studio-board,order-list-view,order-status}.ts` (+ tests), `src/components/admin/{submit-button,use-session-draft,fill-from-message}.tsx|ts`, `src/app/admin/(protected)/{loading,error}.tsx`, `board-actions.ts` (`payBalanceAndPickUpAction`, calendar cleanup on move back), `orders/new/fill-from-message-action.ts`, `src/middleware.ts` (return path for all `/admin` pages).
+- **In-progress work**: none.
+- **Next exact task**: on the deploy preview, signed in on a 390px phone: (a) Board Today card (Overdue group, "+N more"); (b) a Baking order with a balance: sheet → pick Cash → "Paid $X by Cash · mark picked up", then Undo (payment removed, back in Baking); (c) `/admin/orders/new` → Fill from a message with a pasted text; (d) Website photo picker select + "Use this photo"; (e) order page Save bar above the dock; (f) Calendar block with blank end date; (g) top bar on detail pages (back chevron + title + New Order + avatar) for crowding.
+- **Commands run**: `npx tsc --noEmit`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
+- **Commands still needed**: a real Gemini call for Fill from a message (no key locally); signed-in phone checks above.
+- **Known issues**: raw event keys still show on Notifications cards; the Board reply draft clears when Text/Email is tapped even if not sent; restored quote edits can trip "Review the quote fields" if the inquiry changed since (tap Discard); `requireAdmin` in `src/lib/auth.ts` still redirects without a return path (middleware covers signed-out visits).
+- **Open decisions**: whether to log Fill-from-message calls toward the token budget.
+
 ## Admin phone polish (Phase 2): Today card + simpler order and inquiry pages — 2026-12-19
 
 - **Branch**: `claude/admin-phase2-today-card` (from `main` at `0425db5`, after PR #30).

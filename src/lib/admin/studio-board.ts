@@ -631,6 +631,30 @@ export function ticketNeedsPrice(ticket: {
   );
 }
 
+export const PICKUP_PAY_METHODS = [
+  { label: "Cash", value: "cash" },
+  { label: "Venmo", value: "venmo" },
+  { label: "Card", value: "card" },
+] as const;
+
+export type PickupPayMethod = (typeof PICKUP_PAY_METHODS)[number]["value"];
+
+export function isPickupPayMethod(value: unknown): value is PickupPayMethod {
+  return PICKUP_PAY_METHODS.some((method) => method.value === value);
+}
+
+/** One-tap "Paid $X at pickup": only for a Baking order that still owes money. */
+export function getPickupPayOffer(
+  ticket: Pick<StudioBoardTicket, "balanceDueAmount" | "kind" | "orderId" | "stage">,
+): { amount: number; label: string } | null {
+  if (ticket.kind !== "order" || !ticket.orderId || ticket.stage !== "baking" || ticket.balanceDueAmount <= 0.01) {
+    return null;
+  }
+  const amount = Math.round(ticket.balanceDueAmount * 100) / 100;
+  const money = Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`;
+  return { amount, label: `Paid ${money} at pickup` };
+}
+
 /**
  * Where Undo sends a ticket after a one-tap move to `movedTo`, or null when the
  * move cannot be cleanly reversed (an inquiry that became an order).

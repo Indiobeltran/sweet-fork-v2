@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 
+import { markOrderPaidQuickAction, undoMarkOrderPaidQuickAction } from "@/app/admin/(protected)/orders/actions";
 import { requireAdmin } from "@/lib/auth";
-import { buildOrderCalendarTimestamps } from "@/lib/business-time";
+import { buildOrderCalendarTimestamps, getBusinessDateKey } from "@/lib/business-time";
 import {
   deleteOrderGoogleCalendarEvent,
   isGoogleCalendarConfigured,
@@ -33,6 +34,8 @@ import {
   buildCopyForSquareSummary,
   buildCustomerItemSummary,
   getLockBakingBlockers,
+  isPickupPayMethod,
+  type PickupPayMethod,
   type StudioBoardStage,
 } from "@/lib/admin/studio-board";
 import { customerSafeSummary, isStartOrderWizardSummary } from "@/lib/inquiries/wizard-readback";
@@ -2271,4 +2274,43 @@ export async function linkSquareInvoiceToOrderAction(input: {
       ok: false,
     };
   }
+}
+
+/**
+ * Board one-tap "Paid $X at pickup": records the remaining balance (amount worked out
+ * server-side from the payments on file) and moves the order to Picked Up. If the move
+ * fails, the payment is taken back out so nothing is left half done.
+ */
+export async function payBalanceAndPickUpAction(input: {
+  method: PickupPayMethod;
+  orderId: string;
+}): Promise<StudioActionResponse & { paymentId?: string }> {
+  await requireAdmin();
+
+  if (!input.orderId || !isPickupPayMethod(input.method)) {
+    return { message: "Pick Cash, Venmo or Card first.", ok: false };
+  }
+
+  const paid = await markOrderPaidQuickAction({
+    method: input.method,
+    orderId: input.orderId,
+    paidDate: getBusinessDateKey(),
+  });
+  if (!paid.ok) {
+    return { message: "That payment didn't save. Nothing changed. Try again.", ok: false };
+  }
+  const paymentId = paid.undo?.type === "payment" ? paid.undo.paymentId : undefined;
+
+  const moved = await advanceStudioTicketStageAction({
+    inquiryId: null,
+    kind: "order",
+    orderId: input.orderId,
+    targetStage: "picked-up",
+  });
+  if (!moved.ok) {
+    if (paymentId) await undoMarkOrderPaidQuickAction({ orderId: input.orderId, paymentId });
+    return { message: `${moved.message} The payment was not kept.`, ok: false };
+  }
+
+  return { message: "Paid and picked up.", ok: true, paymentId };
 }

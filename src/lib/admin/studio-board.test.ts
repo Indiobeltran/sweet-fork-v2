@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
 import { applyManualReviewedToggle, parseManualReviewedClients } from "./manual-reviews.ts";
 // @ts-expect-error Node's strip-types test runner needs the .ts extension.
-import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getStageMoveUndoTarget, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
+import { buildCopyForSquareSummary, buildCustomerItemSummary, buildStudioBoardTickets, buildTodayGroups, formatFriendlyEventDate, getPickupPayOffer, getStageMoveUndoTarget, isPickupPayMethod, STUDIO_BOARD_STAGES, ticketNeedsPrice, buildWeekendBakeSheetTally, getLockBakingBlockers, mapProductPricesToPresets, PICKED_UP_BOARD_WINDOW_DAYS, resolveSkylightStatus, resolveUpcomingWeekendWindow, shouldHidePickedUpOrderFromBoard, STUDIO_RECIPE_PRESETS, ticketNeedsReply, type StudioBoardInquirySource, type StudioBoardOrderSource } from "./studio-board.ts";
 
 function makeInquiry(overrides: Partial<StudioBoardInquirySource> = {}): StudioBoardInquirySource {
   return {
@@ -1152,5 +1152,26 @@ describe("Today / Next up card", () => {
       build([], [makeOrder({ event_date: "2026-12-20", id: "ord-later", status: "confirmed" })]),
       [],
     );
+  });
+});
+
+describe("pickup pay offer", () => {
+  const baking = { balanceDueAmount: 85, kind: "order" as const, orderId: "o1", stage: "baking" as const };
+
+  it("offers the remaining balance on a Baking order", () => {
+    assert.deepEqual(getPickupPayOffer(baking), { amount: 85, label: "Paid $85 at pickup" });
+    assert.equal(getPickupPayOffer({ ...baking, balanceDueAmount: 42.5 })?.label, "Paid $42.50 at pickup");
+  });
+
+  it("offers nothing when paid, not baking, or not an order", () => {
+    assert.equal(getPickupPayOffer({ ...baking, balanceDueAmount: 0 }), null);
+    assert.equal(getPickupPayOffer({ ...baking, stage: "quoted" }), null);
+    assert.equal(getPickupPayOffer({ ...baking, kind: "inquiry", orderId: null }), null);
+  });
+
+  it("only accepts Cash, Venmo or Card", () => {
+    assert.ok(isPickupPayMethod("venmo"));
+    assert.ok(!isPickupPayMethod("invoice"));
+    assert.ok(!isPickupPayMethod(undefined));
   });
 });
