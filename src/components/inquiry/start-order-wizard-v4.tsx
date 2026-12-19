@@ -1536,7 +1536,6 @@ export function StartOrderWizardV4({
   if (submissionResult) {
     const confirmedValues = builtPreview.values;
     const isPreviewDryRun = isPreviewDryRunSubmissionResponse(submissionResult);
-    const confirmedSelectionCount = confirmedValues.orderItems.length;
     return (
       <section ref={successTopRef} className="section-shell pb-2 pt-4 sm:pt-6 lg:pb-12">
         <div className="grain-surface overflow-hidden rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft sm:rounded-[2.4rem] sm:p-10 lg:p-12">
@@ -1562,15 +1561,11 @@ export function StartOrderWizardV4({
                 Your celebration details are in.
               </h1>
               <p className="max-w-2xl text-base leading-7 text-charcoal/74">
-                Your request was received under{" "}
+                Got it. Your request number is{" "}
                 <span className="font-semibold text-charcoal">
                   {submissionResult.referenceCode}
                 </span>
-                . I&apos;ll review your {confirmedSelectionCount}{" "}
-                dessert {confirmedSelectionCount === 1 ? "selection" : "selections"}{" "}
-                for {confirmedValues.fulfillmentMethod === "delivery" ? "delivery" : "pickup"},
-                along with your event timing and style details, and reply within
-                24 to 48 hours with a tailored quote.
+                . I&apos;ll reply within 24 to 48 hours with your quote.
               </p>
               <p className="rounded-[1.25rem] border border-charcoal/10 bg-cream/60 px-4 py-3 text-sm leading-6 text-charcoal/80">
                 Inspiration photos? Hold onto them. You can send them after I reply.
@@ -1607,7 +1602,7 @@ export function StartOrderWizardV4({
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
                 <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
-                  Fulfillment
+                  Pickup or delivery
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
                   {confirmedValues.fulfillmentMethod === "delivery"
@@ -1702,10 +1697,12 @@ export function StartOrderWizardV4({
                 ) : null}
               </div>
 
-              <p className="mt-0.5 text-[13px] leading-[1.3] text-charcoal/70 sm:mt-1.5 sm:text-sm sm:leading-6">
-                About 3 minutes. I reply within 24 to 48 hours with a tailored
-                quote.
-              </p>
+              {currentStepIndex === 0 ? (
+                <p className="mt-0.5 text-[13px] leading-[1.3] text-charcoal/70 sm:mt-1.5 sm:text-sm sm:leading-6">
+                  About 3 minutes. I reply within 24 to 48 hours with a tailored
+                  quote.
+                </p>
+              ) : null}
 
               {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step).
                   Hidden on the describe screen: it is one box, not step 1 of 5. */}
@@ -1755,13 +1752,6 @@ export function StartOrderWizardV4({
                     );
                   })}
                 </div>
-                <p className="mt-1.5 text-[13px] leading-[1.3] text-charcoal/65">
-                  Fields marked{" "}
-                  <span className="font-medium text-rose-700" aria-label="required">
-                    *
-                  </span>{" "}
-                  are required. Everything else is optional.
-                </p>
               </div>
 
               {/* Desktop horizontal stepper */}
@@ -1859,16 +1849,6 @@ export function StartOrderWizardV4({
                   >
                     {currentStepTitle}
                   </h2>
-                  <p className="text-[13px] text-charcoal/65">
-                    Fields marked{" "}
-                    <span
-                      className="font-medium text-rose-700"
-                      aria-label="required"
-                    >
-                      *
-                    </span>{" "}
-                    are required. Everything else is optional.
-                  </p>
                 </div>
               </div>
             </div>
@@ -1990,6 +1970,7 @@ export function StartOrderWizardV4({
                   <div
                     role="group"
                     aria-label="How would you like to start?"
+                    aria-describedby={intakeMode === "form" ? "v4-intake-choice-help" : undefined}
                     className="flex rounded-full border border-charcoal/12 bg-cream/50 p-1 sm:inline-flex"
                   >
                     {(
@@ -2010,7 +1991,7 @@ export function StartOrderWizardV4({
                           setIntakeMode(mode);
                         }}
                         className={cn(
-                          "inline-flex min-h-[44px] flex-auto items-center justify-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition min-[380px]:text-sm sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                          "inline-flex min-h-[44px] flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium transition min-[360px]:px-2.5 min-[360px]:text-[13px] min-[380px]:text-sm sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
                           intakeMode === mode ? "bg-charcoal text-ivory shadow-soft" : "text-charcoal/75 hover:text-charcoal",
                         )}
                       >
@@ -2020,6 +2001,12 @@ export function StartOrderWizardV4({
                       </button>
                     ))}
                   </div>
+                  {/* The describe screen's own label says what it does, so the line shows with the form only. */}
+                  {intakeMode === "form" ? (
+                    <p id="v4-intake-choice-help" className="mt-2 text-[13px] leading-5 text-charcoal/70 sm:text-sm">
+                      Go step by step, or describe your order and I&apos;ll fill in the form for you.
+                    </p>
+                  ) : null}
                   {describeMessage && intakeMode === "form" ? (
                     <p role="status" className="mt-2 text-[13px] leading-5 text-charcoal/75 sm:text-sm">
                       {describeMessage}

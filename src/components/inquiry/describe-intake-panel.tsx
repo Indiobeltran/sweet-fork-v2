@@ -150,8 +150,8 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, note, onNoteCha
               onNoteChange(event.target.value);
               if (noteError) setNoteError("");
             }}
-            placeholder="Example: Birthday cake for 25 on March 14. Strawberry, lots of pink. We'll pick up."
-            className="min-h-[132px] text-base"
+            placeholder="Example: For my daughter's birthday on March 14, a vanilla cake for 25 and 2 dozen chocolate cupcakes. We'll pick up."
+            className="min-h-[156px] text-base min-[360px]:min-h-[132px]"
             aria-required="true"
             aria-invalid={Boolean(noteError)}
             aria-describedby={noteError ? "v4-describe-note-error v4-describe-note-help" : "v4-describe-note-help"}
@@ -351,8 +351,7 @@ export function DescribeIntakePanel({ catalog, minimumEventDate, note, onNoteCha
                 active={fields.timeWindow === option.value}
                 onClick={() => update({ timeWindow: fields.timeWindow === option.value ? undefined : option.value })}
               >
-                {/* "Morning (9 a.m. to 12 p.m.)" → "Morning": the Review step shows the hours. */}
-                {option.label.split(" (")[0]}
+                {option.short}
               </ChoiceChip>
             ))}
           </div>

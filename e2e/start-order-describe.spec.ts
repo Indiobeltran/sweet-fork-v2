@@ -77,9 +77,9 @@ test.describe("describe: the second door", () => {
     await expect(page.getByRole("button", { name: "Describe your order", exact: true })).toHaveAttribute("aria-pressed", "true");
     // One box, not "step 1 of 5": the step tracker and the required-fields line are hidden here.
     await expect(page.getByText(/Step 1 of 5/).locator("visible=true")).toHaveCount(0);
-    await expect(page.getByText(/Fields marked/).locator("visible=true")).toHaveCount(0);
     // The top choice is the only way back (no second "step by step" link).
     await expect(page.locator("[data-describe-panel]").getByRole("button")).toHaveCount(1);
+    await expect(page.getByText(/Go step by step, or describe/)).toHaveCount(0);
     await expect(page.locator("[data-v4-action-bar]")).toBeHidden();
     await expect(page.getByRole("link", { name: "How your note is handled" })).toHaveAttribute("href", "/privacy#describe-note");
     // No "AI" label anywhere on the order screen.
@@ -90,6 +90,8 @@ test.describe("describe: the second door", () => {
     await expect(page.locator("[data-v4-action-bar]")).toBeVisible();
     await expect(page.getByText(/Step 1 of 5/).locator("visible=true").first()).toBeVisible();
     await expect(page.getByText("Select Desserts").locator("visible=true").first()).toBeVisible();
+    // One sentence under the choices says how they differ; the describe screen's own label replaces it.
+    await expect(page.getByText("Go step by step, or describe your order and I'll fill in the form for you.")).toBeVisible();
   });
 
   test("a too-short note asks for more and sends nothing", async ({ page }) => {
@@ -194,6 +196,12 @@ test.describe("describe: fallback", () => {
 
     await sendFromReview(page);
     expect(JSON.parse(sends[0]).payload.additionalNotes).toContain(NOTE);
+  });
+
+  test("the privacy page explains the note once, where the link lands", async ({ page }) => {
+    await page.goto("/privacy#describe-note", { waitUntil: "networkidle" });
+    await expect(page.locator("#describe-note")).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "If you describe your order in your own words" })).toHaveCount(1);
   });
 
   test("switching to the form and back keeps what was typed", async ({ page }) => {

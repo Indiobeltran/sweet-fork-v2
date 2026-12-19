@@ -45,6 +45,9 @@ export default function PrivacyPage() {
                   {point}
                 </p>
               ))}
+            </div>
+          </article>
+        ))}
         {process.env.NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED === "true" ? (
           <article id="describe-note" className="luxury-panel scroll-mt-28 rounded-[1.8rem] p-6">
             <h2 className="font-serif text-3xl tracking-[-0.03em] text-charcoal">
@@ -59,9 +62,6 @@ export default function PrivacyPage() {
             </div>
           </article>
         ) : null}
-            </div>
-          </article>
-        ))}
       </section>
     </div>
   );

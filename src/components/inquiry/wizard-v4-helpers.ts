@@ -50,11 +50,14 @@ import { flattenIssues, type ErrorMap } from "@/components/inquiry/wizard-helper
 import { parseWizardDraft, wizardDraftStorageKey } from "@/components/inquiry/wizard-state";
 
 export const TIME_WINDOW_OPTIONS = [
-  { value: "morning", label: "Morning (9 a.m. to 12 p.m.)" },
-  { value: "midday", label: "Midday (12 to 3 p.m.)" },
-  { value: "afternoon", label: "Afternoon (3 to 6 p.m.)" },
-  { value: "evening", label: "Evening (after 6 p.m.)" },
+  { value: "morning", label: "Morning (9 a.m. to 12 p.m.)", short: "Morning" },
+  { value: "midday", label: "Midday (12 to 3 p.m.)", short: "Midday" },
+  { value: "afternoon", label: "Afternoon (3 to 6 p.m.)", short: "Afternoon" },
+  { value: "evening", label: "Evening (after 6 p.m.)", short: "Evening" },
 ] as const;
+
+/** Character counters stay hidden until the customer is close to the limit. */
+export const isNearLimit = (used: number, max: number) => used >= max * 0.8;
 
 export type TimeWindowValue = (typeof TIME_WINDOW_OPTIONS)[number]["value"];
 
