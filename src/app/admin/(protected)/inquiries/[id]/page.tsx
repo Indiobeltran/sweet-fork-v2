@@ -322,128 +322,6 @@ export default async function AdminInquiryDetailPage({
         <CorrectionButton inquiryId={detail.id} />
       </div>
 
-      <SectionCard title="Triage actions">
-        <div className="mb-5 flex min-w-0 flex-wrap items-center gap-3">
-          {detail.contact.customerPhone ? (
-            <a
-              href={`tel:${detail.contact.customerPhone.replace(/\D/g, "")}`}
-              className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
-            >
-              Call
-            </a>
-          ) : null}
-          {detail.contact.customerEmail ? (
-            <a
-              href={`mailto:${detail.contact.customerEmail}`}
-              className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
-            >
-              Email
-            </a>
-          ) : null}
-          <Link
-            href={`/admin/inquiries/${detail.id}/quote`}
-            className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full bg-charcoal px-5 py-2 text-center text-sm font-medium text-ivory shadow-soft transition hover:bg-charcoal/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-charcoal"
-          >
-            Build quote
-          </Link>
-          <a
-            href="#convert-to-order"
-            className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
-          >
-            Convert to order ↓
-          </a>
-        </div>
-
-        <form
-          action={updateInquiryStatus}
-          className="flex min-w-0 flex-col gap-3 rounded-[1.4rem] border border-charcoal/8 bg-ivory/70 p-4 sm:flex-row sm:items-end"
-        >
-          <input type="hidden" name="inquiryId" value={detail.id} />
-          <input type="hidden" name="redirectTo" value={redirectTo} />
-
-          <div className="min-w-0 flex-1">
-            <Label htmlFor="status">Inquiry status</Label>
-            <Select id="status" name="status" defaultValue={detail.status}>
-              <option value="new">New</option>
-              <option value="reviewing">Reviewing</option>
-              <option value="quoted">Quoted</option>
-              <option value="approved">Approved</option>
-              <option value="declined">Declined</option>
-              <option value="archived">Archived</option>
-            </Select>
-          </div>
-
-          <Button
-            type="submit"
-            variant="secondary"
-            className="w-full border-charcoal/15 bg-white text-charcoal hover:bg-charcoal/5 sm:w-auto"
-          >
-            Save status
-          </Button>
-        </form>
-      </SectionCard>
-
-      <SectionCard title="Internal notes">
-        <form action={addInquiryNote} className="space-y-4">
-          <input type="hidden" name="inquiryId" value={detail.id} />
-          <input type="hidden" name="redirectTo" value={redirectTo} />
-
-          <div>
-            <Label htmlFor="noteBody" className="sr-only">
-              Add a note
-            </Label>
-            <Textarea
-              id="noteBody"
-              name="noteBody"
-              placeholder="Capture follow-up details, quote context, availability checks, or anything the next review pass should know."
-              required
-            />
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex min-w-0 items-center gap-3 rounded-[1.4rem] border border-charcoal/10 bg-ivory/70 px-4 py-3 text-sm text-charcoal/72">
-              <input
-                type="checkbox"
-                name="isPinned"
-                className="h-4 w-4 rounded border border-charcoal/20"
-              />
-              Pin this note near the top
-            </label>
-            <Button type="submit" className="w-full sm:w-auto">
-              Save note
-            </Button>
-          </div>
-        </form>
-
-        <div className="mt-5 space-y-3">
-          {detail.notes.length > 0 ? (
-            detail.notes.map((note) => (
-              <article
-                key={note.id}
-                className="min-w-0 max-w-full rounded-[1.5rem] border border-charcoal/10 bg-white/82 p-4"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {note.isPinned ? (
-                    <Badge className="border-gold/25 bg-gold/10 text-charcoal/80">
-                      Pinned
-                    </Badge>
-                  ) : null}
-                  <span className="text-sm font-medium text-charcoal">{note.authorLabel}</span>
-                  <span className="text-sm text-charcoal/52">
-                    {formatDateTime(note.createdAt)}
-                  </span>
-                </div>
-                <p className={cn("mt-3 text-sm leading-8 text-charcoal/72", userTextClass)}>{note.noteBody}</p>
-              </article>
-            ))
-          ) : (
-            <p className="text-sm leading-7 text-charcoal/62">
-              No internal notes yet. Add one to capture follow-up context for the next pass.
-            </p>
-          )}
-        </div>
-      </SectionCard>
-
       <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.18fr)_minmax(0,0.82fr)]">
         <div className="min-w-0 space-y-6">
           <SectionCard title="Event details">
@@ -595,6 +473,128 @@ export default async function AdminInquiryDetailPage({
             </SectionCard>
           ) : null}
 
+          <SectionCard title="Triage actions">
+            <div className="mb-5 flex min-w-0 flex-wrap items-center gap-3">
+              {detail.contact.customerPhone ? (
+                <a
+                  href={`tel:${detail.contact.customerPhone.replace(/\D/g, "")}`}
+                  className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
+                >
+                  Call
+                </a>
+              ) : null}
+              {detail.contact.customerEmail ? (
+                <a
+                  href={`mailto:${detail.contact.customerEmail}`}
+                  className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
+                >
+                  Email
+                </a>
+              ) : null}
+              <Link
+                href={`/admin/inquiries/${detail.id}/quote`}
+                className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full bg-charcoal px-5 py-2 text-center text-sm font-medium text-ivory shadow-soft transition hover:bg-charcoal/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-charcoal"
+              >
+                Build quote
+              </Link>
+              <a
+                href="#convert-to-order"
+                className="inline-flex min-h-11 min-w-0 max-w-full items-center justify-center rounded-full border border-charcoal/15 bg-white px-5 py-2 text-center text-sm font-medium text-charcoal transition hover:bg-charcoal/5"
+              >
+                Convert to order ↓
+              </a>
+            </div>
+
+            <form
+              action={updateInquiryStatus}
+              className="flex min-w-0 flex-col gap-3 rounded-[1.4rem] border border-charcoal/8 bg-ivory/70 p-4 sm:flex-row sm:items-end"
+            >
+              <input type="hidden" name="inquiryId" value={detail.id} />
+              <input type="hidden" name="redirectTo" value={redirectTo} />
+
+              <div className="min-w-0 flex-1">
+                <Label htmlFor="status">Inquiry status</Label>
+                <Select id="status" name="status" defaultValue={detail.status}>
+                  <option value="new">New</option>
+                  <option value="reviewing">Reviewing</option>
+                  <option value="quoted">Quoted</option>
+                  <option value="approved">Approved</option>
+                  <option value="declined">Declined</option>
+                  <option value="archived">Archived</option>
+                </Select>
+              </div>
+
+              <Button
+                type="submit"
+                variant="secondary"
+                className="w-full border-charcoal/15 bg-white text-charcoal hover:bg-charcoal/5 sm:w-auto"
+              >
+                Save status
+              </Button>
+            </form>
+          </SectionCard>
+
+          <SectionCard title="Internal notes">
+            <form action={addInquiryNote} className="space-y-4">
+              <input type="hidden" name="inquiryId" value={detail.id} />
+              <input type="hidden" name="redirectTo" value={redirectTo} />
+
+              <div>
+                <Label htmlFor="noteBody" className="sr-only">
+                  Add a note
+                </Label>
+                <Textarea
+                  id="noteBody"
+                  name="noteBody"
+                  placeholder="Capture follow-up details, quote context, availability checks, or anything the next review pass should know."
+                  required
+                />
+              </div>
+
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <label className="flex min-w-0 items-center gap-3 rounded-[1.4rem] border border-charcoal/10 bg-ivory/70 px-4 py-3 text-sm text-charcoal/72">
+                  <input
+                    type="checkbox"
+                    name="isPinned"
+                    className="h-4 w-4 rounded border border-charcoal/20"
+                  />
+                  Pin this note near the top
+                </label>
+                <Button type="submit" className="w-full sm:w-auto">
+                  Save note
+                </Button>
+              </div>
+            </form>
+
+            <div className="mt-5 space-y-3">
+              {detail.notes.length > 0 ? (
+                detail.notes.map((note) => (
+                  <article
+                    key={note.id}
+                    className="min-w-0 max-w-full rounded-[1.5rem] border border-charcoal/10 bg-white/82 p-4"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {note.isPinned ? (
+                        <Badge className="border-gold/25 bg-gold/10 text-charcoal/80">
+                          Pinned
+                        </Badge>
+                      ) : null}
+                      <span className="text-sm font-medium text-charcoal">{note.authorLabel}</span>
+                      <span className="text-sm text-charcoal/52">
+                        {formatDateTime(note.createdAt)}
+                      </span>
+                    </div>
+                    <p className={cn("mt-3 text-sm leading-8 text-charcoal/72", userTextClass)}>{note.noteBody}</p>
+                  </article>
+                ))
+              ) : (
+                <p className="text-sm leading-7 text-charcoal/62">
+                  No internal notes yet. Add one to capture follow-up context for the next pass.
+                </p>
+              )}
+            </div>
+          </SectionCard>
+
           <SectionCard title="Estimate insight">
             <div className="space-y-4">
               <div className="min-w-0 max-w-full rounded-[1.6rem] border border-charcoal/8 bg-ivory/70 p-5">
@@ -687,182 +687,191 @@ export default async function AdminInquiryDetailPage({
                 </div>
               </div>
             ) : (
-              <form action={createOrderFromInquiry} className="min-w-0 max-w-full space-y-5">
-                <input type="hidden" name="inquiryId" value={detail.id} />
-                <input type="hidden" name="redirectTo" value={redirectTo} />
+              <details className="group min-w-0">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-full border border-charcoal/15 bg-ivory/80 px-5 text-sm font-medium text-charcoal">
+                  Set up the order
+                  <span className="text-xs font-medium text-charcoal/55 group-open:hidden">Show form</span>
+                  <span className="hidden text-xs font-medium text-charcoal/55 group-open:inline">Hide</span>
+                </summary>
+                <div className="mt-4 min-w-0">
+                  <form action={createOrderFromInquiry} className="min-w-0 max-w-full space-y-5">
+                    <input type="hidden" name="inquiryId" value={detail.id} />
+                    <input type="hidden" name="redirectTo" value={redirectTo} />
 
-                <div className={cn("min-w-0 max-w-full rounded-[1.6rem] border border-charcoal/8 bg-ivory/70 p-5 text-sm leading-8 text-charcoal/70", userTextClass)}>
-                  {finalizedQuoteIssue ? (
-                    <span role="alert">
-                      {finalizedQuoteIssue} Open the quote, create and finalize a revision, then
-                      return here to convert it safely.
-                    </span>
-                  ) : finalizedQuote ? (
-                    <>
-                      Finalized quote version {finalizedQuote.version} will set the order total,
-                      deposit, line pricing, and internal summary. Those saved quote values are
-                      verified again on the server when the order is created.
-                    </>
-                  ) : (
-                    <>
-                      No finalized quote is current, so this remains a manual conversion. This
-                      creates an order from the inquiry’s event details and requested items;
-                      payment records, Square references, and bakery notes can continue on the
-                      order detail page.
-                    </>
-                  )}
-                </div>
-
-                <div className="min-w-0 max-w-full rounded-[1.6rem] border border-charcoal/8 bg-white/82 p-5">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
-                    Customer handling
-                  </p>
-                  <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2">
-                    <div className="min-w-0">
-                      <Label htmlFor="customerAction">Create or link customer</Label>
-                      <Select
-                        id="customerAction"
-                        name="customerAction"
-                        defaultValue={conversion?.defaultCustomerId ? "link" : "create"}
-                      >
-                        <option value="create">Create a customer from this inquiry</option>
-                        <option value="link">Link an existing customer</option>
-                      </Select>
-                    </div>
-
-                    <div className="min-w-0">
-                      <Label htmlFor="existingCustomerId">Existing customer</Label>
-                      <Select
-                        id="existingCustomerId"
-                        name="existingCustomerId"
-                        defaultValue={conversion?.defaultCustomerId ?? ""}
-                      >
-                        <option value="">Choose a customer if linking</option>
-                        {conversion?.customerOptions.map((customer) => (
-                          <option key={customer.id} value={customer.id}>
-                            {customer.label}
-                            {customer.isLinked
-                              ? " • already linked"
-                              : customer.isSuggested
-                                ? " • suggested match"
-                                : ""}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 min-w-0 space-y-2 text-sm leading-7 text-charcoal/66">
-                    {conversion?.linkedCustomer ? (
-                      <p className={userTextClass}>
-                        Current linked customer:{" "}
-                        <span className="font-medium text-charcoal">
-                          {conversion.linkedCustomer.label}
+                    <div className={cn("min-w-0 max-w-full rounded-[1.6rem] border border-charcoal/8 bg-ivory/70 p-5 text-sm leading-8 text-charcoal/70", userTextClass)}>
+                      {finalizedQuoteIssue ? (
+                        <span role="alert">
+                          {finalizedQuoteIssue} Open the quote, create and finalize a revision, then
+                          return here to convert it safely.
                         </span>
-                      </p>
-                    ) : null}
-                    {conversion?.matchedCustomerIds.length ? (
-                      <p className={userTextClass}>Suggested matches were found using the inquiry name, email, or phone.</p>
-                    ) : (
-                      <p className={userTextClass}>
-                        No likely matches were found yet, so creating a fresh customer is usually
-                        the cleanest choice.
-                      </p>
-                    )}
-                  </div>
-                </div>
+                      ) : finalizedQuote ? (
+                        <>
+                          Finalized quote version {finalizedQuote.version} will set the order total,
+                          deposit, line pricing, and internal summary. Those saved quote values are
+                          verified again on the server when the order is created.
+                        </>
+                      ) : (
+                        <>
+                          No finalized quote is current, so this remains a manual conversion. This
+                          creates an order from the inquiry’s event details and requested items;
+                          payment records, Square references, and bakery notes can continue on the
+                          order detail page.
+                        </>
+                      )}
+                    </div>
 
-                <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div className="min-w-0">
-                    <Label htmlFor="orderStatus">Starting order status</Label>
-                    <Select
-                      id="orderStatus"
-                      name="orderStatus"
-                      defaultValue={conversion?.suggestedOrderStatus ?? "draft"}
+                    <div className="min-w-0 max-w-full rounded-[1.6rem] border border-charcoal/8 bg-white/82 p-5">
+                      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-charcoal/45">
+                        Customer handling
+                      </p>
+                      <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <Label htmlFor="customerAction">Create or link customer</Label>
+                          <Select
+                            id="customerAction"
+                            name="customerAction"
+                            defaultValue={conversion?.defaultCustomerId ? "link" : "create"}
+                          >
+                            <option value="create">Create a customer from this inquiry</option>
+                            <option value="link">Link an existing customer</option>
+                          </Select>
+                        </div>
+
+                        <div className="min-w-0">
+                          <Label htmlFor="existingCustomerId">Existing customer</Label>
+                          <Select
+                            id="existingCustomerId"
+                            name="existingCustomerId"
+                            defaultValue={conversion?.defaultCustomerId ?? ""}
+                          >
+                            <option value="">Choose a customer if linking</option>
+                            {conversion?.customerOptions.map((customer) => (
+                              <option key={customer.id} value={customer.id}>
+                                {customer.label}
+                                {customer.isLinked
+                                  ? " • already linked"
+                                  : customer.isSuggested
+                                    ? " • suggested match"
+                                    : ""}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 min-w-0 space-y-2 text-sm leading-7 text-charcoal/66">
+                        {conversion?.linkedCustomer ? (
+                          <p className={userTextClass}>
+                            Current linked customer:{" "}
+                            <span className="font-medium text-charcoal">
+                              {conversion.linkedCustomer.label}
+                            </span>
+                          </p>
+                        ) : null}
+                        {conversion?.matchedCustomerIds.length ? (
+                          <p className={userTextClass}>Suggested matches were found using the inquiry name, email, or phone.</p>
+                        ) : (
+                          <p className={userTextClass}>
+                            No likely matches were found yet, so creating a fresh customer is usually
+                            the cleanest choice.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="min-w-0">
+                        <Label htmlFor="orderStatus">Starting order status</Label>
+                        <Select
+                          id="orderStatus"
+                          name="orderStatus"
+                          defaultValue={conversion?.suggestedOrderStatus ?? "draft"}
+                        >
+                          <option value="draft">Draft</option>
+                          <option value="quoted">Quoted</option>
+                          <option value="confirmed">Confirmed</option>
+                        </Select>
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="estimatedTotalAmount">Estimate total</Label>
+                        <Input
+                          id="estimatedTotalAmount"
+                          name="estimatedTotalAmount"
+                          inputMode="decimal"
+                          placeholder="Optional"
+                          defaultValue={finalizedQuote?.estimatedTotalAmount ?? undefined}
+                          readOnly={Boolean(finalizedQuote)}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="totalAmount">Final total</Label>
+                        <Input
+                          id="totalAmount"
+                          name="totalAmount"
+                          inputMode="decimal"
+                          placeholder="Optional for now"
+                          defaultValue={finalizedQuote?.totalAmount ?? undefined}
+                          readOnly={Boolean(finalizedQuote)}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="depositDueAmount">Deposit required</Label>
+                        <Input
+                          id="depositDueAmount"
+                          name="depositDueAmount"
+                          inputMode="decimal"
+                          placeholder="Optional"
+                          defaultValue={finalizedQuote?.depositDueAmount ?? undefined}
+                          readOnly={Boolean(finalizedQuote)}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="depositDueAt">Deposit due date</Label>
+                        <Input id="depositDueAt" name="depositDueAt" type="date" />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="finalDueAt">Final due date</Label>
+                        <Input id="finalDueAt" name="finalDueAt" type="date" />
+                      </div>
+                    </div>
+
+                    <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+                      <div className="min-w-0">
+                        <Label htmlFor="fulfillmentNotes">Pickup or delivery notes</Label>
+                        <Textarea
+                          id="fulfillmentNotes"
+                          name="fulfillmentNotes"
+                          placeholder="Parking notes, pickup timing, or delivery handoff details."
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Label htmlFor="internalSummary">Internal summary</Label>
+                        <Textarea
+                          id="internalSummary"
+                          name="internalSummary"
+                          placeholder="A short bakery-side summary for the new order."
+                          defaultValue={finalizedQuote?.internalSummary ?? undefined}
+                          readOnly={Boolean(finalizedQuote)}
+                        />
+                      </div>
+                    </div>
+
+                    <Button
+                      type="submit"
+                      className="max-w-full text-center"
+                      disabled={Boolean(finalizedQuoteIssue)}
                     >
-                      <option value="draft">Draft</option>
-                      <option value="quoted">Quoted</option>
-                      <option value="confirmed">Confirmed</option>
-                    </Select>
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="estimatedTotalAmount">Estimate total</Label>
-                    <Input
-                      id="estimatedTotalAmount"
-                      name="estimatedTotalAmount"
-                      inputMode="decimal"
-                      placeholder="Optional"
-                      defaultValue={finalizedQuote?.estimatedTotalAmount ?? undefined}
-                      readOnly={Boolean(finalizedQuote)}
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="totalAmount">Final total</Label>
-                    <Input
-                      id="totalAmount"
-                      name="totalAmount"
-                      inputMode="decimal"
-                      placeholder="Optional for now"
-                      defaultValue={finalizedQuote?.totalAmount ?? undefined}
-                      readOnly={Boolean(finalizedQuote)}
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="depositDueAmount">Deposit required</Label>
-                    <Input
-                      id="depositDueAmount"
-                      name="depositDueAmount"
-                      inputMode="decimal"
-                      placeholder="Optional"
-                      defaultValue={finalizedQuote?.depositDueAmount ?? undefined}
-                      readOnly={Boolean(finalizedQuote)}
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="depositDueAt">Deposit due date</Label>
-                    <Input id="depositDueAt" name="depositDueAt" type="date" />
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="finalDueAt">Final due date</Label>
-                    <Input id="finalDueAt" name="finalDueAt" type="date" />
-                  </div>
+                      Create order from inquiry
+                    </Button>
+                  </form>
                 </div>
-
-                <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                  <div className="min-w-0">
-                    <Label htmlFor="fulfillmentNotes">Pickup or delivery notes</Label>
-                    <Textarea
-                      id="fulfillmentNotes"
-                      name="fulfillmentNotes"
-                      placeholder="Parking notes, pickup timing, or delivery handoff details."
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <Label htmlFor="internalSummary">Internal summary</Label>
-                    <Textarea
-                      id="internalSummary"
-                      name="internalSummary"
-                      placeholder="A short bakery-side summary for the new order."
-                      defaultValue={finalizedQuote?.internalSummary ?? undefined}
-                      readOnly={Boolean(finalizedQuote)}
-                    />
-                  </div>
-                </div>
-
-                <Button
-                  type="submit"
-                  className="max-w-full text-center"
-                  disabled={Boolean(finalizedQuoteIssue)}
-                >
-                  Create order from inquiry
-                </Button>
-              </form>
+              </details>
             )}
           </SectionCard>
           </div>

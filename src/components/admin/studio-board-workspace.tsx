@@ -68,6 +68,7 @@ import {
   buildCopyForSquareSummary,
   buildMailtoActionHref,
   buildSmsActionHref,
+  buildTodayGroups,
   getStageMoveUndoTarget,
   STUDIO_BOARD_STAGES,
   STUDIO_RECIPE_PRESETS,
@@ -224,6 +225,15 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
   const [isUndoing, setIsUndoing] = useState(false);
   const [flashStage, setFlashStage] = useState<StudioBoardStage | null>(null);
   const [matchByInvoiceId, setMatchByInvoiceId] = useState<Record<string, AiCall<MatchSuggestion[]>>>({});
+
+  const unmatchedRef = useRef<HTMLDetailsElement | null>(null);
+  const todayGroups = useMemo(() => buildTodayGroups(tickets), [tickets]);
+  const todayTitle = `Today, ${new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+    weekday: "long",
+  }).format(new Date(`${initialData.todayKey}T12:00:00Z`))}`;
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stageRefs = useRef<Record<StudioBoardStage, HTMLElement | null>>({
@@ -611,6 +621,79 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
 
   return (
     <div className="space-y-4 pb-6">
+      {/* Today / Next up: one glance at what needs her now, most urgent first. */}
+      <section aria-labelledby="board-today-title" className="pass-card space-y-3 !p-4">
+        <h2 className="studio-h2" id="board-today-title">
+          {todayTitle}
+        </h2>
+        {todayGroups.length === 0 && unmatchedInvoices.length === 0 ? (
+          <p className="text-[15px]" style={{ color: "var(--ink-secondary)" }}>
+            Nothing needs you right now.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {todayGroups.map((group) => (
+              <div key={group.key}>
+                <h3
+                  className="text-xs font-semibold uppercase tracking-[0.08em]"
+                  style={{ color: group.key === "today" ? "var(--brand-gold-deep)" : "var(--ink-secondary)" }}
+                >
+                  {group.label}
+                </h3>
+                <ul className="m-0 list-none divide-y divide-[color:var(--hairline)] p-0">
+                  {group.rows.map((row) => {
+                    const target = tickets.find((item) => item.id === row.ticketId);
+                    return (
+                      <li className="flex items-center justify-between gap-3 py-1.5" key={row.ticketId}>
+                        <div className="min-w-0">
+                          <div className="truncate text-[15px] font-semibold" style={{ color: "var(--ink-primary)" }}>
+                            {row.name}
+                          </div>
+                          <div className="truncate text-sm" style={{ color: "var(--ink-secondary)" }}>
+                            {row.summary}
+                          </div>
+                        </div>
+                        <button
+                          aria-label={`${row.actionLabel}: ${row.name}`}
+                          className="btn-soft shrink-0"
+                          onClick={() => target && openInspector(target, row.tab)}
+                          type="button"
+                        >
+                          <span>{row.actionLabel}</span>
+                          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+            {unmatchedInvoices.length > 0 ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 text-[15px] font-semibold" style={{ color: "var(--ink-primary)" }}>
+                  {unmatchedInvoices.length} Square {unmatchedInvoices.length === 1 ? "invoice needs" : "invoices need"} an
+                  order
+                </div>
+                <button
+                  className="btn-soft shrink-0"
+                  onClick={() => {
+                    const block = unmatchedRef.current;
+                    if (block) {
+                      block.open = true;
+                      block.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                  }}
+                  type="button"
+                >
+                  <span>Review</span>
+                  <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </section>
+
       {/* Studio Board Top Action Bar */}
       <section
         aria-label="Studio board controls"
@@ -919,10 +1002,10 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
       {/* Unmatched Square Invoices ("Needs an order") */}
       {unmatchedInvoices.length > 0 ? (
         <details
-          className="well-tray space-y-2.5 !p-3.5"
-          open
+          className="well-tray scroll-mt-20 space-y-2.5 !p-3.5"
+          ref={unmatchedRef}
         >
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertCircle
                 className="h-4 w-4 shrink-0"
@@ -934,7 +1017,7 @@ export function StudioBoardWorkspace({ initialData }: { initialData: StudioBoard
               </span>
             </div>
             <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
-              Link to an order or inquiry first
+              Tap to open
             </span>
           </summary>
 
