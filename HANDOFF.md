@@ -4,6 +4,15 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Photo Updates and Tap-to-Talk (PR D) — 2026-12-19
+
+- **Branch**: `claude/photo-and-voice-assistant`, stacked on `claude/order-assistant` (PR targets that branch).
+- **Completed**: photo card on `/admin/site-assistant` (pick, shrink on the phone, Claude picks spot/category and writes caption + alt, before/after preview, Approve, Undo); `src/lib/photo-assistant/{core,server}.ts`; `photo-actions.ts`; mic button in both assistants; admin-only mic permission in `next.config.ts`; text actions refuse photo rows.
+- **Commands run**: `npm test` (498 + 27 pass), lint, typecheck, build; local `next start` header check (`microphone=(self)` on `/admin/*` only); no secrets in `.next/static`.
+- **Not verified**: no real Claude call; Approve/Undo not run against storage; mic not tried on a real phone.
+- **Pending**: the Claude Security change scan was not run (the cost confirmation went unanswered); run it once Brandon confirms.
+- **Next exact task**: on the deploy preview, add a TEST photo with "Add this wedding cake to the gallery" and check the "Preview test only" message; on a phone, check the mic button.
+
 ## "Update details" Assistant (PR C) — 2026-12-18
 
 - **Branch**: `claude/order-assistant`, stacked on `claude/site-assistant` (PR targets that branch).

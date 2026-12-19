@@ -89,6 +89,16 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: securityHeaders,
       },
+      {
+        // Admin only: tap-to-talk in the assistants needs the mic. Later rules win for the same key.
+        source: "/admin/:path*",
+        headers: [
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), geolocation=(), microphone=(self), payment=(), usb=()",
+          },
+        ],
+      },
     ];
   },
   async redirects() {

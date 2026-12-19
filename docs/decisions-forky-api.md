@@ -106,3 +106,7 @@ Same headers and signature. Sent after Melissa approves or undoes an "Update det
 
 - `order_change.applied` / `order_change.undone`. Body: `id` (the `order_change_log` row), `entity_type` (`inquiry` or `order`), `entity_id`, `note` (her raw words), `summary`, `changes`: `[{ field_id, label, before, after }]`, `confirm_reasons` (any of `status`, `payment`, `price`), `is_test`, `dry_run` (true on deploy previews, where nothing was written).
 - When `confirm_reasons` includes `payment` or `price`, nothing in Square or the payments table changed; Forky should check.
+
+### Photo events (PR D)
+
+- `site_change.photo_published`: Melissa approved a photo on the live site. Body: `id` (the `site_change_log` row), `target` (placement key), `summary`, `request_text`, `is_test`.
