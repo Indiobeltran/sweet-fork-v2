@@ -11,6 +11,7 @@
 - **Completed**: `/admin/site-assistant` page; "Change my site" link on the Board and Website screens; shared assistant modules (see DECISIONS.md); home-page and How to Order copy moved into editable content sections with identical fallbacks; tests for the allowlist and preview guard.
 - **Commands run**: `npm test` (486 + 27 pass), `npm run lint`, `npm run typecheck`, `npm run build`, local `next start`: home and How to Order render the same copy, signed-out `/admin/site-assistant` redirects to login, no `ANTHROPIC`/`FORKY_` strings or SDK code in `.next/static`.
 - **Not verified**: no real Claude call was made (no key locally). Approve/Undo not run against a database. PR A's migration must be applied first (it creates `site_change_log`).
+- **Model**: `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`); no refusal fallback model.
 - **Next exact task**: set `ANTHROPIC_API_KEY` on Netlify (server env, not `NEXT_PUBLIC_`), open the deploy preview, try "Change my phone number to 801-555-0100", check the TEST row and the "Preview test only" message. Then PR C (`claude/order-assistant`) after Brandon's nod.
 - **Open decisions**: monthly token budget number; whether to add photo uploads to the assistant.
 

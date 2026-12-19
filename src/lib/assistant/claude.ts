@@ -2,7 +2,13 @@ import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
 
-export const ASSISTANT_MODEL = "claude-opus-5-5";
+const DEFAULT_MODEL = "claude-sonnet-5-5";
+
+/** ANTHROPIC_MODEL overrides the default; anything that is not a Claude model id is ignored. */
+export function getAssistantModel() {
+  const configured = process.env.ANTHROPIC_MODEL?.trim();
+  return configured && /^claude-[a-z0-9.-]+$/.test(configured) ? configured : DEFAULT_MODEL;
+}
 
 // Netlify functions stop at ~26s, so one fast attempt beats SDK retries.
 const REQUEST_TIMEOUT_MS = 22_000;
@@ -40,12 +46,11 @@ export async function askClaudeForJson(input: {
   }
 
   try {
-    const response = await anthropic.beta.messages.create({
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+    // No refusal fallback model: model choice and cost stay predictable.
+    const response = await anthropic.messages.create({
       max_tokens: 8000,
       messages: [{ content: input.user, role: "user" }],
-      model: ASSISTANT_MODEL,
+      model: getAssistantModel(),
       output_config: {
         effort: "low",
         format: { schema: input.schema, type: "json_schema" },
