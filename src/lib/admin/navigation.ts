@@ -259,7 +259,7 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
   };
 }
 
-export const ADMIN_FEEDBACK_HREF = "/admin/feedback";
+const ADMIN_FEEDBACK_HREF = "/admin/feedback";
 
 /** Link to the feedback page that remembers which admin page she came from. */
 export function getFeedbackHref(pathname: string | null) {

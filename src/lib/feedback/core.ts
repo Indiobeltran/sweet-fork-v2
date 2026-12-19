@@ -25,13 +25,13 @@ export const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
 export const MAX_RAW_INPUT = 4000;
 export const MAX_TITLE = 120;
 export const MAX_SUMMARY = 2000;
-export const MAX_FOLLOWUP = 160;
+const MAX_FOLLOWUP = 160;
 export const MAX_NOTE = 1000;
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
 /** Trims, drops control characters (keeps newlines and tabs) and caps the length. */
-export function cleanText(value: string, max: number) {
+function cleanText(value: string, max: number) {
   return value.replace(CONTROL_CHARS, "").trim().slice(0, max);
 }
 

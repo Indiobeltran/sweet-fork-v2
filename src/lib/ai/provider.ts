@@ -11,8 +11,6 @@ import {
   type AiJsonResult,
 } from "@/lib/ai/core";
 
-export type { AiImage, AiJsonResult } from "@/lib/ai/core";
-
 // Netlify functions stop at ~26s, so one fast attempt beats SDK retries. The
 // Gemini fallback shares this deadline: Hydrogen only gets what Helium left.
 const REQUEST_TIMEOUT_MS = 22_000;
