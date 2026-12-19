@@ -32,6 +32,7 @@ import {
   reconcileQuoteBackedItemCounts,
   resolveInquiryOrderConversion,
 } from "@/lib/admin/inquiry-order-conversion";
+import { getStatusTransitionPatch } from "@/lib/admin/order-status";
 import { parseQuoteSnapshot } from "@/lib/quotes/workflow";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -43,13 +44,6 @@ import {
   type TablesUpdate,
 } from "@/types/supabase.generated";
 
-type OrderStatusTransitionRow = {
-  cancelled_at: string | null;
-  completed_at: string | null;
-  confirmed_at: string | null;
-  fulfilled_at: string | null;
-  quoted_at: string | null;
-};
 
 type InquiryRollbackSnapshot = Pick<
   Tables<"inquiries">,
@@ -105,36 +99,6 @@ function getSafeInquiryRedirectTarget(value: FormDataEntryValue | null, inquiryI
     "/admin/inquiries",
     inquiryId ? `/admin/inquiries/${inquiryId}` : "/admin/inquiries",
   );
-}
-
-function getStatusTransitionPatch(
-  nextStatus: Enums<"order_status">,
-  currentRow: OrderStatusTransitionRow,
-): TablesUpdate<"orders"> {
-  const now = new Date().toISOString();
-  const update: TablesUpdate<"orders"> = {};
-
-  if (nextStatus === "quoted" && !currentRow.quoted_at) {
-    update.quoted_at = now;
-  }
-
-  if (nextStatus === "confirmed" && !currentRow.confirmed_at) {
-    update.confirmed_at = now;
-  }
-
-  if (nextStatus === "fulfilled" && !currentRow.fulfilled_at) {
-    update.fulfilled_at = now;
-  }
-
-  if (nextStatus === "completed" && !currentRow.completed_at) {
-    update.completed_at = now;
-  }
-
-  if (nextStatus === "cancelled" && !currentRow.cancelled_at) {
-    update.cancelled_at = now;
-  }
-
-  return update;
 }
 
 async function syncOrderPaymentState(orderId: string) {

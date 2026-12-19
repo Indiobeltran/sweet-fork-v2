@@ -9,6 +9,7 @@ import {
   updateInquiryStatus,
 } from "@/app/admin/(protected)/inquiries/actions";
 import { createOrderFromInquiry } from "@/app/admin/(protected)/orders/actions";
+import { UpdateDetailsLink } from "@/components/admin/assistant/update-details-link";
 import { CorrectionButton } from "@/components/admin/decisions/correction-button";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { Badge } from "@/components/ui/badge";
@@ -316,7 +317,10 @@ export default async function AdminInquiryDetailPage({
 
       <NoticeBanner notice={notice} />
 
-      <CorrectionButton inquiryId={detail.id} />
+      <div className="flex flex-wrap gap-2">
+        <UpdateDetailsLink id={detail.id} type="inquiry" />
+        <CorrectionButton inquiryId={detail.id} />
+      </div>
 
       <SectionCard title="Triage actions">
         <div className="mb-5 flex min-w-0 flex-wrap items-center gap-3">

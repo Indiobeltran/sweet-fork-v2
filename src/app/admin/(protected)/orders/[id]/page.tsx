@@ -485,6 +485,7 @@ export default async function AdminOrderDetailPage({
                 </QuickLink>
               ) : null}
               {emailHref ? <QuickLink href={emailHref}>Email customer</QuickLink> : null}
+              <QuickLink href={`/admin/update-details/order/${detail.id}`}>Update details</QuickLink>
             </div>
           </div>
         </div>

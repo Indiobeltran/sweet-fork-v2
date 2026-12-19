@@ -4,6 +4,16 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## "Update details" Assistant (PR C) — 2026-12-18
+
+- **Branch**: `claude/order-assistant`, stacked on `claude/site-assistant` (PR targets that branch).
+- **Objective**: "Update details" on inquiry and order cards: type what changed, preview, Approve, one-tap Undo.
+- **Completed**: migration `supabase/migrations/20261219120000_order_change_log.sql` (NOT applied) + hand-written types; `src/lib/order-assistant/{core,server}.ts`; `/admin/update-details/[kind]/[id]`; buttons on the orders and inquiries lists, both detail pages and Board tickets; tests.
+- **Commands run**: `npm test` (493 + 27 pass), `npm run lint`, `npm run typecheck`, `npm run build`, pglite replay of all migrations (scratch only, ALL_MIGRATIONS_OK, ALL_BEHAVIOR_OK), local `next start` (signed-out page redirects to login), no secrets or SDK code in `.next/static`.
+- **Not verified**: no real Claude call; Approve/Undo not run against a database.
+- **Next exact task**: apply PR A then PR C migrations after review, set `ANTHROPIC_API_KEY`, try "Confirmed 10 AM pickup" on a TEST order on the deploy preview.
+- **Open decisions**: whether a date change should re-push Google Calendar; Netlify PR A build failure (waiting on Brandon's log).
+
 ## "Change my site" Assistant (PR B) — 2026-12-18
 
 - **Branch**: `claude/site-assistant`, stacked on `claude/decisions-tab` (PR targets that branch).

@@ -6,7 +6,7 @@ export const ASSISTANT_REQUESTS_PER_HOUR = 30;
 const DEFAULT_MONTHLY_TOKEN_BUDGET = 3_000_000;
 
 // Every assistant logs its Claude calls (requested_by, input/output tokens) in one of these.
-const USAGE_TABLES = ["site_change_log"] as const;
+const USAGE_TABLES = ["site_change_log", "order_change_log"] as const;
 
 export type AssistantLimitResult = { ok: true } | { ok: false; message: string };
 

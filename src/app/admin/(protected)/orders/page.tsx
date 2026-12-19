@@ -379,6 +379,9 @@ function OrderCard({ entry }: Readonly<{ entry: OrderListEntry }>) {
             ) : (
               <LinkButton href={`/admin/orders/${entry.id}`} label="Message" variant="secondary" />
             )}
+            <div className="col-span-2 grid">
+              <LinkButton href={`/admin/update-details/order/${entry.id}`} label="Update details" variant="secondary" />
+            </div>
           </div>
           <OrderQuickActions
             balanceDue={entry.balanceDue}

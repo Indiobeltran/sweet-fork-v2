@@ -4178,6 +4178,18 @@ function TicketInspectorDialog({
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </Link>
 
+                <Link
+                  className="btn-soft !min-h-11 !px-4 text-sm"
+                  href={
+                    ticket.orderId
+                      ? `/admin/update-details/order/${ticket.orderId}`
+                      : `/admin/update-details/inquiry/${ticket.inquiryId}`
+                  }
+                >
+                  <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Update details</span>
+                </Link>
+
                 {ticket.stage === "picked-up" && ticket.orderId ? (
                   <button
                     className="btn-soft !min-h-8 !px-3 !py-1 text-xs"
