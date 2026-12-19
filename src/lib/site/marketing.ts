@@ -38,6 +38,7 @@ type SiteSettingKey =
   | "brand.identity"
   | "contact.primary"
   | "social.instagram"
+  | "social.google"
   | "seo.defaults";
 
 type ContentSectionKey =
@@ -155,6 +156,9 @@ export type SiteShellData = {
   email: string;
   instagramHandle: string;
   instagramUrl: string;
+  googleRating: string;
+  googleReviewCount: string;
+  googleReviewsUrl: string;
   location: string;
   name: string;
   phone: string;
@@ -502,6 +506,23 @@ export const siteSettingDefinitions: SiteSettingDefinition[] = [
     },
   },
   {
+    key: "social.google",
+    categoryKey: "social",
+    description: "Star rating, review count, and profile link shown beside reviews. Update these when the Google numbers change.",
+    fields: [
+      { key: "rating", label: "Star rating (for example 4.9)", required: true, type: "text" },
+      { key: "reviewCount", label: "Number of Google reviews", required: true, type: "text" },
+      { key: "url", label: "Google profile URL", required: true, type: "url" },
+    ],
+    label: "Google reviews",
+    public: true,
+    fallback: {
+      rating: "4.9",
+      reviewCount: "25",
+      url: "https://www.google.com/search?q=The+Sweet+Fork+Centerville+UT+reviews",
+    },
+  },
+  {
     key: "seo.defaults",
     categoryKey: "seo",
     description: "Simple metadata defaults without turning this into a full SEO tool.",
@@ -539,7 +560,7 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
       body:
         "I take a limited number of orders each week. Every cake and dessert is made to order, start to finish, by me.",
       eyebrow: "Centerville, Utah",
-      heading: "Custom cakes and desserts, designed for your celebration and baked from scratch in Centerville, Utah.",
+      heading: "Custom cakes and desserts, baked from scratch.",
       items: homeExperiencePillars.map((item) => ({
         description: item.description,
         title: item.title,
@@ -570,9 +591,9 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockType: "rich-text",
     fallback: {
       body:
-        "I design wedding cakes as focal points, with companion desserts available when you want the full table to feel cohesive.",
+        "I make wedding cakes on their own or with cupcakes, cookies, and macarons for the dessert table, all quoted together.",
       eyebrow: "Wedding cakes",
-      heading: "I quote wedding cakes around servings, venue plans, and the dessert table you want.",
+      heading: "Wedding cakes, with desserts to match.",
       items: [
         { text: "Limited weekly order calendar" },
         { text: "Companion desserts can be quoted together" },
@@ -595,16 +616,16 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockType: "feature-list",
     fallback: {
       body:
-        "I keep the process clear from your first request through final confirmation.",
+        "Three steps, and nothing is booked until you approve the quote.",
       eyebrow: "How it works",
-      heading: "A clear process from first details to final confirmation.",
+      heading: "How ordering works.",
       items: staticProcessSteps.map((item) => ({
         description: item.description,
         step: item.step,
         title: item.title,
       })),
       settings: {
-        ctaNote: "Share the event, timing, dessert mix, and design direction.",
+        ctaNote: "Takes 2–3 minutes. No commitment required.",
       },
     },
   },
@@ -618,8 +639,8 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockType: "rich-text",
     fallback: {
       body: localServiceAreaCopy,
-      eyebrow: "Signature offerings",
-      heading: "Explore desserts for your celebration",
+      eyebrow: "What I make",
+      heading: "Cakes, cookies, and treats by custom order.",
       items: [],
       settings: {},
     },
@@ -633,8 +654,8 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockKey: "intro",
     blockType: "rich-text",
     fallback: {
-      body: "A preview of recent work, from tiered cakes to custom cookies and dessert-table details.",
-      eyebrow: "Gallery preview",
+      body: "A few recent orders. The full gallery has many more.",
+      eyebrow: "Recent orders",
       heading: "Recent cakes and desserts from my kitchen.",
       items: [],
       settings: {},
@@ -649,9 +670,9 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockKey: "intro",
     blockType: "rich-text",
     fallback: {
-      body: "Thoughtful bakes, clear communication, and details that guests remember long after the last bite.",
-      eyebrow: "Kind words",
-      heading: "The details clients remember.",
+      body: "Reviews from customers who ordered cakes, cookies, and cupcakes.",
+      eyebrow: "Reviews",
+      heading: "What customers say.",
       items: [],
       settings: {},
     },
@@ -665,12 +686,12 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
     blockKey: "main",
     blockType: "rich-text",
     fallback: {
-      body: "Share your event details, dessert needs, and design direction. I usually reply within 24 to 48 hours with a custom quote and next steps.",
-      eyebrow: "Small-batch availability",
+      body: "Send me your date and what you have in mind. I usually reply within 24 to 48 hours with a quote.",
+      eyebrow: "Limited orders each week",
       heading: "Tell me about your event, and I'll send a quote if the date is available.",
       items: [],
       settings: {
-        urgencyNote: "Dates around peak wedding season, and holiday celebrations tend to book first.",
+        urgencyNote: "Wedding season and holiday dates book first.",
       },
     },
   },
@@ -700,7 +721,7 @@ export const contentSectionDefinitions: ContentSectionDefinition[] = [
         accent: "All custom orders need at least 2 weeks notice. Wedding cakes are best booked 4 to 6 weeks ahead.",
         ctaDescription: "The form keeps the details organized while I guide the custom parts.",
         ctaTitle: "Tell me about your event and I'll get you a quote.",
-        quoteNote: "I quote every order around the date, guest count, design direction, and pickup or delivery needs.",
+        quoteNote: "Every order is quoted for its date, guest count, design, and pickup or delivery.",
       },
     },
   },
@@ -1484,7 +1505,7 @@ export async function getPublicSeoData(): Promise<PublicSeoData> {
   const settings = await getManagedSiteSettings();
   const byKey = new Map(settings.map((setting) => [setting.definition.key, setting.value]));
   const brand = byKey.get("brand.identity") ?? siteSettingDefinitions[0].fallback;
-  const seo = byKey.get("seo.defaults") ?? siteSettingDefinitions[3].fallback;
+  const seo = byKey.get("seo.defaults") ?? siteSettingDefinitions.find((item) => item.key === "seo.defaults")!.fallback;
 
   return {
     defaultDescription: seo.defaultDescription,
@@ -1679,12 +1700,17 @@ export async function getSiteShellData(): Promise<SiteShellData> {
   const brand = byKey.get("brand.identity") ?? siteSettingDefinitions[0].fallback;
   const contact = byKey.get("contact.primary") ?? siteSettingDefinitions[1].fallback;
   const instagram = byKey.get("social.instagram") ?? siteSettingDefinitions[2].fallback;
+  const google =
+    byKey.get("social.google") ?? siteSettingDefinitions.find((item) => item.key === "social.google")!.fallback;
 
   return {
     description: brand.description,
     email: contact.email,
     instagramHandle: instagram.handle,
     instagramUrl: instagram.url,
+    googleRating: google.rating,
+    googleReviewCount: google.reviewCount,
+    googleReviewsUrl: google.url,
     location: contact.location,
     name: brand.name,
     phone: contact.phone,

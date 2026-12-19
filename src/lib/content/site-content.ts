@@ -76,10 +76,10 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
       "Final quotes reflect servings, tier count, finish complexity, and any delivery coordination.",
     availabilityNote: "Custom cakes need at least 2 weeks notice, and peak weekends can book earlier.",
     detailBullets: [
-      "Single-tier celebration cakes are a strong fit for birthdays, showers, and smaller gatherings.",
-      "Tiered cakes can be designed for larger celebrations when you need more servings or a stronger visual centerpiece.",
+      "Single-tier cakes work well for birthdays, showers, and smaller gatherings.",
+      "Tiered cakes are available when you need more servings or want a taller cake.",
       "Inspiration is welcome, but I interpret each design in my style rather than copying it exactly.",
-      "Sharing your guest count, event date, color or theme direction, flavor preferences, and any inspiration photos up front helps me prepare your quote quickly and accurately.",
+      "The more you tell me up front (guest count, date, colors or theme, flavors, any inspiration photos), the faster I can send an accurate quote.",
     ],
     faq: [
       {
@@ -112,12 +112,12 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
   "wedding-cakes": {
     slug: "wedding-cakes",
     shortTitle: "Wedding Cakes",
-    title: "Wedding cakes with an elegant, tailored presence for Northern Utah celebrations.",
+    title: "Wedding cakes for Northern Utah celebrations.",
     eyebrow: "Wedding cakes",
     heroEyebrow: "What goes into every wedding cake",
     intro:
-      "I quote each wedding cake around servings, venue logistics, floral or styling direction, and whether you want cake only or a dessert table mix.",
-    heroStatement: "Designed as a focal point, with companion desserts available through the same inquiry.",
+      "Each wedding cake is quoted for your guest count, venue, and style, as cake only or with cupcakes, cookies, or macarons for a full dessert table.",
+    heroStatement: "One request covers the cake and any other desserts you want with it.",
     finalCtaTitle: "Ready to request a quote for wedding cakes?",
     heroImage: {
       src: "/placeholders/marketing/wedding-tier.jpg",
@@ -126,19 +126,19 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     startingPriceLabel: "$300+",
     pricingNote: "Wedding cakes begin at $300.",
     pricingContext:
-      "Your quote is shaped by servings, structure, finish complexity, venue logistics, and delivery needs.",
+      "Your quote depends on servings, number of tiers, how detailed the design is, and delivery to your venue.",
     availabilityNote: "Wedding inquiries are best submitted 4 to 6 weeks ahead, with earlier booking recommended for peak dates.",
     detailBullets: [
-      "I can design your cake as a centerpiece or as part of a larger dessert table with coordinated companion sweets.",
+      "Your cake can stand alone or sit on a dessert table with matching cupcakes, cookies, or macarons.",
       "Delivery is available across Davis, Salt Lake, and nearby Weber County communities when timing and setup require it.",
-      "Sharing your wedding date, venue or delivery location, estimated guest count, and style inspiration early gives the most room to plan tasting, design direction, and display.",
-      "The earlier you reach out, the more room I have to align the date, design direction, and display plan.",
+      "Send your wedding date, venue, estimated guest count, and any inspiration photos, and I can plan the tasting, design, and display with you.",
+      "The earlier you reach out, the better the chance your date is still open.",
     ],
     faq: [
       {
         question: "Do you offer tastings?",
         answer:
-          "Wedding tasting boxes are available at a cost. Depending on final order size and details, the tasting cost may sometimes be credited toward the final product. From there, the planning conversation covers flavors, servings, and design direction so the cake suits the day.",
+          "Wedding tasting boxes are available at a cost. Depending on final order size and details, the tasting cost may sometimes be credited toward the final product. After the tasting we settle flavors, servings, and the design.",
       },
       {
         question: "How do I secure the wedding date?",
@@ -155,12 +155,12 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
   cupcakes: {
     slug: "cupcakes",
     shortTitle: "Cupcakes",
-    title: "Custom cupcakes for dessert tables, gifting, and easy-to-serve celebrations.",
+    title: "Custom cupcakes for parties, dessert tables, and gifts.",
     eyebrow: "Custom cupcakes",
     heroEyebrow: "What goes into every cupcake order",
     intro:
-      "Cupcakes bring the same custom color story and handmade finish to showers, birthdays, launch parties, and dessert displays.",
-    heroStatement: "A versatile option when you want piped buttercream, coordinated colors, and easy serving without a tiered cake.",
+      "Cupcakes are decorated in your colors and theme for showers, birthdays, and dessert tables, with the same from-scratch recipes as my cakes.",
+    heroStatement: "Piped buttercream in your colors, and no cake to cut.",
     finalCtaTitle: "Ready to request a quote for cupcakes?",
     heroImage: {
       src: "/placeholders/marketing/cupcake-set.jpg",
@@ -174,7 +174,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     detailBullets: [
       "Minimum order is 1 dozen.",
       "Cupcake orders need at least 2 weeks notice.",
-      "Flavor pairings, tonal buttercream palettes, and topper notes can be customized to the event.",
+      "Flavors, buttercream colors, and toppers are chosen for your event.",
       "Cupcakes can be added to cake and wedding inquiries when you want a coordinated dessert table.",
     ],
     faq: [
@@ -208,7 +208,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     intro:
       "I make buttercream sugar cookies in Centerville for birthdays, showers, favors, and gifting across Davis County. Each set brings your colors, theme, and little personal details to the table.",
     finalCtaTitle: "Ready to request a quote for sugar cookies?",
-    heroStatement: "Ideal for custom themes, favor sets, and coordinated dessert-table details.",
+    heroStatement: "Custom shapes and themes, by the dozen.",
     heroImage: {
       src: "/placeholders/marketing/cookie-favors.jpg",
       alt: "Decorated sugar cookie favors arranged for gifting and dessert-table styling",
@@ -216,11 +216,11 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
     startingPriceLabel: "$48+",
     pricingNote: "Decorated sugar cookies begin at $48 per dozen.",
     pricingContext:
-      "Quotes depend on detail level, number of shapes, packaging direction, and whether the set is part of a broader order.",
+      "Quotes depend on how detailed the designs are, the number of shapes, packaging, and whether cookies are part of a larger order.",
     availabilityNote: "Cookie orders need at least 2 weeks notice, and themed sets or favor packaging can need a little more.",
     detailBullets: [
       "Cookie orders are designed by the dozen, with custom themes, shapes, and event palettes available.",
-      "More intricate work, favor-ready assortments, and layered design sets are quoted by complexity.",
+      "Detailed designs and individually packaged favors are quoted by complexity.",
       "Sharing your date, quantity by the dozen, theme or color palette, and any packaging or favor needs helps shape an accurate quote.",
       "Cookie orders need at least 2 weeks notice.",
     ],
@@ -248,13 +248,13 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
   macarons: {
     slug: "macarons",
     shortTitle: "Macarons",
-    title: "Custom macarons for gifting, dessert tables, and party orders.",
+    title: "Custom macarons for gifts, dessert tables, and parties.",
     eyebrow: "Custom macarons",
     heroEyebrow: "What goes into every macaron order",
     intro:
-      "Macarons bring color, flavor, and a giftable finish to showers, weddings, dessert tables, and modern celebration spreads.",
+      "Macarons are made by the dozen in your colors and flavors for showers, weddings, dessert tables, and gift boxes.",
     finalCtaTitle: "Ready to request a quote for macarons?",
-    heroStatement: "Handcrafted with classic technique and tailored around your chosen palette and flavor mix.",
+    heroStatement: "Made by hand in the colors and flavors you choose.",
     heroImage: {
       src: "/placeholders/marketing/macaron-tower.jpg",
       alt: "Pastel macaron tower styled for a refined celebration dessert display",
@@ -269,7 +269,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
       `Macarons are almond-flour-based. ${bakeryAllergenDisclosure}`,
       "Assortments suit gift boxes, dessert tables, and party favors for showers, weddings, and local events.",
       "Macaron orders need at least 2 weeks notice.",
-      "Custom colors and flavor pairings can be discussed for weddings, gifting, and coordinated dessert styling.",
+      "Custom colors and flavor pairings are available for weddings and gifts.",
     ],
     faq: [
       {
@@ -296,12 +296,12 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
   "diy-kits": {
     slug: "diy-kits",
     shortTitle: "DIY Kits",
-    title: "DIY decorating kits for hosted activities, gifting, and sweet-at-home celebrations.",
+    title: "DIY cookie decorating kits for parties, classrooms, and gifts.",
     eyebrow: "DIY decoration kits",
     heroEyebrow: "What goes into every kit",
     intro:
-      "Available year-round, these all-inclusive kits are designed for family nights, classroom treats, party activities, farmers markets and vendor events, and giftable sweet moments that still feel beautifully put together.",
-    heroStatement: "An easy way to bring scratch-baked cookies, buttercream, sprinkles, and color-themed decorating to birthdays, holidays, vendor booths, and group activities.",
+      "Available year-round, each kit comes with everything needed to decorate. They work for family nights, classroom treats, party activities, and gifts, and I also sell them at farmers markets and vendor events.",
+    heroStatement: "Scratch-baked cookies, buttercream, and sprinkles, packed and ready to decorate.",
     finalCtaTitle: "Ready to request a quote for DIY kits?",
     heroImage: {
       src: "/placeholders/marketing/diy-kit.jpg",
@@ -313,10 +313,10 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
       "Quotes depend on kit size, seasonal themes, add-ons, and how many kits you need prepared together.",
     availabilityNote: "DIY kits are available year-round. Kit orders need at least 2 weeks notice, with extra lead time around holidays, school-event weekends, and busy market seasons.",
     detailBullets: [
-      "Each kit is assembled to feel complete and ready to use right away.",
+      "Each kit is complete and ready to use when you open it.",
       "DIY kits work especially well for parties, family activities, farmers markets, vendor events, and holiday gifting.",
       "Offered year-round, kits travel well to markets and pop-ups — ask about larger batches and local pickup for your booth or party.",
-      "Custom themes and color stories can be discussed when timing allows.",
+      "Custom themes and colors are available with enough notice.",
     ],
     faq: [
       {
@@ -343,7 +343,7 @@ export const productPageContent: Record<string, ProductPageContent & ProductPage
 export const homeExperiencePillars = [
   {
     title: "Baked from scratch in small batches",
-    description: "Each order is baked from scratch with real butter, balanced flavors, and a finish shaped for your celebration.",
+    description: "Each order is baked from scratch with real butter and decorated for your celebration.",
   },
   {
     title: "Small-batch weekly calendar",
@@ -359,7 +359,7 @@ export const processSteps = [
   {
     step: "01",
     title: "Share the celebration",
-    description: "Tell me about the event, timing, dessert mix, and overall design direction in one guided request.",
+    description: "Tell me the date, what you'd like made, and the look you have in mind. The form takes a few minutes.",
   },
   {
     step: "02",
@@ -469,7 +469,7 @@ export const faqItems = [
   {
     question: "Do you deliver?",
     answer:
-      "Yes. Delivery is available across Davis County, Salt Lake County, and nearby Weber County communities, with fees based on location. Baked goods are currently available for local pickup or local delivery only. We do not currently ship desserts.",
+      "Yes. Delivery is available across Davis County, Salt Lake County, and nearby Weber County communities, with fees based on location. Baked goods are available for local pickup or local delivery only. I do not currently ship desserts.",
   },
   {
     question: "Can you recreate a cake I saw online?",

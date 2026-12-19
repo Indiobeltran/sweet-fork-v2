@@ -3,7 +3,6 @@ import Link from "next/link";
 import { GalleryGrid } from "@/components/site/gallery-grid";
 import { InquiryCta } from "@/components/site/inquiry-cta";
 import { InquiryCtaLink } from "@/components/site/inquiry-cta-link";
-import { Badge } from "@/components/ui/badge";
 import { getInquiryCtaBySlug } from "@/lib/site/cta";
 import { getGalleryItemsForPlacement } from "@/lib/site/marketing";
 import { buildMetadata } from "@/lib/seo";
@@ -28,18 +27,18 @@ export default async function GalleryPage() {
         <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8 sm:py-9 lg:py-11">
           <div className="grid gap-5 lg:grid-cols-[minmax(0,0.82fr)_auto] lg:items-end lg:gap-10">
             <div className="space-y-4 section-reveal">
-              <Badge>Gallery</Badge>
+              <p className="eyebrow-label">Gallery</p>
               <div className="space-y-3">
                 <h1 className="max-w-4xl text-balance font-serif text-4xl leading-[0.98] tracking-[-0.035em] text-charcoal sm:text-5xl lg:text-6xl lg:tracking-[-0.05em]">
                   Custom cakes and desserts created for recent celebrations.
                 </h1>
-                <p className="max-w-2xl text-base leading-7 text-charcoal/74 sm:text-lg">
+                <p className="hidden max-w-2xl text-base leading-7 text-charcoal/74 sm:block sm:text-lg">
                   Explore custom cakes, decorated sugar cookies, and dessert-table
                   details made in Centerville for Davis County celebrations.
                 </p>
               </div>
             </div>
-            <div className="section-reveal max-w-md rounded-[1.7rem] border border-charcoal/10 bg-white/70 px-5 py-4 shadow-soft lg:max-w-sm">
+            <div className="section-reveal hidden max-w-md rounded-[1.7rem] border border-charcoal/10 bg-white/70 px-5 py-4 shadow-soft sm:block lg:max-w-sm">
               <p className="eyebrow-label">Centerville, Utah</p>
               <p className="mt-2 text-sm leading-6 text-charcoal/68">
                 Serving Davis, Salt Lake, and nearby Weber County celebrations.
@@ -72,7 +71,7 @@ export default async function GalleryPage() {
           <div className="mt-8 grid gap-x-10 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
             {[
               { href: "/custom-cakes", title: "Custom cakes", detail: "Buttercream finishes, playful details, and personal touches for birthdays, showers, and milestones." },
-              { href: "/wedding-cakes", title: "Wedding cakes", detail: "Refined finishes and thoughtful details shaped around your wedding colors and celebration." },
+              { href: "/wedding-cakes", title: "Wedding cakes", detail: "Tiered cakes designed in your wedding colors." },
               { href: "/sugar-cookies", title: "Decorated sugar cookies", detail: "Coordinated colors and designs for favors, gifting, and a place on the dessert table." },
               { href: "/cupcakes", title: "Cupcakes", detail: "Individual treats with buttercream details that tie the dessert table together." },
               { href: "/macarons", title: "Macarons", detail: "Small bites and coordinated color palettes for celebrations and thoughtful gifts." },
@@ -92,7 +91,7 @@ export default async function GalleryPage() {
       </section>
       <InquiryCta
         title="Have a direction in mind after browsing?"
-        description="Share the event details, product mix, and inspiration that feels closest to your celebration, and I'll take it from there."
+        description="Tell me which designs you like and your date, and I'll send a quote."
         showEyebrow={false}
         showSubtext={false}
         showUrgencyNote={false}

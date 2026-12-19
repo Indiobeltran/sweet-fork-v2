@@ -1,4 +1,3 @@
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 type SectionHeadingProps = {
@@ -20,15 +19,7 @@ export function SectionHeading({
 
   return (
     <div className={cn("min-w-0 max-w-2xl space-y-5", align === "center" && "mx-auto text-center")}>
-      <Badge
-        className={
-          isInverse
-            ? "border-white/14 bg-white/8 text-ivory/78"
-            : undefined
-        }
-      >
-        {eyebrow}
-      </Badge>
+      <p className={cn("eyebrow-label", isInverse && "text-ivory/78")}>{eyebrow}</p>
       <div className="space-y-4">
         <h2
           className={cn(

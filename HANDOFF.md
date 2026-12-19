@@ -4,6 +4,26 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Marketing site lead polish, wave 1 (mobile first) — 2026-12-19
+
+- **Branch**: `claude/marketing-lead-polish` (from `main` at `944c45a`, after PR #32). Two commits; PR opened to `main`.
+- **Current objective**: act on the public-site UI/UX review: more inquiries, less templated/AI feel. Public marketing pages only; no admin, wizard, API, schema or database content touched.
+- **Last completed work**:
+  - Home (`src/app/(site)/page.tsx`): H1 size capped; on phones the photo follows the buttons, then pricing notes and one review with a "Read all N reviews" link; no text over the hero photo; three non-clickable pills became one line; section order is now hero, gallery, offerings, reviews, how it works, weddings, closing CTA.
+  - Reviews: `testimonial-list.tsx` (three static reviews, the rest in a native `<details>`) replaces the autoplay `testimonial-carousel.tsx` (deleted).
+  - Product pages (`product-page-template.tsx`): no overlay text on the hero photo, recent orders moved above "What to expect", bullets and FAQ are plain lists, one matching review above the closing CTA, alt text no longer printed as a caption.
+  - About: Melissa's quote leads the hero; the Homemade Food Act line is a small note under the story.
+  - Header drops the "Home" pill on desktop (logo links home); footer lists every public page plus a contact prompt; `.eyebrow-label` contrast raised; gallery cards no longer print alt text.
+  - Fallback copy rewritten in plain first person in `site-content.ts`, `marketing.ts`, `inquiry-cta.tsx` and page files. Prices, lead times and policies unchanged.
+  - Wave 2 (second commit): "Google reviews" site setting (`social.google`: rating, review count, profile URL; fallback 4.9 / 25 / a Google Search reviews link (not a `google.com/maps` link, which iPhones open in the Maps app with a directions pin), editable in Admin → Settings, no migration) shown by `google-rating.tsx` under the homepage buttons and above the reviews; static six-photo `home-gallery-grid.tsx` replaces the autoplay homepage carousel (carousel, its utils and its test deleted; same `gallery_item_viewed` click events kept); section and page eyebrows are plain labels instead of pills; the gallery header is shorter on phones (first photo about 270px higher); footer line reads "Quick question? Text or email me."; reviews eyebrow fallback is "Reviews".
+- **In-progress work**: none.
+- **Next exact task**: after merge, the owner updates three `content_blocks` rows (homepage hero heading, How It Works heading/body, Wedding Highlight heading/body/chips) because the database overrides the code fallbacks. Suggested text is in the PR description. Keep the Google rating and count current in Admin → Settings.
+- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test` (560 + 27 pass), `npm run build`; Playwright load of all twelve public routes at 390px and 1440px on `next dev` with the v4 wizard flag on (all 200, no console errors, no sideways scroll, one H1 each); screenshots reviewed for `/`, `/custom-cakes`, `/about`, `/gallery`.
+- **Commands still needed**: manual keyboard pass; deploy-preview check on a real phone; save the new "Google reviews" setting once in Admin → Settings to confirm the form.
+- **Files changed recently**: `src/app/(site)/{page,layout}.tsx`, `src/app/(site)/{about,faq,gallery,pricing}/page.tsx`, `src/app/globals.css`, `src/components/site/{product-page-template,public-page-hero,section-heading,site-footer,site-header,inquiry-cta,gallery-grid,testimonial-list,home-gallery-grid,google-rating}.tsx`, deleted `src/components/site/{testimonial-carousel.tsx,home-gallery-carousel.tsx,home-gallery-carousel-utils.ts,home-gallery-carousel-utils.test.ts}`, `src/lib/content/site-content.ts`, `src/lib/site/marketing.ts`, `package.json` (test list only), `HANDOFF.md`, `DECISIONS.md`.
+- **Known issues**: the Google rating and count are typed values, not synced, so they go stale until edited. `heroEyebrow`, `heroCardEyebrow` and `heroCardHeading` are still stored but no longer shown. Product-page meta descriptions follow the rewritten intros. The product review is picked by keyword from the review's order label and falls back to the first review. The "Change my site" assistant now lists the new setting alongside the others (not exercised).
+- **Open decisions**: grouping the desktop nav (cupcakes, cookies, macarons, kits under one item) was left out: it needs a dropdown and changes internal links. Hero photo background redo and more wedding photos are content work for the owner.
+
 ## Admin ADHD pass: bugs, shared foundations, Fill from a message, pickup pay — 2026-12-19
 
 - **Branch**: `claude/admin-adhd-bugs-foundations` (from `main` at `039cf26`, after PR #31). Three commits: Wave 1 bugs and traps, Wave 2 shared foundations, Commit 3 features.

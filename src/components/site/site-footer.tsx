@@ -12,10 +12,14 @@ type SiteFooterProps = {
     href: string;
     label: string;
   }>;
+  navigation: Array<{
+    href: string;
+    label: string;
+  }>;
   site: SiteShellData;
 };
 
-export function SiteFooter({ legalLinks, site }: Readonly<SiteFooterProps>) {
+export function SiteFooter({ legalLinks, navigation, site }: Readonly<SiteFooterProps>) {
   const pathname = usePathname();
   const isInquiryWizardRoute =
     process.env.NEXT_PUBLIC_INQUIRY_WIZARD_V4 === "true" && pathname === "/start-order";
@@ -60,6 +64,7 @@ export function SiteFooter({ legalLinks, site }: Readonly<SiteFooterProps>) {
           />
           <p className="max-w-xl text-sm leading-8 text-ivory/80">{site.description}</p>
           <div className="grid gap-2 text-sm text-ivory/84">
+            <p className="font-semibold text-ivory">Quick question? Text or email me.</p>
             <p>{site.location}</p>
             <a
               href={`tel:${site.phone}`}
@@ -100,18 +105,17 @@ export function SiteFooter({ legalLinks, site }: Readonly<SiteFooterProps>) {
         </div>
 
         <div className="space-y-5 md:justify-self-end md:text-right">
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-ivory/62">Legal</p>
-          <div className="flex flex-wrap gap-3 md:justify-end">
-            {legalLinks.map((item) => (
+          <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-1 md:justify-end">
+            {[...navigation, ...legalLinks].map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
-                className="rounded-full border border-white/12 bg-white/[0.03] px-4 py-2 text-sm text-ivory/82 transition hover:border-white/26 hover:bg-white/[0.06] hover:text-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
+                className="inline-flex min-h-11 items-center rounded-full text-sm text-ivory/84 underline-offset-4 transition hover:text-ivory hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold/50"
               >
                 {item.label}
               </Link>
             ))}
-          </div>
+          </nav>
           <p className="text-sm leading-7 text-ivory/66">
             Custom cakes and desserts for pickup in Centerville and local delivery across Northern Utah.
           </p>

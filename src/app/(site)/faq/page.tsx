@@ -46,7 +46,7 @@ export default async function FaqPage() {
       <FaqList items={faqItems} />
       <InquiryCta
         title="Ready to ask about your own celebration?"
-        description="The inquiry form is the simplest way to share your date, dessert needs, and design direction without any commitment to book."
+        description="The form takes a few minutes, and there is no commitment to book."
         showEyebrow={false}
         showSubtext={false}
         showUrgencyNote={false}

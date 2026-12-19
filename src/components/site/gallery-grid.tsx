@@ -362,7 +362,6 @@ export function GalleryGrid({
                   <h3 className="font-serif text-base sm:text-lg md:text-xl leading-tight tracking-[-0.02em] text-charcoal line-clamp-1 group-hover:text-gold transition">
                     {item.title}
                   </h3>
-                  <p className="text-xs sm:text-sm leading-normal text-charcoal/70 line-clamp-2">{item.alt}</p>
                 </div>
               </button>
             </article>
@@ -464,7 +463,7 @@ export function GalleryGrid({
                   </div>
                   <div className="border-t border-white/10 pt-4">
                     <p className="text-sm leading-6 text-ivory/75">
-                      Let this be a starting point. We can adapt the colors and details to your celebration.
+                      Use this as a starting point. I can change the colors and details for your celebration.
                     </p>
                     <InquiryCtaLink
                       href="/start-order"
