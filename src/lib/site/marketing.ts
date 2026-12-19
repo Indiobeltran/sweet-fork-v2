@@ -38,6 +38,7 @@ type SiteSettingKey =
   | "brand.identity"
   | "contact.primary"
   | "social.instagram"
+  | "social.google"
   | "seo.defaults";
 
 type ContentSectionKey =
@@ -155,6 +156,9 @@ export type SiteShellData = {
   email: string;
   instagramHandle: string;
   instagramUrl: string;
+  googleRating: string;
+  googleReviewCount: string;
+  googleReviewsUrl: string;
   location: string;
   name: string;
   phone: string;
@@ -499,6 +503,23 @@ export const siteSettingDefinitions: SiteSettingDefinition[] = [
     fallback: {
       handle: siteConfig.instagram,
       url: `https://instagram.com/${siteConfig.instagram}`,
+    },
+  },
+  {
+    key: "social.google",
+    categoryKey: "social",
+    description: "Star rating, review count, and profile link shown beside reviews. Update these when the Google numbers change.",
+    fields: [
+      { key: "rating", label: "Star rating (for example 4.9)", required: true, type: "text" },
+      { key: "reviewCount", label: "Number of Google reviews", required: true, type: "text" },
+      { key: "url", label: "Google profile URL", required: true, type: "url" },
+    ],
+    label: "Google reviews",
+    public: true,
+    fallback: {
+      rating: "4.9",
+      reviewCount: "25",
+      url: "https://www.google.com/maps/place/The+Sweet+Fork/@40.930985,-111.8740787,17z",
     },
   },
   {
@@ -1484,7 +1505,7 @@ export async function getPublicSeoData(): Promise<PublicSeoData> {
   const settings = await getManagedSiteSettings();
   const byKey = new Map(settings.map((setting) => [setting.definition.key, setting.value]));
   const brand = byKey.get("brand.identity") ?? siteSettingDefinitions[0].fallback;
-  const seo = byKey.get("seo.defaults") ?? siteSettingDefinitions[3].fallback;
+  const seo = byKey.get("seo.defaults") ?? siteSettingDefinitions.find((item) => item.key === "seo.defaults")!.fallback;
 
   return {
     defaultDescription: seo.defaultDescription,
@@ -1679,12 +1700,17 @@ export async function getSiteShellData(): Promise<SiteShellData> {
   const brand = byKey.get("brand.identity") ?? siteSettingDefinitions[0].fallback;
   const contact = byKey.get("contact.primary") ?? siteSettingDefinitions[1].fallback;
   const instagram = byKey.get("social.instagram") ?? siteSettingDefinitions[2].fallback;
+  const google =
+    byKey.get("social.google") ?? siteSettingDefinitions.find((item) => item.key === "social.google")!.fallback;
 
   return {
     description: brand.description,
     email: contact.email,
     instagramHandle: instagram.handle,
     instagramUrl: instagram.url,
+    googleRating: google.rating,
+    googleReviewCount: google.reviewCount,
+    googleReviewsUrl: google.url,
     location: contact.location,
     name: brand.name,
     phone: contact.phone,

@@ -1,7 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 
-import { HomeGalleryCarousel } from "@/components/site/home-gallery-carousel";
+import { GoogleRating } from "@/components/site/google-rating";
+import { HomeGalleryGrid } from "@/components/site/home-gallery-grid";
 import { InquiryCta } from "@/components/site/inquiry-cta";
 import { InquiryCtaLink } from "@/components/site/inquiry-cta-link";
 import { SectionHeading } from "@/components/site/section-heading";
@@ -10,7 +11,7 @@ import { TestimonialList } from "@/components/site/testimonial-list";
 import { getHomepageInquiryReassurance, siteConfig } from "@/lib/content/site-content";
 import { buildMetadata } from "@/lib/seo";
 import { buildBakeryJsonLd, serializeJsonLd } from "@/lib/public-seo";
-import { getHomePageData, getPublicPricingData } from "@/lib/site/marketing";
+import { getHomePageData, getPublicPricingData, getSiteShellData } from "@/lib/site/marketing";
 import type { GalleryItem } from "@/types/domain";
 
 export async function generateMetadata() {
@@ -62,7 +63,7 @@ function CuratedImage({
 }
 
 export default async function HomePage() {
-  const [data, pricing] = await Promise.all([getHomePageData(), getPublicPricingData()]);
+  const [data, pricing, site] = await Promise.all([getHomePageData(), getPublicPricingData(), getSiteShellData()]);
   const hasExplicitHero = !!data.heroImage;
   const heroGalleryItem =
     data.heroImage ??
@@ -121,6 +122,11 @@ export default async function HomePage() {
                 {secondaryCtaLabel}
               </Link>
             </div>
+            <GoogleRating
+              rating={site.googleRating}
+              count={site.googleReviewCount}
+              url={site.googleReviewsUrl}
+            />
           </div>
 
           <div className="grid gap-4 section-reveal lg:col-start-2 lg:row-span-2 lg:row-start-1">
@@ -162,13 +168,13 @@ export default async function HomePage() {
       </section>
 
       <section className="section-shell py-12 md:py-16">
-        <div className="grid gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-end">
-          <SectionHeading
-            eyebrow={data.galleryIntro.eyebrow}
-            title={data.galleryIntro.heading}
-            description={data.galleryIntro.body}
-          />
-          <HomeGalleryCarousel items={visibleGalleryTeaserItems} />
+        <SectionHeading
+          eyebrow={data.galleryIntro.eyebrow}
+          title={data.galleryIntro.heading}
+          description={data.galleryIntro.body}
+        />
+        <div className="mt-8">
+          <HomeGalleryGrid items={visibleGalleryTeaserItems} />
         </div>
       </section>
 
@@ -219,7 +225,13 @@ export default async function HomePage() {
           title={data.testimonialsIntro.heading}
           description={data.testimonialsIntro.body}
         />
-        <TestimonialList className="mt-8" testimonials={data.testimonials} />
+        <GoogleRating
+          className="mt-4"
+          rating={site.googleRating}
+          count={site.googleReviewCount}
+          url={site.googleReviewsUrl}
+        />
+        <TestimonialList className="mt-6" testimonials={data.testimonials} />
       </section>
 
       <section className="relative overflow-hidden border-y border-gold/10 bg-[linear-gradient(135deg,rgb(var(--color-charcoal)),rgba(44,36,27,0.94))] py-12 text-ivory md:py-16">
