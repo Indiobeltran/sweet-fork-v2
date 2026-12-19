@@ -1990,7 +1990,7 @@ export function StartOrderWizardV4({
                   <div
                     role="group"
                     aria-label="How would you like to start?"
-                    className="grid grid-cols-2 rounded-full border border-charcoal/12 bg-cream/50 p-1 sm:inline-grid"
+                    className="flex rounded-full border border-charcoal/12 bg-cream/50 p-1 sm:inline-flex"
                   >
                     {(
                       [
@@ -2010,12 +2010,12 @@ export function StartOrderWizardV4({
                           setIntakeMode(mode);
                         }}
                         className={cn(
-                          "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                          "inline-flex min-h-[44px] flex-auto items-center justify-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition min-[380px]:text-sm sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
                           intakeMode === mode ? "bg-charcoal text-ivory shadow-soft" : "text-charcoal/75 hover:text-charcoal",
                         )}
                       >
                         {/* The sparkle hints "the smart way" without a tech label on the order screen. */}
-                        {mode === "describe" ? <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0 text-gold" /> : null}
+                        {mode === "describe" ? <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-gold" /> : null}
                         {label}
                       </button>
                     ))}
