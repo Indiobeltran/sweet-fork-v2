@@ -2,6 +2,14 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - Public Reviews Are Static, And Photos Carry No Overlay Text
+
+- **Status**: Implemented on `claude/marketing-lead-polish`, not committed.
+- **Context**: A UI/UX review found reviews hidden in an autoplay carousel (and absent on phones in the hero), marketing text printed over product photos, and a repeated card-per-sentence layout that read as templated.
+- **Options considered**: keep the carousel and add pause controls; show all reviews at once; show three static reviews with the rest behind a native `<details>`.
+- **Decision**: three static reviews plus `<details>` (no client JavaScript, no autoplay); one review on every product page; hero and product photos show the dessert with no gradient or text overlay; phone layout order is headline, buttons, photo, then supporting notes. No star rating is shown until a verified aggregate and the Google profile link are available.
+- **Consequences**: `testimonial-carousel.tsx` is deleted. `heroEyebrow`, `heroCardEyebrow` and `heroCardHeading` content fields remain stored but unused. Copy changed only in code fallbacks; database-managed sections still need owner edits in Website Content.
+
 ## 2026-12-19 - Admin Photo Uploads Become Resized WebP With Descriptive Filenames
 
 - **Status**: Accepted (`claude/admin-adhd-bugs-foundations`, PR #32 follow-up).

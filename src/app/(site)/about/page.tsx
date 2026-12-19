@@ -29,7 +29,8 @@ export default async function AboutPage() {
         eyebrow={data.eyebrow}
         title={data.heading}
         description={data.body}
-        accent={data.settings.accent}
+        accent={data.settings.studioQuote}
+        accentEyebrow={data.settings.studioEyebrow}
         quoteNote={null}
         cta={defaultCta}
       />
@@ -61,25 +62,17 @@ export default async function AboutPage() {
               </p>
             </div>
           )}
-          <div className="border-t border-white/10 p-8">
-            <p className="text-xs uppercase tracking-[0.2em] text-gold/70">{data.settings.studioEyebrow}</p>
-            <p className="mt-5 font-serif text-3xl leading-tight tracking-[-0.04em] sm:text-4xl">
-              {data.settings.studioQuote}
-            </p>
-            <p className="mt-6 text-sm font-semibold uppercase tracking-[0.16em] text-ivory/70">
-              — Melissa, The Sweet Fork
-            </p>
-          </div>
         </div>
         <div className="space-y-5 text-base leading-8 text-charcoal/72">
           {data.items.map((item) => (
             <p key={item.text}>{item.text}</p>
           ))}
+          <p className="text-sm leading-7 text-charcoal/70">{data.settings.accent}</p>
         </div>
       </section>
       <InquiryCta
-        title="If The Sweet Fork style feels like the right fit, the next step is easy."
-        description="Submit the inquiry with your date, dessert needs, and design direction, and The Sweet Fork will guide the rest from there."
+        title="Have a date in mind? Tell me about it."
+        description="Send me your date and what you're picturing. I usually reply within 24 to 48 hours with a quote."
         showEyebrow={false}
         showSubtext={false}
         showUrgencyNote={false}

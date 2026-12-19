@@ -72,7 +72,7 @@ export default async function GalleryPage() {
           <div className="mt-8 grid gap-x-10 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
             {[
               { href: "/custom-cakes", title: "Custom cakes", detail: "Buttercream finishes, playful details, and personal touches for birthdays, showers, and milestones." },
-              { href: "/wedding-cakes", title: "Wedding cakes", detail: "Refined finishes and thoughtful details shaped around your wedding colors and celebration." },
+              { href: "/wedding-cakes", title: "Wedding cakes", detail: "Tiered cakes designed in your wedding colors." },
               { href: "/sugar-cookies", title: "Decorated sugar cookies", detail: "Coordinated colors and designs for favors, gifting, and a place on the dessert table." },
               { href: "/cupcakes", title: "Cupcakes", detail: "Individual treats with buttercream details that tie the dessert table together." },
               { href: "/macarons", title: "Macarons", detail: "Small bites and coordinated color palettes for celebrations and thoughtful gifts." },
@@ -92,7 +92,7 @@ export default async function GalleryPage() {
       </section>
       <InquiryCta
         title="Have a direction in mind after browsing?"
-        description="Share the event details, product mix, and inspiration that feels closest to your celebration, and I'll take it from there."
+        description="Tell me which designs you like and your date, and I'll send a quote."
         showEyebrow={false}
         showSubtext={false}
         showUrgencyNote={false}

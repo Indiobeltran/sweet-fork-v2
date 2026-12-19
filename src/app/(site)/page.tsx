@@ -6,7 +6,7 @@ import { InquiryCta } from "@/components/site/inquiry-cta";
 import { InquiryCtaLink } from "@/components/site/inquiry-cta-link";
 import { SectionHeading } from "@/components/site/section-heading";
 import { SitePrimaryCta } from "@/components/site/site-primary-cta";
-import { TestimonialCarousel } from "@/components/site/testimonial-carousel";
+import { TestimonialList } from "@/components/site/testimonial-list";
 import { getHomepageInquiryReassurance, siteConfig } from "@/lib/content/site-content";
 import { buildMetadata } from "@/lib/seo";
 import { buildBakeryJsonLd, serializeJsonLd } from "@/lib/public-seo";
@@ -94,11 +94,11 @@ export default async function HomePage() {
       />
       <section className="grain-surface relative overflow-hidden border-b border-charcoal/7 bg-paper">
         <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-gold/35 to-transparent" />
-        <div className="section-shell grid gap-6 py-6 sm:gap-8 sm:py-10 lg:grid-cols-[1.02fr_0.98fr] lg:items-center lg:gap-14 lg:py-16 xl:py-20">
+        <div className="section-shell grid gap-6 py-6 sm:gap-8 sm:py-10 lg:grid-cols-[1.02fr_0.98fr] lg:items-center lg:gap-x-14 lg:gap-y-5 lg:py-16 xl:py-20">
           <div className="space-y-4 section-reveal sm:space-y-5">
             <p className="eyebrow-label">{data.hero.eyebrow}</p>
             <div className="space-y-3 sm:space-y-4">
-              <h1 className="max-w-5xl text-balance font-serif text-[2.3rem] leading-[0.97] text-charcoal sm:text-[4.1rem] sm:leading-[0.94] lg:text-[5.35rem]">
+              <h1 className="max-w-2xl text-balance font-serif text-[2.3rem] leading-[1] text-charcoal sm:text-[3.4rem] lg:text-[4.25rem]">
                 {data.hero.heading}
               </h1>
               <p className="max-w-xl text-[0.95rem] leading-6 text-charcoal/74 sm:text-lg sm:leading-7">
@@ -121,6 +121,18 @@ export default async function HomePage() {
                 {secondaryCtaLabel}
               </Link>
             </div>
+          </div>
+
+          <div className="grid gap-4 section-reveal lg:col-start-2 lg:row-span-2 lg:row-start-1">
+            <div className="relative min-h-[21rem] overflow-hidden rounded-[2.15rem] border border-white/70 bg-cream/60 text-ivory shadow-[0_26px_70px_rgba(44,36,27,0.18),0_2px_12px_rgba(44,36,27,0.08)] sm:min-h-[30rem] lg:min-h-[36rem]">
+              <CuratedImage
+                item={heroGalleryItem}
+                priority
+                sizes="(max-width: 1024px) calc(100vw - 2.5rem), 47vw"
+              />
+            </div>
+          </div>
+          <div className="space-y-4 lg:col-start-1 lg:row-start-2">
             <div className="max-w-xl space-y-1.5 text-sm leading-6 text-charcoal/70">
               <p>{data.hero.settings.inquiryNote}</p>
               <p>{getHomepageInquiryReassurance(pricing.matrix)}</p>
@@ -129,45 +141,34 @@ export default async function HomePage() {
               </Link>
             </div>
 
-            <div className="hidden gap-2.5 sm:grid sm:grid-cols-3">
-              {data.hero.items.map((item) => (
-                <div
-                  key={item.title}
-                  className="rounded-[1.2rem] border border-charcoal/7 bg-white/74 px-4 py-3 shadow-[0_12px_28px_rgba(44,36,27,0.045)]"
-                >
-                  <p className="text-sm font-medium leading-5 text-charcoal">{item.title}</p>
-                </div>
-              ))}
-            </div>
+            <p className="hidden max-w-xl text-sm leading-6 text-charcoal/70 sm:block">
+              {data.hero.items.map((item) => item.title).join(" · ")}
+            </p>
 
             {featuredTestimonial ? (
-              <blockquote className="hidden max-w-xl border-l border-gold/38 pl-4 text-sm leading-7 text-charcoal/68 sm:block">
-                <p>&ldquo;{featuredTestimonial.quote}&rdquo;</p>
-                <footer className="mt-2 text-xs font-semibold uppercase tracking-[0.14em] text-charcoal/48">
-                  {featuredTestimonial.name}
+              <blockquote className="max-w-xl border-l border-gold/60 pl-4 text-sm leading-7 text-charcoal/72">
+                <p className="line-clamp-3">&ldquo;{featuredTestimonial.quote}&rdquo;</p>
+                <footer className="mt-2 text-sm text-charcoal/70">
+                  {featuredTestimonial.name} ·{" "}
+                  <a href="#reviews" className="underline decoration-gold/70 underline-offset-4 hover:text-charcoal">
+                    Read all {data.testimonials.length} reviews
+                  </a>
                 </footer>
               </blockquote>
             ) : null}
           </div>
 
-          <div className="grid gap-4 section-reveal">
-            <div className="relative min-h-[21rem] overflow-hidden rounded-[2.15rem] border border-white/70 bg-cream/60 text-ivory shadow-[0_26px_70px_rgba(44,36,27,0.18),0_2px_12px_rgba(44,36,27,0.08)] sm:min-h-[30rem] lg:min-h-[36rem]">
-              <CuratedImage
-                item={heroGalleryItem}
-                priority
-                sizes="(max-width: 1024px) calc(100vw - 2.5rem), 47vw"
-              />
-              <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(44,36,27,0.02),rgba(44,36,27,0.15)_42%,rgba(44,36,27,0.68))]" />
-              <div className="absolute inset-x-0 bottom-0 p-5 sm:p-7">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold/86">
-                  {data.hero.settings.heroCardEyebrow}
-                </p>
-                <p className="mt-3 max-w-[25rem] font-serif text-3xl leading-[0.98] sm:text-5xl">
-                  {data.hero.settings.heroCardHeading}
-                </p>
-              </div>
-            </div>
-          </div>
+        </div>
+      </section>
+
+      <section className="section-shell py-12 md:py-16">
+        <div className="grid gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-end">
+          <SectionHeading
+            eyebrow={data.galleryIntro.eyebrow}
+            title={data.galleryIntro.heading}
+            description={data.galleryIntro.body}
+          />
+          <HomeGalleryCarousel items={visibleGalleryTeaserItems} />
         </div>
       </section>
 
@@ -212,6 +213,15 @@ export default async function HomePage() {
         </div>
       </section>
 
+      <section id="reviews" className="section-shell scroll-mt-28 py-12 md:py-16">
+        <SectionHeading
+          eyebrow={data.testimonialsIntro.eyebrow}
+          title={data.testimonialsIntro.heading}
+          description={data.testimonialsIntro.body}
+        />
+        <TestimonialList className="mt-8" testimonials={data.testimonials} />
+      </section>
+
       <section className="relative overflow-hidden border-y border-gold/10 bg-[linear-gradient(135deg,rgb(var(--color-charcoal)),rgba(44,36,27,0.94))] py-12 text-ivory md:py-16">
         <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-gold/30 to-transparent" />
         <div className="section-shell grid gap-9 lg:grid-cols-[0.86fr_1.14fr] lg:items-start">
@@ -246,30 +256,6 @@ export default async function HomePage() {
             <p className="text-sm leading-7 text-ivory/68">
               {data.process.settings.ctaNote}
             </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="section-shell py-12 md:py-16">
-        <div className="grid gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-end">
-          <SectionHeading
-            eyebrow={data.galleryIntro.eyebrow}
-            title={data.galleryIntro.heading}
-            description={data.galleryIntro.body}
-          />
-          <HomeGalleryCarousel items={visibleGalleryTeaserItems} />
-        </div>
-      </section>
-
-      <section className="section-shell py-12 md:py-16">
-        <div className="grid gap-8 lg:grid-cols-[0.72fr_1.28fr] lg:items-start">
-          <SectionHeading
-            eyebrow={data.testimonialsIntro.eyebrow}
-            title={data.testimonialsIntro.heading}
-            description={data.testimonialsIntro.body}
-          />
-          <div className="flex min-w-0 w-full items-center">
-            <TestimonialCarousel className="min-w-0" testimonials={data.testimonials} />
           </div>
         </div>
       </section>

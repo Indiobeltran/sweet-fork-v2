@@ -4,6 +4,25 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Marketing site lead polish, wave 1 (mobile first) — 2026-12-19
+
+- **Branch**: `claude/marketing-lead-polish` (from `main` at `944c45a`, after PR #32). Nothing staged or committed.
+- **Current objective**: act on the public-site UI/UX review: more inquiries, less templated/AI feel. Public marketing pages only; no admin, wizard, API, schema or database content touched.
+- **Last completed work**:
+  - Home (`src/app/(site)/page.tsx`): H1 size capped; on phones the photo follows the buttons, then pricing notes and one review with a "Read all N reviews" link; no text over the hero photo; three non-clickable pills became one line; section order is now hero, gallery, offerings, reviews, how it works, weddings, closing CTA.
+  - Reviews: `testimonial-list.tsx` (three static reviews, the rest in a native `<details>`) replaces the autoplay `testimonial-carousel.tsx` (deleted).
+  - Product pages (`product-page-template.tsx`): no overlay text on the hero photo, recent orders moved above "What to expect", bullets and FAQ are plain lists, one matching review above the closing CTA, alt text no longer printed as a caption.
+  - About: Melissa's quote leads the hero; the Homemade Food Act line is a small note under the story.
+  - Header drops the "Home" pill on desktop (logo links home); footer lists every public page plus a contact prompt; `.eyebrow-label` contrast raised; gallery cards no longer print alt text.
+  - Fallback copy rewritten in plain first person in `site-content.ts`, `marketing.ts`, `inquiry-cta.tsx` and page files. Prices, lead times and policies unchanged.
+- **In-progress work**: none.
+- **Next exact task**: owner edits in Admin → Website Content, because the database overrides the code fallbacks for: homepage hero heading (still the 21-word version), How It Works heading/body, Wedding Highlight heading/body/chips, "Kind words" eyebrow. Then wave 2: Google rating + profile link (needs the profile URL and a verified rating), static homepage gallery grid, gallery hero height on phones, nav grouping, fewer eyebrow pills, hero photo background redo, more wedding photos.
+- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test` (564 + 27 pass), `npm run build`; Playwright screenshots of `/`, `/custom-cakes`, `/about` at 1440px and 390px on `next dev` (no console errors, no sideways scroll).
+- **Commands still needed**: manual keyboard pass; visual check of `/wedding-cakes`, `/cupcakes`, `/sugar-cookies`, `/macarons`, `/diy-kits`, `/pricing`, `/faq`, `/gallery`, `/how-to-order` after the changes; deploy-preview check on a real phone.
+- **Files changed recently**: `src/app/(site)/{page,layout}.tsx`, `src/app/(site)/{about,faq,gallery,pricing}/page.tsx`, `src/app/globals.css`, `src/components/site/{product-page-template,public-page-hero,site-footer,site-header,inquiry-cta,gallery-grid,testimonial-list}.tsx`, `src/components/site/testimonial-carousel.tsx` (deleted), `src/lib/content/site-content.ts`, `src/lib/site/marketing.ts`, `HANDOFF.md`, `DECISIONS.md`.
+- **Known issues**: `heroEyebrow`, `heroCardEyebrow` and `heroCardHeading` are still stored but no longer shown. Product-page meta descriptions follow the rewritten intros. The product review is picked by keyword from the review's order label and falls back to the first review.
+- **Open decisions**: whether to show a Google star rating (no verified aggregate is stored for the public site today).
+
 ## Admin ADHD pass: bugs, shared foundations, Fill from a message, pickup pay — 2026-12-19
 
 - **Branch**: `claude/admin-adhd-bugs-foundations` (from `main` at `039cf26`, after PR #31). Three commits: Wave 1 bugs and traps, Wave 2 shared foundations, Commit 3 features.

@@ -6,6 +6,7 @@ type PublicPageHeroProps = {
   title: string;
   description: string;
   accent?: string;
+  accentEyebrow?: string;
   quoteNote?: string | null;
   cta?: {
     href: string;
@@ -18,8 +19,9 @@ export function PublicPageHero({
   eyebrow,
   title,
   description,
-  accent = "Small-batch desserts, custom quoting, and thoughtful details from inquiry through pickup or delivery.",
-  quoteNote = "Every order is quoted around the date, guest count, design direction, and pickup or delivery needs.",
+  accent = "Every order is baked from scratch and quoted for your date.",
+  accentEyebrow = "Made to order",
+  quoteNote = "Every order is quoted around the date, guest count, design, and pickup or delivery.",
   cta,
 }: PublicPageHeroProps) {
   return (
@@ -39,7 +41,7 @@ export function PublicPageHero({
           ) : null}
         </div>
         <div className="luxury-panel section-reveal p-7 sm:p-8">
-          <p className="eyebrow-label">Made to order</p>
+          <p className="eyebrow-label">{accentEyebrow}</p>
           <p className="mt-4 font-serif text-3xl leading-tight tracking-[-0.04em] text-charcoal sm:text-[2.4rem]">
             {accent}
           </p>

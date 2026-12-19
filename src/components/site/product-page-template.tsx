@@ -18,7 +18,7 @@ import {
   serializeJsonLd,
 } from "@/lib/public-seo";
 import { getInquiryCtaBySlug } from "@/lib/site/cta";
-import { getPublicPricingData } from "@/lib/site/marketing";
+import { getPublicPricingData, getPublicTestimonials } from "@/lib/site/marketing";
 import type { GalleryItem, ProductPageContent } from "@/types/domain";
 
 type ProductPageTemplateProps = {
@@ -36,7 +36,13 @@ export async function ProductPageTemplate({
   localContext,
 }: ProductPageTemplateProps) {
   const cta = getInquiryCtaBySlug(content.slug);
-  const pricing = await getPublicPricingData();
+  const [pricing, testimonials] = await Promise.all([getPublicPricingData(), getPublicTestimonials()]);
+  // "Wedding Cakes" -> "wedding", "Sugar Cookies" -> "cookie": match the review's order label.
+  const reviewKeyword = (content.slug === "wedding-cakes" ? "wedding" : content.shortTitle.split(" ").pop() ?? "")
+    .toLowerCase()
+    .replace(/s$/, "");
+  const review =
+    testimonials.find((item) => item.context.toLowerCase().includes(reviewKeyword)) ?? testimonials[0] ?? null;
   const pageUrl = buildCanonicalUrl(`/${content.slug}`);
   const galleryHref = "/gallery";
   const hasShowcaseItems = showcaseItems.length > 0;
@@ -75,6 +81,7 @@ export async function ProductPageTemplate({
               <p className="max-w-2xl text-base leading-8 text-charcoal/72 sm:text-lg">
                 {content.intro}
               </p>
+              <p className="max-w-2xl text-base leading-8 text-charcoal/72">{content.heroStatement}</p>
             </div>
             <SitePrimaryCta
               inquiryLocation="product_hero"
@@ -110,43 +117,9 @@ export async function ProductPageTemplate({
                     objectPosition: content.heroImage.objectPosition ?? "center center",
                   }}
                 />
-                <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(48,39,33,0.14),rgba(48,39,33,0.34)_46%,rgba(48,39,33,0.84))]" />
-                <div className="absolute inset-x-0 bottom-0 h-2/3 bg-[radial-gradient(ellipse_at_bottom_left,rgba(48,39,33,0.72),rgba(48,39,33,0.18)_58%,transparent_78%)]" />
-                <div className="absolute inset-x-0 bottom-0 p-6 text-ivory sm:p-8">
-                  <p className="eyebrow-label text-gold/80">
-                    {content.heroEyebrow ?? "What makes it premium"}
-                  </p>
-                  <p className="mt-4 max-w-[28rem] font-serif text-3xl leading-tight tracking-[-0.04em] sm:text-[2.35rem]">
-                    {content.heroStatement}
-                  </p>
-                </div>
               </div>
             </div>
-            <div className="luxury-panel p-6 sm:p-7">
-              <p className="text-sm leading-7 text-charcoal/70">
-                {content.availabilityNote}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section-shell py-16 md:py-20">
-        <div className="grid gap-10 lg:grid-cols-[0.92fr_1.08fr]">
-          <SectionHeading
-            eyebrow={content.shortTitle}
-            title="What to expect"
-            description="Helpful details to know before requesting a custom quote."
-          />
-          <div className="grid gap-4">
-            {content.detailBullets.map((bullet) => (
-              <div
-                key={bullet}
-                className="luxury-panel rounded-[1.75rem] px-6 py-6"
-              >
-                <p className="text-base leading-8 text-charcoal/72">{bullet}</p>
-              </div>
-            ))}
+            <p className="text-sm leading-7 text-charcoal/70">{content.availabilityNote}</p>
           </div>
         </div>
       </section>
@@ -155,9 +128,8 @@ export async function ProductPageTemplate({
         <div className="section-shell">
           <div className="grid gap-6 lg:grid-cols-[minmax(0,0.95fr)_auto] lg:items-end">
             <SectionHeading
-              eyebrow="More examples"
-              title={`See more ${content.shortTitle.toLowerCase()} work.`}
-              description="A closer look at recent orders in this category."
+              eyebrow="Recent orders"
+              title={`${content.shortTitle} I've made recently.`}
             />
             <Link
               href={galleryHref}
@@ -197,12 +169,9 @@ export async function ProductPageTemplate({
                       {item.category}
                     </span>
                   </div>
-                  <div className="space-y-2 p-4">
-                    <h3 className="line-clamp-1 font-serif text-xl leading-tight tracking-[-0.025em] text-charcoal">
-                      {item.title}
-                    </h3>
-                    <p className="line-clamp-2 text-sm leading-6 text-charcoal/66">{item.alt}</p>
-                  </div>
+                  <h3 className="line-clamp-2 p-4 font-serif text-xl leading-tight tracking-[-0.025em] text-charcoal">
+                    {item.title}
+                  </h3>
                 </article>
               ))}
             </div>
@@ -223,14 +192,29 @@ export async function ProductPageTemplate({
         </div>
       </section>
 
+      <section className="section-shell py-16 md:py-20">
+        <div className="grid gap-10 lg:grid-cols-[0.92fr_1.08fr]">
+          <SectionHeading
+            eyebrow={content.shortTitle}
+            title="What to expect"
+            
+          />
+          <ul className="list-disc space-y-4 pl-5 text-base leading-8 text-charcoal/76 marker:text-gold">
+            {content.detailBullets.map((bullet) => (
+              <li key={bullet}>{bullet}</li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
       {localContext}
 
       <section className="border-y border-charcoal/8 bg-cream/70 py-16 md:py-20">
         <div className="section-shell grid gap-10 lg:grid-cols-[0.92fr_1.08fr] lg:items-start">
           <SectionHeading
             eyebrow="Pricing Guide"
-            title="Starting prices before a custom quote."
-            description="I quote each order individually, but this gives you a clear place to begin."
+            title="Starting price"
+            description="Every order is quoted individually. This is where pricing begins."
           />
           <div className="luxury-panel overflow-hidden rounded-[2rem]">
             <div className="border-b border-charcoal/8 px-6 py-5">
@@ -253,27 +237,36 @@ export async function ProductPageTemplate({
         <div className="grid gap-10 lg:grid-cols-[0.92fr_1.08fr]">
           <SectionHeading
             eyebrow="FAQ"
-            title="Common questions before you reach out."
-            description="A quick answer to the timing, customization, delivery, and planning questions that come up most often."
+            title="Questions I get most."
           />
-          <div className="space-y-4">
+          <div className="divide-y divide-charcoal/10">
             {content.faq.map((item) => (
-              <article
-                key={item.question}
-                className="luxury-panel rounded-[1.75rem] px-6 py-6"
-              >
+              <article key={item.question} className="py-5 first:pt-0">
                 <h3 className="text-lg font-medium text-charcoal">{item.question}</h3>
-                <p className="mt-3 text-sm leading-7 text-charcoal/68">{item.answer}</p>
+                <p className="mt-2 text-base leading-7 text-charcoal/76">{item.answer}</p>
               </article>
             ))}
           </div>
         </div>
       </section>
 
+      {review ? (
+        <section className="section-shell pb-16 md:pb-20">
+          <figure className="max-w-3xl border-l border-gold/60 pl-5">
+            <blockquote className="font-serif text-2xl leading-snug text-charcoal sm:text-3xl">
+              &ldquo;{review.quote}&rdquo;
+            </blockquote>
+            <figcaption className="mt-4 text-sm text-charcoal/70">
+              <span className="font-semibold text-charcoal">{review.name}</span> · {review.context}
+            </figcaption>
+          </figure>
+        </section>
+      ) : null}
+
       <InquiryCta
         slug={content.slug}
         title={content.finalCtaTitle ?? `Ready to inquire about ${content.shortTitle.toLowerCase()}?`}
-        description="Share your date, dessert needs, and design direction, and I'll guide the next steps."
+        description="Tell me the date and what you have in mind. I usually reply within 24 to 48 hours."
         showEyebrow={false}
         showSubtext={false}
         showUrgencyNote={false}

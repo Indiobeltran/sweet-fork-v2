@@ -30,6 +30,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
       <main id="site-main">{children}</main>
       <SiteFooter
         legalLinks={chrome.footerLegalLinks}
+        navigation={[...chrome.primaryNavigation, ...chrome.secondaryNavigation].filter((item) => item.href !== "/")}
         site={chrome.site}
       />
       <BackToTopButton />

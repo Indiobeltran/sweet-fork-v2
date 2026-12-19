@@ -153,9 +153,11 @@ export function SiteHeader({
         </Link>
 
         <nav className="hidden items-center rounded-full border border-charcoal/7 bg-white/76 p-1 shadow-[0_12px_36px_rgba(44,36,27,0.055)] lg:flex">
-          {primaryNavigation.map((item) => (
-            <NavLink key={item.href} href={item.href} label={item.label} pathname={pathname} />
-          ))}
+          {primaryNavigation
+            .filter((item) => item.href !== "/")
+            .map((item) => (
+              <NavLink key={item.href} href={item.href} label={item.label} pathname={pathname} />
+            ))}
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">

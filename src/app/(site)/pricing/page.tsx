@@ -25,7 +25,7 @@ export default async function PricingPage() {
         title="Pricing Guide"
         description="I quote every order individually, but these starting prices help you plan before you request a quote."
         accent="These starting prices help you plan. Your final quote reflects guest count, design details, and pickup or delivery needs."
-        quoteNote="I quote every order around the date, guest count, design direction, and pickup or delivery needs."
+        quoteNote="Every order is quoted for its date, guest count, design, and pickup or delivery."
         cta={defaultCta}
       />
 
@@ -42,10 +42,10 @@ export default async function PricingPage() {
           <div className="space-y-5">
             <p className="eyebrow-label">Starting prices</p>
             <h2 className="font-serif text-5xl leading-[0.92] tracking-[-0.05em] text-charcoal">
-              Custom work starts with a baseline, then becomes more specific from there.
+              Starting prices for each dessert.
             </h2>
             <p className="text-base leading-8 text-charcoal/68">
-              I shape each quote around quantity, servings, finish complexity, delivery, and event scope. The guide below gives you a helpful starting point before I prepare a custom quote.
+              Your quote depends on quantity, servings, how detailed the design is, and delivery. These are the prices each one starts at.
             </p>
           </div>
 
@@ -136,8 +136,8 @@ export default async function PricingPage() {
 
       <InquiryCta
         eyebrow="Small-batch availability"
-        title="Ready for a quote tailored to your event?"
-        description="Tell me about your event, and I'll confirm fit, timing, and next steps in your quote."
+        title="Want an exact price for your order?"
+        description="Tell me the date and what you have in mind, and I'll send a quote."
         urgencyNote="I take a limited number of orders each week so every cake gets my full attention."
         showSubtext={false}
       />
