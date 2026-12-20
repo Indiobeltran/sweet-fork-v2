@@ -19,6 +19,7 @@ import {
   type PaletteState,
 } from "@/components/inquiry/wizard-state";
 import { V4FieldLabel, V4InlineError } from "@/components/inquiry/wizard-v4-field";
+import { isNearLimit } from "@/components/inquiry/wizard-v4-helpers";
 import { MAX_COLOR_PALETTE_LENGTH } from "@/lib/validations/inquiry-limits";
 import { cn } from "@/lib/utils";
 
@@ -87,6 +88,7 @@ export function ColorPaletteSelectorV4({
   const detailsId = `${idPrefix}-palette-details`;
   const selectedNoPreference = state.selectedValues.includes("no-preference");
   const count = value?.length ?? 0;
+  const showCount = isNearLimit(count, maxLength);
   const lengthError =
     count > maxLength
       ? `Please shorten the palette to ${maxLength} characters, including selected color names.`
@@ -128,7 +130,7 @@ export function ColorPaletteSelectorV4({
       <div
         role="group"
         aria-labelledby={`${idPrefix}-palette-label`}
-        aria-describedby={getDescribedBy(helpId, countId, displayedError && errorId)}
+        aria-describedby={getDescribedBy(helpId, showCount && countId, displayedError && errorId)}
         className={cn(
           "flex flex-wrap gap-2 sm:rounded-[1.35rem] sm:border sm:border-charcoal/8 sm:bg-cream/40 sm:p-2.5",
           displayedError && "sm:border-rose-300 sm:bg-rose-50/70",
@@ -200,12 +202,14 @@ export function ColorPaletteSelectorV4({
             getFieldErrorClass(displayedError),
           )}
           disabled={selectedNoPreference}
-          aria-describedby={getDescribedBy(helpId, countId, displayedError && errorId)}
+          aria-describedby={getDescribedBy(helpId, showCount && countId, displayedError && errorId)}
           aria-invalid={Boolean(displayedError)}
         />
-        <p id={countId} className="mt-2 text-[13px] leading-6 text-charcoal/65">
-          {count} of {maxLength} characters, including selected color names. Longer design ideas belong in the inspiration notes.
-        </p>
+        {showCount ? (
+          <p id={countId} className="mt-2 text-[13px] leading-6 text-charcoal/65">
+            {count} of {maxLength} characters, including selected color names. Longer design ideas belong in the inspiration notes.
+          </p>
+        ) : null}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { serializeNetlifyFormsPayload, submitNetlifyFormsBridge } from "./netlif
 import {
   buildInquiryIntakeReview,
   buildInquirySubmissionMetadata,
+  type InquiryIntakeMode,
 } from "./intake-review";
 
 import {
@@ -144,6 +145,7 @@ async function cleanupFailedSubmission(
 export async function submitInquiry(
   rawValues: unknown,
   origin?: string,
+  context: { intakeMode?: InquiryIntakeMode; secondsToSend?: number | null } = {},
 ): Promise<InquirySubmissionResult> {
   const values = normalizeInquiryFormValues(rawValues);
   const parsed = inquirySchema.safeParse(values);
@@ -208,6 +210,7 @@ export async function submitInquiry(
         referenceCode,
         signals,
         intakeReview,
+        ...context,
       }),
     };
 

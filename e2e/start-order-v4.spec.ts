@@ -488,7 +488,24 @@ test.describe("v4 wizard: review", () => {
 
     const review = page.locator("section[aria-labelledby='v4-review-heading']");
     await expect(review).toContainText("2 tiers · Round · Buttercream");
-    await expect(review).toContainText(note);
+    // Contact details and the note are not repeated in the summary: their fields sit right below it.
+    await expect(review).not.toContainText("Add below");
+    await expect(review).not.toContainText("Not added");
+    await expect(page.locator("#v4-additional-note")).toHaveValue(note);
     await expect(await stepStatus(page)).toContainText("Ready to send.");
+  });
+});
+
+test.describe("v4 wizard: character counters", () => {
+  test("stay hidden until the customer is close to the limit", async ({ page }) => {
+    await openWizard(page);
+    await completeStep1(page);
+    await completeStep2(page);
+    await completeStep3(page);
+
+    await expect(page.getByText(/of 1200 characters/)).toHaveCount(0);
+    await expect(page.getByText(/of 160 characters/)).toHaveCount(0);
+    await page.locator("#v4-inspiration-text").fill("x".repeat(1000));
+    await expect(page.getByText("1000 of 1200 characters.")).toBeVisible();
   });
 });

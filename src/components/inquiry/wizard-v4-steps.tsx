@@ -25,6 +25,7 @@ import {
   MAX_VENUE_ADDRESS_LENGTH,
   TIME_WINDOW_OPTIONS,
   formatV4CakeDetails,
+  isNearLimit,
   getAdditionalNotesRemainingLength,
   getLeadTimeNotice,
   getV4BudgetGuidance,
@@ -149,7 +150,7 @@ export function isV4OrderItemReady(item: InquiryProductItem): boolean {
   }
 }
 
-function ChoiceChip({
+export function ChoiceChip({
   active,
   children,
   onClick,
@@ -619,8 +620,7 @@ export function EventDetailsStepV4({
           id="v4-fulfillment-help"
           className="text-[13px] leading-5 text-charcoal/65 sm:text-sm sm:leading-6"
         >
-          Pickup is in Centerville, with details shared after booking. I deliver across
-          Davis County, Salt Lake County, and nearby Weber County.
+          Pickup is in Centerville. I deliver across Davis, Salt Lake, and nearby Weber County.
         </p>
         <div
           role="group"
@@ -895,7 +895,7 @@ export function EventDetailsStepV4({
                 }
                 className="w-full px-3 sm:w-auto sm:px-4"
               >
-                {option.label}
+                {option.short}
               </ChoiceChip>
             );
           })}
@@ -1799,6 +1799,7 @@ export function StyleInspirationStepV4({
   onLogisticsChange: (patch: Partial<WizardV4Logistics>) => void;
   onBlurValidate: (event?: FocusEvent<HTMLElement>) => void;
 }) {
+  const showInspirationTextCount = isNearLimit(values.inspirationText?.length ?? 0, MAX_INSPIRATION_NOTES_LENGTH);
   return (
     <div className="space-y-6 sm:space-y-7">
       <p className="text-[13px] leading-[1.35] text-charcoal/70 sm:text-sm sm:leading-6">
@@ -1809,7 +1810,7 @@ export function StyleInspirationStepV4({
       <ColorPaletteSelectorV4
         idPrefix="overall"
         label="Colors for your whole order (optional)"
-        helperText="Pick the colors for everything you're ordering. If you set colors for a single item in Customize Items, I'll use those for that item. Choose No preference if you'd like me to guide the palette."
+        helperText="Pick colors for the whole order, or choose No preference and I'll guide you."
         value={values.colorPalette}
         onChange={(nextValue) => onFieldChange("colorPalette", nextValue)}
         fieldRef={registerFieldRef("colorPalette")}
@@ -1886,17 +1887,19 @@ export function StyleInspirationStepV4({
           )}
           aria-invalid={Boolean(errors.inspirationText)}
           aria-describedby={getDescribedBy(
-            "v4-inspiration-text-count",
+            showInspirationTextCount && "v4-inspiration-text-count",
             errors.inspirationText && getErrorDescriptionId("inspirationText"),
           )}
         />
-        <p
-          id="v4-inspiration-text-count"
-          className="text-[13px] leading-5 text-charcoal/65"
-        >
-          {values.inspirationText?.length ?? 0} of {MAX_INSPIRATION_NOTES_LENGTH}{" "}
-          characters.
-        </p>
+        {showInspirationTextCount ? (
+          <p
+            id="v4-inspiration-text-count"
+            className="text-[13px] leading-5 text-charcoal/65"
+          >
+            {values.inspirationText?.length ?? 0} of {MAX_INSPIRATION_NOTES_LENGTH}{" "}
+            characters.
+          </p>
+        ) : null}
         <V4InlineError
           id={getErrorDescriptionId("inspirationText")}
           message={errors.inspirationText}
@@ -2062,17 +2065,6 @@ export function ReviewSubmitStepV4({
   const [noteOpen, setNoteOpen] = useState(() =>
     Boolean(freeTextNote.trim() || errors.additionalNotes),
   );
-  // The review shows the whole note, copied when the customer leaves the note field rather than
-  // on every keystroke, so the summary above never grows (and shifts the field) while they type.
-  const [reviewNote, setReviewNote] = useState(freeTextNote);
-  useEffect(() => {
-    if (
-      typeof document === "undefined" ||
-      document.activeElement?.id !== "v4-additional-note"
-    ) {
-      setReviewNote(freeTextNote);
-    }
-  }, [freeTextNote]);
   const [mobileNextStepsOpen, setMobileNextStepsOpen] = useState(false);
 
   const remainingInfo = getAdditionalNotesRemainingLength(
@@ -2083,6 +2075,7 @@ export function ReviewSubmitStepV4({
     0,
     remainingInfo.maxFreeTextLength - freeTextNote.length,
   );
+  const showNoteCount = isNearLimit(freeTextNote.length, remainingInfo.maxFreeTextLength);
   const showOverflowWarning =
     remainingInfo.structuredOverflow ||
     freeTextNote.length > remainingInfo.maxFreeTextLength;
@@ -2105,7 +2098,7 @@ export function ReviewSubmitStepV4({
   const emailHelpText =
     values.preferredContact === "email"
       ? "I'll email your quote here."
-      : "For your receipt and order details.";
+      : "For your quote and order details.";
 
   return (
     <div className="space-y-6 sm:space-y-7">
@@ -2276,50 +2269,6 @@ export function ReviewSubmitStepV4({
                 </span>
               </div>
             ) : null}
-          </ReviewCardV4>
-
-          <ReviewCardV4
-            title="Your contact details"
-            actions={
-              <button
-                type="button"
-                onClick={() => {
-                  const field = document.getElementById("v4-customer-name");
-                  field?.focus({ preventScroll: true });
-                  field?.scrollIntoView({ behavior: "smooth", block: "center" });
-                }}
-                aria-label="Edit contact details"
-                className={REVIEW_EDIT_CLASS}
-              >
-                Edit
-              </button>
-            }
-          >
-            <ReviewLineV4 label="Name" stacked singleLine>
-              {values.customerName.trim() || "Add below"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Phone" stacked singleLine>
-              {values.customerPhone.trim() || "Add below"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Email" stacked singleLine>
-              {values.customerEmail.trim() || "Add below"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Instagram" stacked singleLine>
-              {values.instagramHandle?.trim() || "Not added"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Quote via" stacked singleLine>
-              {values.preferredContact === "text"
-                ? "Text"
-                : values.preferredContact === "email"
-                  ? "Email"
-                  : "Phone call"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Found me via" stacked singleLine>
-              {values.howDidYouHear?.trim() || "Not added"}
-            </ReviewLineV4>
-            <ReviewLineV4 label="Note" stacked preserveLines>
-              {reviewNote.trim() || "Not added"}
-            </ReviewLineV4>
           </ReviewCardV4>
         </div>
       </section>
@@ -2598,10 +2547,7 @@ export function ReviewSubmitStepV4({
               value={freeTextNote}
               maxLength={Math.max(0, remainingInfo.maxFreeTextLength)}
               onChange={(event) => onFreeTextNoteChange(event.target.value)}
-              onBlur={(event) => {
-                setReviewNote(event.currentTarget.value);
-                onBlurValidate(event);
-              }}
+              onBlur={onBlurValidate}
               placeholder="Anything else I should know?"
               className={cn(
                 "min-h-[104px] scroll-mb-28 text-base",
@@ -2609,16 +2555,18 @@ export function ReviewSubmitStepV4({
               )}
               aria-invalid={Boolean(errors.additionalNotes || showOverflowWarning)}
               aria-describedby={getDescribedBy(
-                "v4-additional-note-count",
+                showNoteCount && "v4-additional-note-count",
                 errors.additionalNotes && getErrorDescriptionId("additionalNotes"),
               )}
             />
-            <p
-              id="v4-additional-note-count"
-              className="text-[13px] leading-5 text-charcoal/65"
-            >
-              {remainingChars} characters remaining.
-            </p>
+            {showNoteCount ? (
+              <p
+                id="v4-additional-note-count"
+                className="text-[13px] leading-5 text-charcoal/65"
+              >
+                {remainingChars} characters remaining.
+              </p>
+            ) : null}
             {showOverflowWarning ? (
               <p role="alert" className="text-sm text-amber-800">
                 Please shorten your note so it can be included.
@@ -2743,7 +2691,7 @@ export function WizardV4Sidebar({
             }
           />
           <StatRow
-            label="Fulfillment"
+            label="Pickup or delivery"
             value={
               values.fulfillmentMethod === "delivery"
                 ? `Delivery${values.deliveryZip ? ` (${values.deliveryZip})` : ""}`

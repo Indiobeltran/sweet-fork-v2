@@ -128,9 +128,16 @@ const adminSettingDefinitions: AdminSettingDefinition[] = [
         helpText: "Leave this on so clients can share publicly accessible Pinterest, Instagram, Google Drive, Dropbox, bakery-site, and other reference links.",
         type: "boolean",
       },
+      {
+        key: "describeEnabled",
+        label: "Let customers describe their order in their own words",
+        helpText: "Shows the \"Describe your order\" option on Start Order where it is switched on for that site version (today: preview links only). Turn this off to hide it everywhere at once.",
+        type: "boolean",
+      },
     ],
     fallback: {
       linkFallbackEnabled: defaultInquiryFeatureFlags.linkFallbackEnabled,
+      describeEnabled: false,
     },
   },
   {

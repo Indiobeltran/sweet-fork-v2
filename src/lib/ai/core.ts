@@ -7,12 +7,22 @@ export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
 
 export type AiImage = { data: string; mediaType: "image/jpeg" | "image/png" | "image/webp" };
 
+/** Gemini thinking: a token budget (0 turns it off where the model allows) or a named level. */
+export type GeminiThinking = { budget: number } | { level: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" };
+
 export type AiJsonRequest = {
   images?: AiImage[];
   schema: Record<string, unknown>;
   system: string;
   user: string;
+  /** Optional per-call limits. Leaving them out keeps the shared defaults. */
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  /** Gemini only: a separate key, a model chain, or a thinking setting for this call. */
+  gemini?: { apiKey?: string; models?: string[]; thinking?: GeminiThinking; thinkingByModel?: Record<string, GeminiThinking> };
 };
+
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8000;
 
 export type AiJsonResult =
   | { ok: true; data: unknown; inputTokens: number; model: string; outputTokens: number }
@@ -77,6 +87,39 @@ export async function runWithModelFallback<T>(models: string[], call: (model: st
   }
 
   throw lastError;
+}
+
+/**
+ * The generateContent parameters for one structured-output call. Shared by the
+ * provider and the offline eval script, so a benchmark runs the exact request
+ * production sends.
+ */
+export function buildGeminiGenerateParams(model: string, input: AiJsonRequest, abortSignal?: AbortSignal) {
+  // Models differ in which levels they accept (Hydrogen rejects MINIMAL), so a per-model setting wins.
+  const thinking = input.gemini?.thinkingByModel?.[model] ?? input.gemini?.thinking;
+
+  return {
+    config: {
+      abortSignal,
+      maxOutputTokens: input.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      responseJsonSchema: input.schema,
+      responseMimeType: "application/json",
+      systemInstruction: input.system,
+      ...(thinking
+        ? { thinkingConfig: "budget" in thinking ? { thinkingBudget: thinking.budget } : { thinkingLevel: thinking.level } }
+        : {}),
+    },
+    contents: [
+      {
+        parts: [
+          ...(input.images ?? []).map((image) => ({ inlineData: { data: image.data, mimeType: image.mediaType } })),
+          { text: input.user },
+        ],
+        role: "user",
+      },
+    ],
+    model,
+  };
 }
 
 /** The parts of a Gemini generateContent response this app reads. */

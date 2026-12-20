@@ -1,6 +1,7 @@
 import { StartOrderWizard } from "@/components/inquiry/start-order-wizard";
 import { StartOrderWizardV4 } from "@/components/inquiry/start-order-wizard-v4";
 import { getStartOrderPageData } from "@/lib/inquiries/catalog";
+import { isDescribeIntakeEnabled } from "@/lib/inquiries/describe-flag";
 import { getGalleryInquiryContext } from "@/lib/inquiries/gallery-context";
 import { isInquiryWizardV4Enabled } from "@/lib/inquiries/wizard-flag";
 import { getGalleryItemsForPlacement } from "@/lib/site/marketing";
@@ -18,9 +19,10 @@ export async function generateMetadata() {
 export const dynamic = "force-dynamic";
 
 export default async function StartOrderPage() {
-  const [pageData, galleryItems] = await Promise.all([
+  const [pageData, galleryItems, describeEnabled] = await Promise.all([
     getStartOrderPageData(),
     getGalleryItemsForPlacement("gallery.grid"),
+    isDescribeIntakeEnabled(),
   ]);
   const galleryContexts = galleryItems.flatMap((item) => {
     const context = getGalleryInquiryContext(item);
@@ -32,7 +34,7 @@ export default async function StartOrderPage() {
   if (isInquiryWizardV4Enabled()) {
     return (
       <div className="pb-4 pt-0 sm:pb-6 sm:pt-8">
-        <StartOrderWizardV4 {...pageData} galleryContexts={galleryContexts} />
+        <StartOrderWizardV4 {...pageData} galleryContexts={galleryContexts} describeEnabled={describeEnabled} />
       </div>
     );
   }

@@ -2,6 +2,74 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - "Describe Your Order": Durable Limits and Intake Tracking (Production Blockers)
+
+### Status
+
+Accepted. Melissa approved the deploy-preview version at commit `783a096`; its wording, layout and behavior are unchanged. Production stays off; the PR stays a draft and unmerged.
+
+### Context
+
+The daily read limit (60) and the monthly token cap (2,000,000) lived in function memory, so a cold start reset them. Inquiries did not record whether "Describe your order" filled them, or how long they took to send. Deploy previews share the production database.
+
+### Options Considered
+
+- A new table or a Postgres function for atomic increments: needs a migration applied to the shared production database.
+- One `site_settings` row changed with a compare-and-swap on `updated_at` from app code: no migration, atomic enough, retries when two reads race.
+- Moving the per-IP limit too: would store IP addresses in the database. Not asked for.
+
+### Decision
+
+- One `site_settings` row, `inquiry.describe_usage` (`is_public: false`, read and written with the service-role client): `{ day, reads, month, tokens }` in business time (Mountain). Reads reset each day, tokens each month. The row is created by the first read; no migration and no seed row. Logic lives in `src/lib/inquiries/describe-usage.ts`.
+- Each read reserves a count first and refuses at 60 reads today or 2,000,000 tokens this month. Tokens are added after the call, including failed calls. If the counter cannot be read or written, there is no read and the customer goes back to the form with their note. The page also hides the option when the limits are spent or the counter cannot be read (`describe-flag.ts`).
+- The per-IP limit (6 per hour) stays in memory. It is a burst guard; the durable daily and monthly limits bound the cost.
+- `inquiries.metadata` gains `intakeMode` (`"describe"` when a read filled the form, otherwise `"form"`) and `secondsToSend` (server-computed from the form's start time; capped at 7 days). Keys follow the existing camelCase metadata keys. No new column and no migration.
+
+### Consequences
+
+- Preview and production share the counter, so preview reads count toward the live limits.
+- If adding a read's tokens fails after the read, that read's tokens go uncounted (logged).
+- `intakeMode` is lost if the customer reloads after a read (the draft does not store it), and a read that failed and fell back to the form counts as `"form"`.
+- `secondsToSend` counts from when the page opened, so a restored draft counts from the reload.
+- To turn the option on for the live site: set `NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED=true` for Production builds in Netlify, set `GEMINI_INQUIRY_API_KEY` for Production functions, redeploy production, and keep the Admin toggle on. The Admin toggle is already on in the shared row, so the build flag alone turns it on once the key is there.
+
+## 2026-12-19 - "In My Own Words" Phase 0b: Deploy-Preview Only, Model and Caps Locked
+
+- **Status**: Built on `claude/ai-inquiry-phase-0a` (draft PR to `main`). On for deploy previews only; production unchanged.
+- **Context**: The Phase 0a benchmark (40 synthetic notes x 2) met the bar with `gemini-helium` at MINIMAL thinking: median 1.3 s, p95 3.1 s, explicit and relative dates 100%, 0 invented values, 0 injection leaks, about $0.0045 per read. The owners approved it and asked for a preview to test on real phones with Melissa.
+- **Options considered**: Helium default thinking (7/80 failed, p95 8.7 s); lite models (fast but 82 to 87% on explicit dates and one invented count); a single thinking level for the chain (Hydrogen rejects MINIMAL).
+- **Decision**:
+  - Models: `gemini-helium` with MINIMAL thinking, `gemini-4-hydrogen` with LOW as fallback, via a new per-model `gemini.thinkingByModel` option. Both share one 8 s deadline.
+  - Monthly token cap raised from 500,000 to 2,000,000 tokens (about 850 reads, about $4 a month at most).
+  - Two gates, both required: `NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED=true` (set only in netlify.toml's deploy-preview context; `NEXT_PUBLIC_` so it is baked in at build, because netlify.toml variables do not reach functions at run time) and Admin → Settings → Inquiry feature flags → "Let customers describe their order in their own words" (`describeEnabled`). The page and `POST /api/inquiries/describe` read the flag row with the service-role client; a missing key, missing row or read error means off (default off).
+  - A separate key, `GEMINI_INQUIRY_API_KEY`. If it is blank the route answers "unavailable" and the customer gets the form with their note kept; it never falls back to the shared key or Claude.
+  - Route checks: allowed origin, 4 KB body, the 20 to 1,200 character note schema, 6 reads per IP per hour and 60 per day. Logs hold counts and drop reasons only, never the note.
+  - The UI on step 1 has two choices, "Step by step" (preselected) and "In my own words". Below the note box: a keyboard-mic tip and a small note linking to `/privacy#describe-note`. The quick check shows what was caught, the full date with its weekday, and at most 3 pre-written questions chosen by code (desserts, date, pickup or delivery, occasion, then flavors and time of day). The kitchen allergen disclosure shows when the helper filled allergy notes or the note contains an allergy word. "Looks right" fills the form, then runs the form's own checks: it lands on Review, or on the first step that still needs something. Every failure returns to the form with a calm message, and the note is kept as "In their words". 3 reads per page visit. Copy pass after owner feedback ("wordy", label unclear), same day: the choices are now "Fill out the form" (preselected) and "Describe your order" with a small sparkle icon (the owner asked for a "smart" cue; still no "AI" word on the order screen). On the describe screen the step tracker, the 20% bar and the required-fields line are hidden, because it is one box and not step 1 of 5. One sentence labels the box, the button reads "Fill in my form", and the top choice is the only way back (the second "step by step" link was removed; the typed note survives switching). The quick check is headed "Did I get this right?" with "Looks right" and "Edit my note". Second round, same day (owner: "less daunting, less scrolling"): one line under the choices, shown with the form only, says how they differ ("Go step by step, or describe your order and I'll fill in the form for you."); both labels stay on one line down to 320px; the example in the note box now covers two desserts with counts, the occasion, the date and pickup. **These classic-form trims are not behind the describe flag, so they reach the live form when this PR merges**: the "About 3 minutes…" line shows on step 1 only; the "Fields marked * are required" line is gone (each required field keeps its asterisk and the bottom bar lists what is still needed); the Review card no longer repeats contact details or the note (showing rows as they are filled would shift the fields while the customer types, so the block was removed); character counters show from 80% of the limit; step 2 time chips read "Morning / Midday / Afternoon / Evening" (the stored value and the label Melissa sees keep the hours); shorter pickup and colors helpers; email helper says "quote" instead of "receipt"; shorter confirmation opening and "Pickup or delivery" instead of "Fulfillment". Held for Melissa: removing "Budget flexibility" (changes what she collects) and renaming step titles (sent to analytics). Required fields, validation and submission are unchanged.
+  - The privacy section is rendered only when the build flag is on, so the live privacy page does not change.
+  - The Board's allergy word check now matches "allerg" (allergy, allergic, allergies).
+  - GA4: the `inquiry_assist` event, with `assist_action` (opened, read_ok, read_failed, applied, switched_to_form) and `fields_filled`. Never any text.
+- **Consequences**: The in-memory caps reset on a cold start (marked `shortcut:` in the route). **Before production is turned on**, the daily and 2,000,000-token monthly caps must move to one `site_settings` counter row, and `intake_mode` plus seconds-to-send must be stored in `inquiries.metadata` (Phase 1). Polish (same day): in describe mode the step title reads "Tell me about your order" ("Select Desserts" stays for Step by step). The privacy wording was checked against Google's Gemini API terms for paid services (effective March 23, 2026): no product improvement; kept for a limited time to catch misuse or meet legal requirements; may be processed in any country where Google has facilities.
+
+## 2026-12-19 - "In My Own Words" Inquiry Path: Design Locked, Phase 0a Only
+
+- **Status**: Accepted by the owners (Brandon, with Melissa's copy direction). Phase 0a built on `claude/ai-inquiry-phase-0a` (uncommitted); nothing customer-facing. Design: `docs/ai-inquiry-exploration.md`.
+- **Context**: New customers should be able to describe their event in their own words instead of only the five-step form, without making the request longer or riskier, and while Melissa still gets the details she needs to quote. Inquiry ≠ quote ≠ booked ≠ paid ≠ fulfilled.
+- **Options considered**: a fork screen before the wizard; a second door on the first wizard screen; a "fill this for me" helper inside each step; a chat assistant; a single note with AI sorting afterward (all compared in section 1 of the design doc).
+- **Decision**:
+  - Layout B: a second door ("In my own words" / "Step by step") on the first wizard screen, form preselected and unchanged. Describe → one AI read → quick check with at most 3 pre-written tap questions → the existing Review and send step. Any failure falls back to the form with the note kept.
+  - The AI only suggests values: list picks, strictly formatted numbers/dates/ZIPs, or the customer's own words. It writes no customer-facing text and never touches prices, availability, the calendar or the database. `/api/inquiries` and its validators stay the only write path.
+  - Gemini on the paid tier (billing reported enabled; re-check in AI Studio before Phase 0b). A separate Gemini key with a billing alert for the public route. Model chosen by the Phase 0a benchmark.
+  - Caps: 3 reads per visit, 6 per IP per hour, 60 per day, 500,000 tokens per month for the public route, counted in one `site_settings` row (no migration). Server env flag per deploy context plus an Admin toggle under "Inquiry feature flags".
+  - Voice: keyboard-microphone tip only in v1. No custom "Tap to talk" button and no `Permissions-Policy` change, so it works everywhere (including Instagram's in-app browser) with no permission prompts.
+  - Copy: warm, in Melissa's voice, no "AI" label on the order screen; a short Google/Gemini disclosure on the privacy page, linked from the small note under the box. Exact wording finalized with Melissa after the preview demo.
+  - Follow-ups: flavors then time of day as the optional questions; budget never asked; allergies never asked (captured if mentioned); no extra short-notice message on the quick check; Board view unchanged ("In their words" plus the existing checklist).
+  - Tracking: `intake_mode` and `inquiry_assist` in GA4 (lists and counts only); mode and seconds-to-send in `inquiries.metadata` in Phase 1. Rollout: everyone sees the second door with the form preselected; review at 6 weeks or 30 describe submissions.
+  - Phase 0a scope: `src/lib/inquiries/describe-intake.ts` (schema, prompt with a 35-day calendar, server checks), 40 synthetic test notes, `scripts/ai/describe-intake-eval.mjs`, and additive per-call options on the shared AI helper (`timeoutMs`, `maxOutputTokens`, `gemini.{apiKey,models,thinking}`, plus `buildGeminiGenerateParams` so the benchmark sends the exact production request). Defaults unchanged for the admin helpers.
+  - Date rule: "Saturday", "this Saturday" and "next Saturday" mean the first Saturday after today (the quick check always confirms the full date); a day or month-day with no year means its next occurrence; past, vague, conflicting or two-date notes leave the date empty.
+  - Allergies (accepted 2026-12-19, built in Phase 0b): the quick check shows the existing kitchen allergen disclosure line when the helper filled allergy notes or the note contains an allergy word; the Board's live allergy word check is widened to catch "allergic", "allergies" and similar forms.
+  - Phase 0b must read the on/off flag on the server with the service-role client and fail closed: `/start-order` reads `inquiry.flags` with the public client, and that row is not public, so the read silently returns defaults (this also means today's "Allow inspiration links" toggle never reaches the live form). A blank pinned Gemini key returns "not configured" instead of falling back to the shared key.
+- **Consequences**: No Phase 0b UI until the benchmark numbers are reviewed (bar: typical read about 3 to 4 s, p95 under 8 s, explicit dates 100%, zero invented values and zero injection leaks). The benchmark needs a real `GEMINI_API_KEY`; none is available locally. The parser drops anything that is not a list value, a valid date/ZIP/number, or text found in the note, so a manipulated model can only leave fields empty.
+
 ## 2026-12-19 - Public Reviews Are Static, And Photos Carry No Overlay Text
 
 - **Status**: Implemented on `claude/marketing-lead-polish`; PR opened to `main`.

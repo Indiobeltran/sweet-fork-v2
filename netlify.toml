@@ -38,6 +38,8 @@
 [context.deploy-preview.environment]
   NEXT_PUBLIC_DEPLOY_CONTEXT = "deploy-preview"
   NEXT_PUBLIC_GA_DEBUG_MODE = "true"
+  # "Describe your order" on /start-order: deploy previews only. Production leaves it unset (off).
+  NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED = "true"
 
 [context.branch-deploy.environment]
   NEXT_PUBLIC_DEPLOY_CONTEXT = "branch-deploy"

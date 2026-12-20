@@ -85,6 +85,7 @@ export const analyticsEventNames = [
   "inquiry_back_clicked",
   "inquiry_validation_error",
   "inquiry_submission_error",
+  "inquiry_assist",
   "generate_lead",
   "wedding_consultation_started",
   "contact_method_clicked",
@@ -93,6 +94,7 @@ export const analyticsEventNames = [
 export type AnalyticsEventName = (typeof analyticsEventNames)[number];
 
 export type AnalyticsParamKey =
+  | "assist_action"
   | "budget_bucket"
   | "contact_method"
   | "cta_location"
@@ -100,6 +102,7 @@ export type AnalyticsParamKey =
   | "error_category"
   | "error_code"
   | "field_id"
+  | "fields_filled"
   | "form_version"
   | "from_step_id"
   | "gallery_category"
@@ -184,7 +187,12 @@ declare global {
 }
 
 const analyticsEventNameSet = new Set<string>(analyticsEventNames);
+// "In my own words" steps: names and counts only, never the customer's words.
+export const inquiryAssistActions = ["opened", "read_ok", "read_failed", "applied", "switched_to_form"] as const;
+const inquiryAssistActionSet = new Set<string>(inquiryAssistActions);
+
 const allowedParamKeys = new Set<AnalyticsParamKey>([
+  "assist_action",
   "budget_bucket",
   "contact_method",
   "cta_location",
@@ -192,6 +200,7 @@ const allowedParamKeys = new Set<AnalyticsParamKey>([
   "error_category",
   "error_code",
   "field_id",
+  "fields_filled",
   "form_version",
   "from_step_id",
   "gallery_category",
@@ -717,6 +726,10 @@ export function buildAnalyticsEventPayload(
         key === "step_name" &&
         (typeof value !== "string" || !inquiryStepNameSet.has(value))
       ) {
+        return accumulator;
+      }
+
+      if (key === "assist_action" && (typeof value !== "string" || !inquiryAssistActionSet.has(value))) {
         return accumulator;
       }
 

@@ -385,6 +385,9 @@ export function buildInquiryIntakeReview(
   };
 }
 
+/** "describe" when a "Describe your order" read filled the form; anything else is the classic form. */
+export type InquiryIntakeMode = "form" | "describe";
+
 export function buildInquirySubmissionMetadata(params: {
   values: InquiryFormValues;
   referenceCode: string;
@@ -395,8 +398,10 @@ export function buildInquirySubmissionMetadata(params: {
     daysUntilEvent: number;
   };
   intakeReview: InquiryIntakeReview;
+  intakeMode?: InquiryIntakeMode;
+  secondsToSend?: number | null;
 }) {
-  const { values, referenceCode, signals, intakeReview } = params;
+  const { values, referenceCode, signals, intakeReview, intakeMode = "form", secondsToSend = null } = params;
 
   return {
     source: "start-order-wizard",
@@ -409,5 +414,7 @@ export function buildInquirySubmissionMetadata(params: {
     placeholderSignals: signals,
     linkCount: values.inspirationLinks.length,
     intakeReview,
+    intakeMode,
+    secondsToSend,
   };
 }

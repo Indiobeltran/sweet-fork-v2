@@ -25,7 +25,9 @@ const product_prices = products.flatMap((p) => [
   { id: `${p.id}-d`, product_id: p.id, price_kind: "delivery-add-on", label: "Delivery", minimum_amount: 15, maximum_amount: 50,
     notes: null, unit_label: null, is_active: true, effective_from: "2026-04-08", effective_to: null },
 ]);
-const tables = { products, product_prices };
+// The "Describe your order" kill switch, on (read server-side with the service-role key).
+const site_settings = [{ setting_key: "inquiry.flags", value_json: { linkFallbackEnabled: true, describeEnabled: true } }];
+const tables = { products, product_prices, site_settings };
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   res.setHeader("content-type", "application/json");

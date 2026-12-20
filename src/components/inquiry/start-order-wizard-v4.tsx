@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, ArrowRight, Check, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, LoaderCircle, Sparkles, X } from "lucide-react";
 
 import {
   CustomizeItemsStepV4,
@@ -35,6 +35,7 @@ import {
   isErrorForStepIdV4,
   isPreviewDryRunSubmissionResponse,
   readStoredWizardDraftV2,
+  serializeFlavorNotes,
   submitWizardV4InquiryRequest,
   validateWizardV4Step,
   writeStoredWizardDraftV2,
@@ -46,6 +47,7 @@ import {
   getSafeSubmissionErrorMessage,
   type ErrorMap,
 } from "@/components/inquiry/wizard-helpers";
+import { DescribeIntakePanel, trackDescribeAssist } from "@/components/inquiry/describe-intake-panel";
 import { isEditableFormTarget } from "@/components/inquiry/wizard-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,6 +86,7 @@ import {
   readGalleryInquirySelection,
   type GalleryInquiryContext,
 } from "@/lib/inquiries/gallery-context";
+import type { DescribeIntakeFields } from "@/lib/inquiries/describe-intake";
 import type { InquiryCatalogItem } from "@/lib/inquiries/types";
 import { cn, formatDate } from "@/lib/utils";
 import {
@@ -104,7 +107,19 @@ export type StartOrderWizardProps = {
   submissionAvailable: boolean;
   submissionUnavailableMessage?: string;
   galleryContexts: GalleryInquiryContext[];
+  /** Shows the "Describe your order" choice on the first step (server-checked flag). */
+  describeEnabled?: boolean;
 };
+
+// Where each dessert's count lives in the v4 form.
+const V4_COUNT_FIELD = {
+  "custom-cake": "servings",
+  "wedding-cake": "weddingServings",
+  cupcakes: "cupcakeCount",
+  "sugar-cookies": "cookieCount",
+  macarons: "macaronCount",
+  "diy-kit": "kitCount",
+} as const satisfies Record<ProductType, keyof InquiryProductItem>;
 
 function createDefaultV4InquiryItem(
   productType: ProductType,
@@ -160,8 +175,11 @@ export function StartOrderWizardV4({
   submissionAvailable,
   submissionUnavailableMessage,
   galleryContexts,
+  describeEnabled = false,
 }: StartOrderWizardProps) {
   const startedAtRef = useRef<number>(0);
+  // True once a "Describe your order" read filled the form; saved with the inquiry as intakeMode.
+  const describeAppliedRef = useRef(false);
   const [currentStepId, setCurrentStepId] =
     useState<InquiryWizardV4StepId>("select_desserts");
   const [completedStepIds, setCompletedStepIds] = useState<
@@ -174,6 +192,10 @@ export function StartOrderWizardV4({
     createEmptyWizardV4Logistics,
   );
   const [freeTextNote, setFreeTextNote] = useState("");
+  const [intakeMode, setIntakeMode] = useState<"form" | "describe">("form");
+  const [describeMessage, setDescribeMessage] = useState("");
+  const [describeNote, setDescribeNote] = useState("");
+  const [describeJumpPending, setDescribeJumpPending] = useState(false);
   const [expandedItems, setExpandedItems] = useState<
     Partial<Record<ProductType, boolean>>
   >({});
@@ -229,8 +251,11 @@ export function StartOrderWizardV4({
 
   const minimumEventDate = getMinimumInquiryDate();
   const currentStepIndex = getStepIndexByIdV4(currentStepId);
-  const currentStepTitle = inquiryStepTitlesV4[currentStepIndex];
-  const currentStepDescription = inquiryStepDescriptionsV4[currentStepIndex];
+  const describeActive = describeEnabled && currentStepId === "select_desserts" && intakeMode === "describe";
+  const currentStepTitle = describeActive ? "Tell me about your order" : inquiryStepTitlesV4[currentStepIndex];
+  const currentStepDescription = describeActive
+    ? "Describe it and I'll fill in the form for you to check."
+    : inquiryStepDescriptionsV4[currentStepIndex];
   // Progress reflects the step on screen (recomputed after Back), so Review reads 100%.
   const progressPercentage = Math.round(
     ((currentStepIndex + 1) / INQUIRY_STEP_ORDER_V4.length) * 100,
@@ -1210,6 +1235,10 @@ export function StartOrderWizardV4({
     setValues(createInitialWizardV4Values());
     setLogistics(createEmptyWizardV4Logistics());
     setFreeTextNote("");
+    setDescribeNote("");
+    setDescribeMessage("");
+    setIntakeMode("form");
+    describeAppliedRef.current = false;
     setErrors({});
     setRevealedErrorKeys(new Set());
     setLiveErrorMessage("");
@@ -1229,6 +1258,64 @@ export function StartOrderWizardV4({
       focusActiveStepHeading();
     }, 60);
   };
+
+  const applyDescribedIntake = (fields: DescribeIntakeFields, note: string) => {
+    trackInquiryStarted();
+    const orderItems = fields.items
+      .map((item) => ({
+        ...createDefaultV4InquiryItem(item.productType),
+        ...(item.count ? { [V4_COUNT_FIELD[item.productType]]: item.count } : {}),
+        ...(item.flavors.length ? { flavorNotes: serializeFlavorNotes([], item.flavors.join(", ")) } : {}),
+      }))
+      .sort(
+        (left, right) =>
+          catalog.findIndex((entry) => entry.productType === left.productType) -
+          catalog.findIndex((entry) => entry.productType === right.productType),
+      );
+
+    setValues((current) => ({
+      ...current,
+      eventType: fields.eventType ?? current.eventType,
+      eventDate: fields.eventDate ?? current.eventDate,
+      guestCount: fields.guestCount ?? current.guestCount,
+      fulfillmentMethod: fields.fulfillmentMethod ?? current.fulfillmentMethod,
+      deliveryZip: fields.deliveryZip ?? current.deliveryZip,
+      budgetRange: fields.budgetRange ?? current.budgetRange,
+      colorPalette: fields.colorPalette ?? current.colorPalette,
+      inspirationText: fields.inspirationText ?? current.inspirationText,
+      orderItems: orderItems.length > 0 ? orderItems : current.orderItems,
+    }));
+    setLogistics((current) => ({
+      ...current,
+      timeWindow: fields.timeWindow ?? current.timeWindow,
+      venueAddress: fields.venueAddress ?? current.venueAddress,
+      allergyNotes: fields.allergyNotes ?? current.allergyNotes,
+    }));
+    // The customer's own words show on the Board as "In their words".
+    setFreeTextNote(note);
+    setDescribeMessage("");
+    setIntakeMode("form");
+    describeAppliedRef.current = true;
+    setDescribeJumpPending(true);
+  };
+
+  // A read that did not work: the form takes over and the note rides along to the last step.
+  const switchToForm = (note: string, message: string) => {
+    setFreeTextNote(note);
+    setDescribeMessage(message);
+    setIntakeMode("form");
+  };
+
+  // Runs after the applied answers are in state, so the jump validates them: it stops on the
+  // first step that still needs something, or lands on Review.
+  useEffect(() => {
+    if (!describeJumpPending) {
+      return;
+    }
+    setDescribeJumpPending(false);
+    goToStepById("review_submit");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goToStepById is rebuilt every render; this must run once per apply.
+  }, [describeJumpPending]);
 
   const addGalleryInspiration = () => {
     if (!galleryContext) {
@@ -1406,6 +1493,7 @@ export function StartOrderWizardV4({
         honeypotValue,
         startedAt: startedAtRef.current || Date.now(),
         values: built.values,
+        intakeMode: describeAppliedRef.current ? "describe" : "form",
       });
 
       emitGenerateLeadAfterPersistence({
@@ -1453,7 +1541,6 @@ export function StartOrderWizardV4({
   if (submissionResult) {
     const confirmedValues = builtPreview.values;
     const isPreviewDryRun = isPreviewDryRunSubmissionResponse(submissionResult);
-    const confirmedSelectionCount = confirmedValues.orderItems.length;
     return (
       <section ref={successTopRef} className="section-shell pb-2 pt-4 sm:pt-6 lg:pb-12">
         <div className="grain-surface overflow-hidden rounded-[2rem] border border-charcoal/10 bg-white p-6 shadow-soft sm:rounded-[2.4rem] sm:p-10 lg:p-12">
@@ -1479,15 +1566,11 @@ export function StartOrderWizardV4({
                 Your celebration details are in.
               </h1>
               <p className="max-w-2xl text-base leading-7 text-charcoal/74">
-                Your request was received under{" "}
+                Got it. Your request number is{" "}
                 <span className="font-semibold text-charcoal">
                   {submissionResult.referenceCode}
                 </span>
-                . I&apos;ll review your {confirmedSelectionCount}{" "}
-                dessert {confirmedSelectionCount === 1 ? "selection" : "selections"}{" "}
-                for {confirmedValues.fulfillmentMethod === "delivery" ? "delivery" : "pickup"},
-                along with your event timing and style details, and reply within
-                24 to 48 hours with a tailored quote.
+                . I&apos;ll reply within 24 to 48 hours with your quote.
               </p>
               <p className="rounded-[1.25rem] border border-charcoal/10 bg-cream/60 px-4 py-3 text-sm leading-6 text-charcoal/80">
                 Inspiration photos? Hold onto them. You can send them after I reply.
@@ -1524,7 +1607,7 @@ export function StartOrderWizardV4({
               </div>
               <div className="rounded-[1.5rem] border border-charcoal/8 bg-cream/70 p-4 sm:p-5">
                 <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-charcoal/60">
-                  Fulfillment
+                  Pickup or delivery
                 </p>
                 <p className="mt-2 text-lg font-medium text-charcoal">
                   {confirmedValues.fulfillmentMethod === "delivery"
@@ -1594,7 +1677,11 @@ export function StartOrderWizardV4({
             {/* Compact Wizard Header */}
             <div className="border-b border-charcoal/8 bg-cream/65 px-3.5 pb-2 pt-1.5 sm:px-8 sm:py-6">
               <p className="sr-only" aria-live="polite">
-                Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
+                {describeActive ? null : (
+                  <>
+                    Step {currentStepIndex + 1} of {INQUIRY_STEP_ORDER_V4.length}:{" "}
+                  </>
+                )}
                 {currentStepTitle}. {currentStepDescription}
               </p>
 
@@ -1615,13 +1702,16 @@ export function StartOrderWizardV4({
                 ) : null}
               </div>
 
-              <p className="mt-0.5 text-[13px] leading-[1.3] text-charcoal/70 sm:mt-1.5 sm:text-sm sm:leading-6">
-                About 3 minutes. I reply within 24 to 48 hours with a tailored
-                quote.
-              </p>
+              {currentStepIndex === 0 ? (
+                <p className="mt-0.5 text-[13px] leading-[1.3] text-charcoal/70 sm:mt-1.5 sm:text-sm sm:leading-6">
+                  About 3 minutes. I reply within 24 to 48 hours with a tailored
+                  quote.
+                </p>
+              ) : null}
 
-              {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step) */}
-              <div className="mt-2 lg:hidden">
+              {/* Mobile 5-segment tracker (display only; use Back or Edit to revisit a step).
+                  Hidden on the describe screen: it is one box, not step 1 of 5. */}
+              <div className={cn("mt-2 lg:hidden", describeActive && "hidden")}>
                 <div className="flex items-center justify-between gap-2">
                   <h2
                     ref={mobileStepHeadingRef}
@@ -1667,17 +1757,10 @@ export function StartOrderWizardV4({
                     );
                   })}
                 </div>
-                <p className="mt-1.5 text-[13px] leading-[1.3] text-charcoal/65">
-                  Fields marked{" "}
-                  <span className="font-medium text-rose-700" aria-label="required">
-                    *
-                  </span>{" "}
-                  are required. Everything else is optional.
-                </p>
               </div>
 
               {/* Desktop horizontal stepper */}
-              <div className="mt-5 hidden space-y-4 lg:block">
+              <div className={cn("mt-5 hidden space-y-4", !describeActive && "lg:block")}>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[13px] font-medium text-charcoal/65">
                     <span>
@@ -1771,16 +1854,6 @@ export function StartOrderWizardV4({
                   >
                     {currentStepTitle}
                   </h2>
-                  <p className="text-[13px] text-charcoal/65">
-                    Fields marked{" "}
-                    <span
-                      className="font-medium text-rose-700"
-                      aria-label="required"
-                    >
-                      *
-                    </span>{" "}
-                    are required. Everything else is optional.
-                  </p>
                 </div>
               </div>
             </div>
@@ -1897,7 +1970,66 @@ export function StartOrderWizardV4({
                 />
               </div>
 
-              {currentStepId === "select_desserts" ? (
+              {describeEnabled && currentStepId === "select_desserts" ? (
+                <div className="mb-4 sm:mb-5">
+                  <div
+                    role="group"
+                    aria-label="How would you like to start?"
+                    aria-describedby={intakeMode === "form" ? "v4-intake-choice-help" : undefined}
+                    className="flex rounded-full border border-charcoal/12 bg-cream/50 p-1 sm:inline-flex"
+                  >
+                    {(
+                      [
+                        ["form", "Fill out the form"],
+                        ["describe", "Describe your order"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={intakeMode === mode}
+                        onClick={() => {
+                          if (mode === "form" && intakeMode === "describe") {
+                            trackDescribeAssist("switched_to_form");
+                          }
+                          setDescribeMessage("");
+                          setIntakeMode(mode);
+                        }}
+                        className={cn(
+                          "inline-flex min-h-[44px] flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium transition min-[360px]:px-2.5 min-[360px]:text-[13px] min-[380px]:text-sm sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold/60",
+                          intakeMode === mode ? "bg-charcoal text-ivory shadow-soft" : "text-charcoal/75 hover:text-charcoal",
+                        )}
+                      >
+                        {/* The sparkle hints "the smart way" without a tech label on the order screen. */}
+                        {mode === "describe" ? <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-gold" /> : null}
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {/* The describe screen's own label says what it does, so the line shows with the form only. */}
+                  {intakeMode === "form" ? (
+                    <p id="v4-intake-choice-help" className="mt-2 text-[13px] leading-5 text-charcoal/70 sm:text-sm">
+                      Go step by step, or describe your order and I&apos;ll fill in the form for you.
+                    </p>
+                  ) : null}
+                  {describeMessage && intakeMode === "form" ? (
+                    <p role="status" className="mt-2 text-[13px] leading-5 text-charcoal/75 sm:text-sm">
+                      {describeMessage}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {describeActive ? (
+                <DescribeIntakePanel
+                  catalog={catalog}
+                  minimumEventDate={minimumEventDate}
+                  note={describeNote}
+                  onNoteChange={setDescribeNote}
+                  onApply={applyDescribedIntake}
+                  onUseForm={switchToForm}
+                />
+              ) : currentStepId === "select_desserts" ? (
                 <SelectDessertsStepV4
                   catalog={catalog}
                   selectedProductTypes={selectedProductTypes}
@@ -1990,6 +2122,7 @@ export function StartOrderWizardV4({
                 : undefined
             }
             data-v4-action-bar=""
+            hidden={describeActive}
             className="fixed inset-x-0 bottom-0 z-30 border-t border-charcoal/12 bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur lg:sticky lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-[1.6rem] lg:border lg:border-charcoal/10 lg:bg-white/95 lg:px-6 lg:py-4 lg:shadow-soft"
           >
             {submitError ? (

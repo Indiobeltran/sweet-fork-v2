@@ -49,6 +49,7 @@ export default defineConfig({
       url: `${baseURL}/start-order`,
       env: {
         NEXT_PUBLIC_INQUIRY_WIZARD_V4: "true",
+        NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED: "true",
         NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${MOCK_SUPABASE_PORT}`,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_e2e_dummy",
         SUPABASE_SECRET_KEY: "sb_secret_e2e_dummy",
