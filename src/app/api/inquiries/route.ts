@@ -16,6 +16,7 @@ const MAX_INQUIRY_REQUEST_SIZE_BYTES =
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_SUBMISSIONS_PER_WINDOW = 5;
 const DUPLICATE_SUBMISSION_WINDOW_MS = 15 * 60 * 1000;
+const MAX_SECONDS_TO_SEND = 7 * 24 * 60 * 60;
 
 const submissionAttempts = new Map<string, number[]>();
 const recentSubmissionFingerprints = new Map<string, number>();
@@ -367,7 +368,11 @@ export async function POST(request: Request) {
 
     try {
       const requestUrl = new URL(request.url);
-      result = await submitInquiry(parsedPayload, requestUrl.origin);
+      result = await submitInquiry(parsedPayload, requestUrl.origin, {
+        intakeMode: requestBody.intakeMode === "describe" ? "describe" : "form",
+        // startedAt is already checked (a number, at least 3.5 s ago); the cap only drops nonsense values.
+        secondsToSend: Math.min(Math.round((Date.now() - Number(requestBody.startedAt)) / 1000), MAX_SECONDS_TO_SEND),
+      });
     } catch (error) {
       clearPendingSubmission(identifier, fingerprint);
       throw error;

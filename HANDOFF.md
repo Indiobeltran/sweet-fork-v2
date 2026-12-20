@@ -4,6 +4,15 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## "Describe your order": production blockers done (still off in production) — 2026-12-19
+
+- **Branch**: `claude/ai-inquiry-phase-0a`, draft PR #34. Do not merge without the owner's go-ahead: merging puts the classic-form trims on the live form.
+- **Current objective**: Melissa approved the preview at `783a096`. The Phase 1 blockers are done; production turn-on waits for the owner.
+- **Last completed work**: durable daily (60) and monthly (2,000,000 token) limits in the `site_settings` row `inquiry.describe_usage` (`src/lib/inquiries/describe-usage.ts`, used by the describe route and `describe-flag.ts`); `intakeMode` and `secondsToSend` in `inquiries.metadata` (wizard → `/api/inquiries` → `submitInquiry` → `buildInquirySubmissionMetadata`). No migration. Tests: `describe-usage.test.ts` (6), a route test, metadata asserts, two E2E asserts.
+- **To turn it on in production (owner, not done)**: (1) Netlify → Production scope: `GEMINI_INQUIRY_API_KEY` (functions); (2) Netlify → Production scope: `NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED=true` (builds; baked in at build, so redeploy production after setting it); (3) Admin → Settings → Inquiry feature flags → "Let customers describe their order in their own words" stays on (it is already on in the shared row). Set the key before the flag.
+- **Next exact task**: owner go-ahead to merge, then the production settings above. Optional first: one real read on the deploy preview to watch the counter row get created.
+- **Known issues**: the counter has only run against a fake client in tests, never against the real database. Preview reads count toward the live limits. The per-IP limit still resets on a cold start (by design). Netlify's preview toolbar can cover the Continue button on deploy previews (preview only).
+
 ## "In my own words" inquiry path, Phase 0b (deploy preview only) — 2026-12-19
 
 - **Branch**: `claude/ai-inquiry-phase-0a` (Phase 0a + 0b), draft PR to `main`. Production stays off.
@@ -12,7 +21,7 @@
 - **Owner actions needed for the preview**: (1) add `GEMINI_INQUIRY_API_KEY` in Netlify (deploy-preview scope is enough), with a billing alert on its Google project; (2) switch on Admin → Settings → Inquiry feature flags → "Let customers describe their order in their own words". It is the shared production row, but the live site ignores it because production has no build flag.
 - **Next exact task**: preview demo with Melissa; finalize the copy. Then Phase 1 before production: the persistent daily and monthly (2,000,000 token) counter in one `site_settings` row; `intake_mode` and seconds-to-send in `inquiries.metadata`. Done 2026-12-19: describe-mode step title and the privacy wording check. Also done 2026-12-19: the copy pass after owner feedback (labels "Fill out the form" / "Describe your order", shorter describe and quick-check screens; see `DECISIONS.md`). Then, on the owner's go-ahead, the classic-form trims listed in `DECISIONS.md` (header lines, Review contact rows, counters, shorter helpers, confirmation wording); these are not flag-gated and go live when the PR merges. The privacy section that repeated after every section now renders once. Still open for Melissa: "Budget flexibility" and the step titles. Owner check: in AI Studio, confirm logging for the `GEMINI_INQUIRY_API_KEY` project is off or set to the shortest retention, and that dataset sharing is not enabled.
 - **Commands run**: `npm run lint`, `npm run typecheck`, `npm test` (579 + 27), `npm run test:e2e` (45/45, phone-390 and desktop-1280), `npm run build`. Phase 0a benchmark: see below.
-- **Known issues**: the in-memory caps reset on a cold start. Model ids and prices were checked on 2026-12-19. The existing "Allow inspiration links" toggle still never reaches the live form (pre-existing, not fixed; it reads with the public client).
+- **Known issues**: (fixed 2026-12-19, see the entry above) the in-memory caps reset on a cold start. Model ids and prices were checked on 2026-12-19. The existing "Allow inspiration links" toggle still never reaches the live form (pre-existing, not fixed; it reads with the public client).
 - **Open decisions**: final copy with Melissa after the demo.
 
 ## "In my own words" inquiry path, Phase 0a (extraction + benchmark) — 2026-12-19 (superseded by the Phase 0b entry above)

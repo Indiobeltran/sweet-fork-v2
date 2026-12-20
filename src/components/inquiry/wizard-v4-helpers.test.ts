@@ -1076,6 +1076,7 @@ describe("Wizard v4 preview dry-run submission helper", () => {
         payload: values,
         startedAt: 1700000000000,
         website: "",
+        intakeMode: "form",
       }),
     );
     assert.deepEqual(dryRunResult, {

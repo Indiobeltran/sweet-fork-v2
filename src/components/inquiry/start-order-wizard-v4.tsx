@@ -178,6 +178,8 @@ export function StartOrderWizardV4({
   describeEnabled = false,
 }: StartOrderWizardProps) {
   const startedAtRef = useRef<number>(0);
+  // True once a "Describe your order" read filled the form; saved with the inquiry as intakeMode.
+  const describeAppliedRef = useRef(false);
   const [currentStepId, setCurrentStepId] =
     useState<InquiryWizardV4StepId>("select_desserts");
   const [completedStepIds, setCompletedStepIds] = useState<
@@ -1236,6 +1238,7 @@ export function StartOrderWizardV4({
     setDescribeNote("");
     setDescribeMessage("");
     setIntakeMode("form");
+    describeAppliedRef.current = false;
     setErrors({});
     setRevealedErrorKeys(new Set());
     setLiveErrorMessage("");
@@ -1292,6 +1295,7 @@ export function StartOrderWizardV4({
     setFreeTextNote(note);
     setDescribeMessage("");
     setIntakeMode("form");
+    describeAppliedRef.current = true;
     setDescribeJumpPending(true);
   };
 
@@ -1489,6 +1493,7 @@ export function StartOrderWizardV4({
         honeypotValue,
         startedAt: startedAtRef.current || Date.now(),
         values: built.values,
+        intakeMode: describeAppliedRef.current ? "describe" : "form",
       });
 
       emitGenerateLeadAfterPersistence({

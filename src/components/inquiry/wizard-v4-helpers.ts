@@ -1796,10 +1796,12 @@ export async function submitWizardV4InquiryRequest(
     values,
     honeypotValue,
     startedAt,
+    intakeMode = "form",
   }: {
     values: InquiryFormValues;
     honeypotValue: string;
     startedAt: number;
+    intakeMode?: "form" | "describe";
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<WizardV4SubmissionResult> {
@@ -1812,6 +1814,7 @@ export async function submitWizardV4InquiryRequest(
       payload: values,
       startedAt,
       website: honeypotValue,
+      intakeMode,
     }),
   });
   const responseText = await response.text();

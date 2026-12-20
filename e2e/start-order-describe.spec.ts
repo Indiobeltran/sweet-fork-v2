@@ -141,6 +141,8 @@ test.describe("describe: quick check", () => {
 
     await sendFromReview(page);
     expect(sends).toHaveLength(1);
+    // Saved with the inquiry so Melissa can tell which requests came through "Describe your order".
+    expect(JSON.parse(sends[0]).intakeMode).toBe("describe");
     const sent = JSON.parse(sends[0]).payload;
     expect(sent.eventDate).toBe(eventDate);
     expect(sent.eventType).toBe("Birthday");
@@ -196,6 +198,8 @@ test.describe("describe: fallback", () => {
 
     await sendFromReview(page);
     expect(JSON.parse(sends[0]).payload.additionalNotes).toContain(NOTE);
+    // The read never filled the form, so this one counts as the form.
+    expect(JSON.parse(sends[0]).intakeMode).toBe("form");
   });
 
   test("the privacy page explains the note once, where the link lands", async ({ page }) => {

@@ -2,6 +2,37 @@
 
 Record durable repo, product, architecture, tooling, branch, validation, security, and launch-readiness decisions here. Do not rely on chat history as the only source of truth.
 
+## 2026-12-19 - "Describe Your Order": Durable Limits and Intake Tracking (Production Blockers)
+
+### Status
+
+Accepted. Melissa approved the deploy-preview version at commit `783a096`; its wording, layout and behavior are unchanged. Production stays off; the PR stays a draft and unmerged.
+
+### Context
+
+The daily read limit (60) and the monthly token cap (2,000,000) lived in function memory, so a cold start reset them. Inquiries did not record whether "Describe your order" filled them, or how long they took to send. Deploy previews share the production database.
+
+### Options Considered
+
+- A new table or a Postgres function for atomic increments: needs a migration applied to the shared production database.
+- One `site_settings` row changed with a compare-and-swap on `updated_at` from app code: no migration, atomic enough, retries when two reads race.
+- Moving the per-IP limit too: would store IP addresses in the database. Not asked for.
+
+### Decision
+
+- One `site_settings` row, `inquiry.describe_usage` (`is_public: false`, read and written with the service-role client): `{ day, reads, month, tokens }` in business time (Mountain). Reads reset each day, tokens each month. The row is created by the first read; no migration and no seed row. Logic lives in `src/lib/inquiries/describe-usage.ts`.
+- Each read reserves a count first and refuses at 60 reads today or 2,000,000 tokens this month. Tokens are added after the call, including failed calls. If the counter cannot be read or written, there is no read and the customer goes back to the form with their note. The page also hides the option when the limits are spent or the counter cannot be read (`describe-flag.ts`).
+- The per-IP limit (6 per hour) stays in memory. It is a burst guard; the durable daily and monthly limits bound the cost.
+- `inquiries.metadata` gains `intakeMode` (`"describe"` when a read filled the form, otherwise `"form"`) and `secondsToSend` (server-computed from the form's start time; capped at 7 days). Keys follow the existing camelCase metadata keys. No new column and no migration.
+
+### Consequences
+
+- Preview and production share the counter, so preview reads count toward the live limits.
+- If adding a read's tokens fails after the read, that read's tokens go uncounted (logged).
+- `intakeMode` is lost if the customer reloads after a read (the draft does not store it), and a read that failed and fell back to the form counts as `"form"`.
+- `secondsToSend` counts from when the page opened, so a restored draft counts from the reload.
+- To turn the option on for the live site: set `NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED=true` for Production builds in Netlify, set `GEMINI_INQUIRY_API_KEY` for Production functions, redeploy production, and keep the Admin toggle on. The Admin toggle is already on in the shared row, so the build flag alone turns it on once the key is there.
+
 ## 2026-12-19 - "In My Own Words" Phase 0b: Deploy-Preview Only, Model and Caps Locked
 
 - **Status**: Built on `claude/ai-inquiry-phase-0a` (draft PR to `main`). On for deploy previews only; production unchanged.

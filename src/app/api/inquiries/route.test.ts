@@ -10,6 +10,7 @@ import type { InquirySubmissionResult } from "@/lib/inquiries/submit";
 import type { InquiryFormValues } from "@/lib/validations/inquiry";
 
 type SubmitInquiryCall = {
+  context?: { intakeMode?: string; secondsToSend?: number | null };
   origin: string | undefined;
   rawValues: unknown;
 };
@@ -21,6 +22,7 @@ type RouteTestSpyRegistry = {
   submitInquiry: (
     rawValues: unknown,
     origin?: string,
+    context?: SubmitInquiryCall["context"],
   ) => Promise<InquirySubmissionResult>;
   submitInquiryCalls: SubmitInquiryCall[];
   submitNetlifyFormsBridge: (...args: unknown[]) => Promise<boolean>;
@@ -43,8 +45,8 @@ const spyRegistry: RouteTestSpyRegistry = {
   },
   nextSubmitResult: { ...DEFAULT_PERSISTED_RESULT },
   submitInquiryCalls: [],
-  async submitInquiry(rawValues: unknown, origin?: string) {
-    spyRegistry.submitInquiryCalls.push({ rawValues, origin });
+  async submitInquiry(rawValues: unknown, origin?: string, context?: SubmitInquiryCall["context"]) {
+    spyRegistry.submitInquiryCalls.push({ rawValues, origin, context });
     return { ...spyRegistry.nextSubmitResult };
   },
   submitNetlifyFormsBridgeCalls: [],
@@ -74,8 +76,8 @@ export class InquirySubmissionError extends Error {
   }
 }
 
-export async function submitInquiry(rawValues, origin) {
-  return registry.submitInquiry(rawValues, origin);
+export async function submitInquiry(rawValues, origin, context) {
+  return registry.submitInquiry(rawValues, origin, context);
 }
 `;
 
@@ -248,12 +250,14 @@ function createInquiryPostRequest({
   origin = "https://deploy-preview-42--sweet-fork-v2.netlify.app",
   clientIp,
   extraHeaders,
+  intakeMode,
   payload = createValidInquiryPayload(),
   startedAt = Date.now() - 10_000,
   website = "",
 }: {
   clientIp?: string;
   extraHeaders?: Record<string, string>;
+  intakeMode?: string;
   origin?: string;
   payload?: InquiryFormValues;
   startedAt?: number;
@@ -272,6 +276,7 @@ function createInquiryPostRequest({
       payload,
       startedAt,
       website,
+      intakeMode,
     }),
   });
 }
@@ -754,5 +759,24 @@ describe("POST /api/inquiries preview dry-run submit guard", () => {
     assert.equal(parsed.persisted, true);
     assert.equal(parsed.inquiryId, expectedResult.inquiryId);
     assert.equal(parsed.referenceCode, expectedResult.referenceCode);
+  });
+
+  it("passes intake mode and seconds-to-send to submitInquiry; anything but \"describe\" is the form", async () => {
+    delete process.env.CONTEXT;
+    delete process.env.NEXT_PUBLIC_DEPLOY_CONTEXT;
+    resetSpies();
+    const production = { origin: "https://thesweetfork.com", extraHeaders: { Host: "thesweetfork.com" } };
+
+    await POST(createInquiryPostRequest({ ...production, clientIp: "203.0.113.41", intakeMode: "describe", startedAt: Date.now() - 95_000 }));
+    await POST(createInquiryPostRequest({ ...production, clientIp: "203.0.113.42", intakeMode: "<script>" }));
+    await POST(createInquiryPostRequest({ ...production, clientIp: "203.0.113.43", startedAt: 1 }));
+
+    const contexts = spyRegistry.submitInquiryCalls.map((call) => call.context);
+    assert.equal(contexts.length, 3);
+    assert.equal(contexts[0]?.intakeMode, "describe");
+    assert.ok(Math.abs((contexts[0]?.secondsToSend ?? 0) - 95) <= 1);
+    assert.equal(contexts[1]?.intakeMode, "form");
+    assert.equal(contexts[2]?.intakeMode, "form");
+    assert.equal(contexts[2]?.secondsToSend, 7 * 24 * 60 * 60);
   });
 });

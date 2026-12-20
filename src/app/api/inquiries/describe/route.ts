@@ -8,19 +8,19 @@ import {
   describeIntakeRequestSchema,
   parseDescribeIntake,
 } from "@/lib/inquiries/describe-intake";
+import { recordDescribeTokens, reserveDescribeRead } from "@/lib/inquiries/describe-usage";
 import { isAllowedInquiryRequestOrigin } from "@/lib/inquiries/request-origin";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 
 const MAX_REQUEST_BYTES = 4_000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_READS_PER_IP_PER_HOUR = 6;
-const MAX_READS_PER_DAY = 60;
 
-// shortcut: counts live in this function instance's memory, so a cold start resets them. Before
-// production turns this on, move the daily and monthly (2,000,000 token) caps to one site_settings row.
+// shortcut: the per-IP count lives in this function instance's memory, so a cold start resets it. The
+// daily read limit and the monthly token cap are durable (describe-usage.ts) and bound the cost anyway.
 const readsByIp = new Map<string, number[]>();
-const readsByDay = new Map<string, number>();
 
 function clientIp(request: Request) {
   return (
@@ -30,18 +30,15 @@ function clientIp(request: Request) {
   );
 }
 
-function takeRead(ip: string, today: string) {
+function takeIpRead(ip: string) {
   const now = Date.now();
   const recent = (readsByIp.get(ip) ?? []).filter((time) => now - time < HOUR_MS);
-  const todayCount = readsByDay.get(today) ?? 0;
 
-  if (recent.length >= MAX_READS_PER_IP_PER_HOUR || todayCount >= MAX_READS_PER_DAY) {
+  if (recent.length >= MAX_READS_PER_IP_PER_HOUR) {
     return false;
   }
 
   readsByIp.set(ip, [...recent, now]);
-  readsByDay.clear();
-  readsByDay.set(today, todayCount + 1);
   return true;
 }
 
@@ -72,8 +69,16 @@ export async function POST(request: Request) {
   }
 
   const today = getBusinessDateKey();
-  if (!takeRead(clientIp(request), today)) {
+  if (!takeIpRead(clientIp(request))) {
     return unavailable(429);
+  }
+
+  // A counter that can't be read or written means no read: the page falls back to the form.
+  const admin = createAdminClient();
+  const reserved = await reserveDescribeRead(admin, today).catch(() => "error" as const);
+  if (reserved !== "ok") {
+    if (reserved === "error") console.warn("[describe-intake] usage counter unavailable");
+    return unavailable(reserved === "limit" ? 429 : 503);
   }
 
   const { note } = parsed.data;
@@ -84,6 +89,12 @@ export async function POST(request: Request) {
     gemini: { ...describeRequest.gemini, apiKey: process.env.GEMINI_INQUIRY_API_KEY ?? "" },
   });
 
+  const tokens = result.inputTokens + result.outputTokens;
+  if (tokens > 0 && (await recordDescribeTokens(admin, today, tokens).catch(() => "error" as const)) !== "ok") {
+    // The read already happened; the customer still gets it. Only this read's tokens go uncounted.
+    console.warn("[describe-intake] could not record tokens");
+  }
+
   if (!result.ok) {
     console.warn("[describe-intake] read failed", result.reason);
     return unavailable(503);
@@ -91,7 +102,7 @@ export async function POST(request: Request) {
 
   const { fields, filledCount, dropped } = parseDescribeIntake(result.data, note, today);
   // Counts and reasons only: never the note or the values.
-  console.info("[describe-intake] read", { filledCount, dropped, model: result.model, tokens: result.inputTokens + result.outputTokens });
+  console.info("[describe-intake] read", { filledCount, dropped, model: result.model, tokens });
 
   return NextResponse.json({ fields, filledCount, today });
 }

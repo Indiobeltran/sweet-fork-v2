@@ -373,6 +373,19 @@ test("submitInquiry populates metadata.intakeReview while preserving all existin
   assert.equal(metadata.intakeReview.status, "needs_follow_up");
   assert.equal(metadata.intakeReview.reviewedBy, "instant-rules");
   assert.ok(metadata.intakeReview.missingFlags.length >= 2);
+  assert.equal(metadata.intakeMode, "form");
+  assert.equal(metadata.secondsToSend, null);
+
+  const described = buildInquirySubmissionMetadata({
+    values: sampleValues,
+    referenceCode: "SF-1234ABCD",
+    signals,
+    intakeReview,
+    intakeMode: "describe",
+    secondsToSend: 142,
+  });
+  assert.equal(described.intakeMode, "describe");
+  assert.equal(described.secondsToSend, 142);
 
   const submitSource = readFileSync(
     join(process.cwd(), "src/lib/inquiries/submit.ts"),
