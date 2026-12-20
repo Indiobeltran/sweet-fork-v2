@@ -35,10 +35,15 @@
   status = 301
   force = true
 
+[context.production.environment]
+  # "Describe your order" on /start-order: on for production.
+  # The Admin setting "Let customers describe their order in their own words" can still turn it off.
+  NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED = "true"
+
 [context.deploy-preview.environment]
   NEXT_PUBLIC_DEPLOY_CONTEXT = "deploy-preview"
   NEXT_PUBLIC_GA_DEBUG_MODE = "true"
-  # "Describe your order" on /start-order: deploy previews only. Production leaves it unset (off).
+  # "Describe your order" on /start-order: deploy previews.
   NEXT_PUBLIC_INQUIRY_DESCRIBE_ENABLED = "true"
 
 [context.branch-deploy.environment]
