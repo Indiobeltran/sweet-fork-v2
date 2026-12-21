@@ -358,6 +358,7 @@ export function MediaLibraryManager({
           </span>
           <Input
             type="search"
+            aria-label="Search photos"
             placeholder="Search by title, Google description, or filename..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -435,7 +436,6 @@ export function MediaLibraryManager({
             return (
               <article
                 key={asset.id}
-                onClick={() => setSelectedAsset(asset)}
                 className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-charcoal/8 bg-paper transition-all duration-200 hover:-translate-y-1 hover:shadow-soft cursor-pointer"
               >
                 {/* Thumbnail Preview */}
@@ -485,7 +485,13 @@ export function MediaLibraryManager({
                 <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
                   <div>
                     <h3 className="text-xs font-semibold text-charcoal line-clamp-1 group-hover:text-gold transition">
-                      {asset.caption || asset.filename || "Untitled Photo"}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAsset(asset)}
+                        className="text-left after:absolute after:inset-0 after:rounded-2xl"
+                      >
+                        {asset.caption || asset.filename || "Untitled Photo"}
+                      </button>
                     </h3>
                     <p className="text-[10px] text-charcoal/52 truncate">
                       {asset.filename}

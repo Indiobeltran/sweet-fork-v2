@@ -4,6 +4,20 @@
 > * **Availability Integration (CAL-9)**: Public wizard availability integration (CAL-9) is ON HOLD pending explicit owner approval — do not implement any public-facing changes under any circumstances.
 > * **Standing Workflow Rule**: No merge or push operations are to be executed by any agent without an explicit human instruction in the current session.
 
+## Admin accessibility and error-copy fixes (unslop-anything scan) — 2026-12-20
+
+- **Branch**: `claude/admin-a11y-error-copy` (from `main` at `03f88e2`, after PRs #34 and #35), PR to `main`. Separate from the "Describe your order" work below.
+- **Objective**: fix the Noticeable findings from an `unslop-anything` detector scan of `src` (code only).
+- **Done** (admin only, no public-site or wizard change):
+  - Keyboard focus ring restored on two `<summary>` toggles (`interactive-calendar.tsx`, `studio-calendar-workspace.tsx`): removed `outline-none`.
+  - Media library cards open from the keyboard: the card title is now a real button stretched over the card (`media-library-manager.tsx`).
+  - `aria-label` on two placeholder-only search inputs (`media-library-manager.tsx`, `studio-website-workspace.tsx`).
+  - Error copy: "Something went wrong. Try again in a minute." -> "That didn't go through. Try again in a minute." (4 action files, 3 flow components, `lib/assistant/limits.ts`); "Something went wrong opening this order..." -> "This order didn't open correctly..." (`board-actions.ts`, 2); admin `error.tsx` heading -> "This page couldn't load."; "An unexpected error occurred." -> "Couldn't save. Try again." (`interactive-calendar.tsx`, 2).
+- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` (all pass); detector re-run; `record.js --check` (all links, fields, handlers and ids kept).
+- **Still needed**: browser check of the admin media library card (click, Tab, Enter) and the two calendar toggles' focus ring. Not done: needs an admin sign-in.
+- **Left alone**: 3 nested-card hits (visual, not verified on screen); Minor findings (eyebrow labels, sparkles, hover-grow) await an owner decision on the look.
+- **New untracked folder**: `.unslop-anything/` (the skill's wiring record and visit note), not committed. Decide whether to gitignore it.
+
 ## "Describe your order": production blockers done (still off in production) — 2026-12-19
 
 - **Branch**: `claude/ai-inquiry-phase-0a`, draft PR #34. Do not merge without the owner's go-ahead: merging puts the classic-form trims on the live form.

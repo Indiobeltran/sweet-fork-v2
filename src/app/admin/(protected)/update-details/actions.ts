@@ -29,7 +29,7 @@ import { catalogFor, loadDetailEntity, runDetailWrites } from "@/lib/order-assis
 import { PREVIEW_DRY_RUN_MESSAGE } from "@/lib/preview-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const TRY_AGAIN = "Something went wrong. Try again in a minute.";
+const TRY_AGAIN = "That didn't go through. Try again in a minute.";
 const NOT_WAITING = "This change is no longer waiting. Ask again if you still need it.";
 const DRIFTED = "Those details changed since. Please ask again.";
 

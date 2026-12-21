@@ -364,7 +364,7 @@ function ProductCapacityRow({
     } catch (err) {
       console.error(err);
       setStatus("error");
-      setErrorMessage("An unexpected error occurred.");
+      setErrorMessage("Couldn't save. Try again.");
     } finally {
       setIsPending(false);
     }
@@ -568,7 +568,7 @@ export function InteractiveCalendar({
     } catch (err) {
       console.error(err);
       setCeilingStatus("error");
-      setCeilingError("An unexpected error occurred.");
+      setCeilingError("Couldn't save. Try again.");
     } finally {
       setCeilingPending(false);
     }
@@ -728,7 +728,7 @@ export function InteractiveCalendar({
         onToggle={(e) => setSettingsExpanded(e.currentTarget.open)}
         className="group rounded-[1.25rem] border border-charcoal/8 bg-white/60 p-3 transition-all [&_summary::-webkit-details-marker]:hidden"
       >
-        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-charcoal/70 outline-none select-none">
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-charcoal/70 select-none">
           <span>Weekly limit &amp; item workload</span>
           <span className="text-xs lowercase text-charcoal/40 group-open:hidden">(tap to open)</span>
           <span className="hidden text-xs lowercase text-charcoal/40 group-open:inline">(tap to close)</span>

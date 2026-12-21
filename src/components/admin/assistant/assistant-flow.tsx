@@ -55,7 +55,7 @@ export function AssistantFlow(props: Readonly<AssistantFlowProps>) {
       try {
         await work();
       } catch {
-        setError("Something went wrong. Try again in a minute.");
+        setError("That didn't go through. Try again in a minute.");
       }
     });
   };

@@ -26,7 +26,7 @@ import { postForkyEvent } from "@/lib/forky/webhook";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const FEEDBACK_PATH = "/admin/feedback";
-const TRY_AGAIN = "Something went wrong. Try again in a minute.";
+const TRY_AGAIN = "That didn't go through. Try again in a minute.";
 
 export type ShapeFeedbackResult = { ok: true; draft: FeedbackDraft } | { ok: false; message: string };
 export type SubmitFeedbackResult = { ok: true } | { ok: false; message: string };
