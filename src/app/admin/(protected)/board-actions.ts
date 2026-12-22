@@ -948,7 +948,7 @@ export async function saveStudioTicketEditsAction(input: {
       };
     }
 
-    return { message: "Something went wrong opening this order. Close it and open it again.", ok: false };
+    return { message: "This order didn't open correctly. Close it and open it again.", ok: false };
   } catch (error) {
     return {
       message:
@@ -1075,7 +1075,7 @@ export async function quickPriceAndPushSquareAction(input: {
         totalAmount: resolvedTotals.totalAmount,
       });
     } else {
-      return { message: "Something went wrong opening this order. Close it and open it again.", ok: false };
+      return { message: "This order didn't open correctly. Close it and open it again.", ok: false };
     }
 
     if (input.pushToSquare && isSquareConfigured()) {

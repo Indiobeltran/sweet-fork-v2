@@ -1431,6 +1431,7 @@ export function StudioWebsiteWorkspace({
                     />
                     <input
                       type="search"
+                      aria-label="Search uploaded photos"
                       value={swapSearch}
                       onChange={(e) => setSwapSearch(e.target.value)}
                       placeholder="Search uploaded photos..."

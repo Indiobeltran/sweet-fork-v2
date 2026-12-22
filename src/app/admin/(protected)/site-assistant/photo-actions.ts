@@ -30,7 +30,7 @@ import { publicSitePaths } from "@/lib/site/marketing";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/types/supabase.generated";
 
-const TRY_AGAIN = "Something went wrong. Try again in a minute.";
+const TRY_AGAIN = "That didn't go through. Try again in a minute.";
 const NOT_WAITING = "This photo is no longer waiting. Ask again if you still need it.";
 const SITE_PATHS = Array.from(new Set(["/", "/gallery", ...publicSitePaths]));
 

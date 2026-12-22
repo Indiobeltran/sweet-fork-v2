@@ -36,7 +36,7 @@ export async function checkAssistantLimits(userId: string, now = new Date()): Pr
 
     if (recent.error || month.error) {
       console.error("[assistant] limit check failed", table);
-      return { ok: false, message: "Something went wrong. Try again in a minute." };
+      return { ok: false, message: "That didn't go through. Try again in a minute." };
     }
 
     recentCount += recent.count ?? 0;
@@ -68,7 +68,7 @@ export async function checkPhotoUploadLimit(userId: string, perHour: number, now
 
   if (error) {
     console.error("[assistant] photo limit check failed");
-    return { ok: false, message: "Something went wrong. Try again in a minute." };
+    return { ok: false, message: "That didn't go through. Try again in a minute." };
   }
 
   return (count ?? 0) >= perHour

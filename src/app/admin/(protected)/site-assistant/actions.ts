@@ -25,7 +25,7 @@ import {
 import { loadSiteCatalog, writeSiteChanges } from "@/lib/site-assistant/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const TRY_AGAIN = "Something went wrong. Try again in a minute.";
+const TRY_AGAIN = "That didn't go through. Try again in a minute.";
 const PRICE_WARNING = "This changes a price on your website. Prices in Square and on orders stay the same.";
 const DRIFTED = "Something on that page changed since. Please ask again.";
 

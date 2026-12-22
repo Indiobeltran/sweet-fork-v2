@@ -967,7 +967,7 @@ export function StudioCalendarWorkspace({
         open={defaultExpandGrid}
         className="group/grid pass-card [&_summary::-webkit-details-marker]:hidden"
       >
-        <summary className="flex cursor-pointer items-center justify-between gap-3 py-1 outline-none">
+        <summary className="flex cursor-pointer items-center justify-between gap-3 py-1">
           <div className="flex items-center gap-2.5">
             <span
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl"
