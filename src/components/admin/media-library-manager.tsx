@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { AlertTriangle, CheckCircle2, ChevronDown, Edit2, Info, Search, Sparkles, X } from "lucide-react";
 
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
+import { useDialogDismiss } from "@/components/admin/use-dialog-dismiss";
 import { formatDate } from "@/lib/utils";
 import {
   getMediaPlacementBadgeLabel,
@@ -72,6 +73,7 @@ export function MediaLibraryManager({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const dialogId = useId();
+  const drawerRef = useRef<HTMLDivElement>(null);
   const sortedWebsiteAssets = useMemo(
     () => sortMediaAssetsByPlacementUse(websiteAssets),
     [websiteAssets],
@@ -221,6 +223,12 @@ export function MediaLibraryManager({
     }
     setSelectedAsset(null);
   };
+
+  useDialogDismiss({
+    containerRef: drawerRef,
+    onClose: handleCloseDrawer,
+    open: Boolean(selectedAsset),
+  });
 
   const handleCategoryToggle = (categoryId: string) => {
     setCategoriesSelected((prev) => {
@@ -436,7 +444,7 @@ export function MediaLibraryManager({
             return (
               <article
                 key={asset.id}
-                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-charcoal/8 bg-paper transition-all duration-200 hover:-translate-y-1 hover:shadow-soft cursor-pointer"
+                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-charcoal/8 bg-paper has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold transition-all duration-200 hover:-translate-y-1 hover:shadow-soft cursor-pointer"
               >
                 {/* Thumbnail Preview */}
                 <div className="relative aspect-square w-full overflow-hidden bg-ivory/40">
@@ -484,13 +492,15 @@ export function MediaLibraryManager({
                 {/* Info and Naming Panel */}
                 <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
                   <div>
-                    <h3 className="text-xs font-semibold text-charcoal line-clamp-1 group-hover:text-gold transition">
+                    <h3 className="text-xs font-semibold text-charcoal group-hover:text-gold transition">
                       <button
                         type="button"
                         onClick={() => setSelectedAsset(asset)}
-                        className="text-left after:absolute after:inset-0 after:rounded-2xl"
+                        className="text-left focus-visible:shadow-none focus-visible:outline-none after:absolute after:inset-0 after:rounded-2xl"
                       >
-                        {asset.caption || asset.filename || "Untitled Photo"}
+                        <span className="line-clamp-1">
+                          {asset.caption || asset.filename || "Untitled Photo"}
+                        </span>
                       </button>
                     </h3>
                     <p className="text-[10px] text-charcoal/52 truncate">
@@ -556,6 +566,7 @@ export function MediaLibraryManager({
           {/* Sliding Side Drawer panel */}
           <div
             id={dialogId}
+            ref={drawerRef}
             role="dialog"
             aria-modal="true"
             aria-label={`Edit Photo: ${selectedAsset.filename}`}

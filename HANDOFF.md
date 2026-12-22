@@ -13,8 +13,10 @@
   - Media library cards open from the keyboard: the card title is now a real button stretched over the card (`media-library-manager.tsx`).
   - `aria-label` on two placeholder-only search inputs (`media-library-manager.tsx`, `studio-website-workspace.tsx`).
   - Error copy: "Something went wrong. Try again in a minute." -> "That didn't go through. Try again in a minute." (4 action files, 3 flow components, `lib/assistant/limits.ts`); "Something went wrong opening this order..." -> "This order didn't open correctly..." (`board-actions.ts`, 2); admin `error.tsx` heading -> "This page couldn't load."; "An unexpected error occurred." -> "Couldn't save. Try again." (`interactive-calendar.tsx`, 2).
-- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` (all pass); detector re-run; `record.js --check` (all links, fields, handlers and ids kept).
-- **Still needed**: browser check of the admin media library card (click, Tab, Enter) and the two calendar toggles' focus ring. Not done: needs an admin sign-in.
+- **Follow-up from the browser check (2026-12-22)**, all in `media-library-manager.tsx`: the first version of the card button had a clipped (invisible) focus ring and let titles wrap to two lines; both fixed. The photo editor now uses the shared `useDialogDismiss` hook, so focus moves into it, Tab stays inside, Escape closes it, and focus returns to the card.
+- **Browser check done** (signed in, local dev server, phone width, light theme, nothing saved): both calendar toggles show the focus ring; media cards work by click, Tab, Enter and Escape.
+- **Commands run**: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` (all pass, re-run after the follow-up); detector re-run on the first round only; `record.js --check` (all links, fields, handlers and ids kept).
+- **Not checked**: desktop width, dark theme, the "swap photo" search label and the reworded error messages on screen; E2E suite not run.
 - **Left alone**: 3 nested-card hits (visual, not verified on screen); Minor findings (eyebrow labels, sparkles, hover-grow) await an owner decision on the look.
 - **New untracked folder**: `.unslop-anything/` (the skill's wiring record and visit note), not committed. Decide whether to gitignore it.
 
